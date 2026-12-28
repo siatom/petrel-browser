@@ -1,0 +1,220 @@
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const os = require('node:os');
+const { spawn } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
+
+async function transfer({ url, destination, expectedSize, mimeType, cookies, userAgent, signal, progress }) {
+  const directory = await fs.mkdtemp(path.join(path.dirname(destination), '.petrel-'));
+  const staging = path.join(directory, 'download');
+  let privateDirectory;
+  try {
+    privateDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'petrel-cookies-'));
+    const cookieFile = path.join(privateDirectory, 'cookies.txt');
+    const lines = cookies.map(cookie => [
+      cookie.domain, cookie.hostOnly ? 'FALSE' : 'TRUE', cookie.path, cookie.secure ? 'TRUE' : 'FALSE',
+      Math.floor(cookie.expirationDate ?? 0), cookie.name, cookie.value,
+    ].join('\t'));
+    await fs.writeFile(cookieFile, ['# Netscape HTTP Cookie File', ...lines, ''].join('\n'), { mode: 0o600 });
+    signal.throwIfAborted();
+
+    const child = spawn(process.env.PETREL_ARIA2C || 'aria2c', [
+      '--no-conf', '--no-netrc', '--follow-torrent=false', '--follow-metalink=false',
+      '--split=8', '--max-connection-per-server=8', '--min-split-size=1M',
+      '--file-allocation=none', '--auto-file-renaming=false', '--content-disposition-default-utf8=true',
+      '--max-tries=2', '--connect-timeout=8', '--timeout=15', '--stop-with-process=' + process.pid,
+      '--summary-interval=0', '--download-result=hide', '--console-log-level=warn',
+      '--enable-color=false', '--show-console-readout=true', '--human-readable=false',
+      '--dir=' + directory, '--load-cookies=' + cookieFile,
+      '--user-agent=' + userAgent, '--input-file=-',
+    ], { windowsHide: true, signal, stdio: ['pipe', 'pipe', 'pipe'] });
+    child.stdin.on('error', () => {});
+    child.stdin.end(url + '\n  out=download\n');
+    child.stderr.resume();
+    child.stdout.setEncoding('utf8');
+    let buffer = '';
+    child.stdout.on('data', chunk => {
+      buffer = (buffer + chunk).slice(-4096);
+      const samples = [...buffer.matchAll(/\[#\w+\s+(\d+)B?\/(\d+)B?(?:\(\d+%\))?\s+CN:(\d+)\s+DL:(\d+)B?(?=[\s\]])/g)];
+      const sample = samples.at(-1);
+      if (!sample) return;
+      buffer = buffer.slice(sample.index + sample[0].length);
+      const [, received, total, connections, speed] = sample.map(Number);
+      progress({ received, total, connections, speed });
+    });
+    let processError;
+    const code = await new Promise(resolve => {
+      child.once('error', error => { processError = error; });
+      child.once('close', resolve);
+    });
+    if (processError) throw processError;
+    if (code !== 0) throw new Error('aria2c exited with code ' + code);
+    const size = (await fs.stat(staging)).size;
+    if (expectedSize > 0 && size !== expectedSize) throw new Error('下载文件长度不符');
+    if (!expectedSize && mimeType !== 'text/html') {
+      const file = await fs.open(staging, 'r');
+      try {
+        const prefix = Buffer.alloc(512);
+        const { bytesRead } = await file.read(prefix, 0, prefix.length, 0);
+        if (/^\s*<(?:!doctype\s+html|html\b)/i.test(prefix.toString('utf8', 0, bytesRead))) {
+          throw new Error('下载返回了 HTML 页面');
+        }
+      } finally {
+        await file.close();
+      }
+    }
+    signal.throwIfAborted();
+    await fs.rename(staging, destination);
+    return size;
+  } finally {
+    await Promise.all([
+      fs.rm(directory, { recursive: true, force: true }),
+      privateDirectory && fs.rm(privateDirectory, { recursive: true, force: true }),
+    ]);
+  }
+}
+
+function createDownloads({ dialog, window, session, downloadsPath, publish }) {
+  const downloads = new Map();
+  const recentMethods = new Map();
+  session.webRequest.onHeadersReceived((details, callback) => {
+    if (details.webContentsId) {
+      const key = details.webContentsId + ' ' + details.url;
+      recentMethods.delete(key);
+      recentMethods.set(key, details.method);
+      if (recentMethods.size > 256) recentMethods.delete(recentMethods.keys().next().value);
+    }
+    callback({});
+  });
+
+  function update() {
+    publish([...downloads.values()].map(({ row }) => row));
+  }
+
+  window.on('closed', () => {
+    for (const entry of downloads.values()) entry.controller.abort();
+  });
+
+  session.on('will-download', (event, item, contents) => {
+    const destination = dialog.showSaveDialogSync(window, {
+      title: '保存下载',
+      defaultPath: path.join(downloadsPath, path.basename(item.getFilename())),
+    });
+    if (!destination) {
+      event.preventDefault();
+      return;
+    }
+
+    const id = randomUUID();
+    const url = item.getURL();
+    const key = contents?.id + ' ' + url;
+    const method = recentMethods.get(key);
+    recentMethods.delete(key);
+    const useAria = /^https?:\/\//i.test(url) && method === 'GET';
+    const nativePath = useAria ? path.join(path.dirname(destination), '.petrel-native-' + id) : destination;
+    item.setSavePath(nativePath);
+    const row = {
+      id, name: path.basename(destination), total: item.getTotalBytes(), path: destination,
+      received: 0, connections: 1, speed: 0, state: 'active', engine: 'Chromium',
+    };
+    const controller = new AbortController();
+    const entry = { row, controller, cancel: () => {
+      controller.abort();
+      if (nativeState === 'progressing') item.cancel();
+    } };
+    downloads.set(id, entry);
+    let usingNative = true;
+    let nativeState = 'progressing';
+    let nativeBytes = 0;
+    let ariaCompleted = false;
+    let timer;
+
+    function finish(state) {
+      row.state = state;
+      clearInterval(timer);
+      entry.cancel = null;
+      update();
+    }
+
+    async function finishNative(state) {
+      if (useAria && state === 'completed') {
+        try {
+          await fs.rename(nativePath, destination);
+        } catch {
+          await fs.rm(nativePath, { force: true }).catch(() => {});
+          finish('interrupted');
+          return;
+        }
+      }
+      row.received = nativeBytes;
+      if (state === 'completed') row.total = nativeBytes;
+      finish(state);
+    }
+
+    function trackNative() {
+      let bytes = item.getReceivedBytes();
+      let time = performance.now();
+      Object.assign(row, { received: bytes, total: item.getTotalBytes(), speed: 0 });
+      timer = setInterval(() => {
+        const received = item.getReceivedBytes();
+        const now = performance.now();
+        Object.assign(row, { received, total: item.getTotalBytes(), speed: Math.max(0, (received - bytes) * 1000 / (now - time)) });
+        bytes = received;
+        time = now;
+        update();
+      }, 500);
+      update();
+    }
+
+    item.once('done', (_, state) => {
+      clearInterval(timer);
+      nativeState = state;
+      nativeBytes = item.getReceivedBytes();
+      if (ariaCompleted) void fs.rm(nativePath, { force: true }).catch(() => {});
+      if (!usingNative) return;
+      void finishNative(state);
+    });
+
+    if (!useAria) {
+      trackNative();
+      return;
+    }
+
+    // Keep the original request paused until aria2c has committed the file.
+    usingNative = false;
+    item.pause();
+    row.engine = 'aria2c';
+    update();
+    const mimeType = item.getMimeType();
+    session.cookies.get({ url }).then(cookies => transfer({
+      url, destination, expectedSize: row.total, mimeType, cookies,
+      userAgent: session.getUserAgent(), signal: controller.signal,
+      progress: ({ received, total, connections, speed }) => {
+        Object.assign(row, { received, total: total || row.total, connections, speed });
+        update();
+      },
+    })).then(size => {
+      ariaCompleted = true;
+      if (nativeState === 'progressing') item.cancel();
+      else void fs.rm(nativePath, { force: true }).catch(() => {});
+      Object.assign(row, { received: size, total: size, speed: 0 });
+      finish('completed');
+    }).catch(() => {
+      if (controller.signal.aborted) {
+        if (nativeState === 'completed') void fs.rm(nativePath, { force: true }).catch(() => {});
+        finish('cancelled');
+      } else if (nativeState !== 'progressing') {
+        Object.assign(row, { engine: 'Chromium', connections: 1, speed: 0 });
+        void finishNative(nativeState);
+      } else {
+        usingNative = true;
+        Object.assign(row, { engine: 'Chromium', connections: 1 });
+        trackNative();
+        item.resume();
+      }
+    });
+  });
+  return downloads;
+}
+
+module.exports = { createDownloads, transfer };

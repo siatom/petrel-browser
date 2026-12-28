@@ -1,0 +1,44 @@
+{
+  "name": "petrel-browser",
+  "version": "1.0.0",
+  "packageManager": "pnpm@12.21.0",
+  "description": "A lightweight Chromium desktop browser.",
+  "main": "src/main/index.js",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:renderer": "vite",
+    "typecheck": "vue-tsc --noEmit",
+    "build": "vite build",
+    "start": "electron . --dev",
+    "test": "pnpm build && electron tests/e2e/browser.test.js && electron tests/e2e/browser.test.js --translation-only && electron tests/e2e/browser.test.js --internal-pages-only && electron tests/e2e/theme.test.js",
+    "test:integration": "pnpm test:bookmarks && pnpm test:icons && pnpm test:page-controls && pnpm test:internal-navigation && pnpm test:address && pnpm test:ai",
+    "test:ai": "electron tests/integration/ai.test.js",
+    "test:address": "pnpm build && electron tests/integration/address-suggestions.test.js",
+    "test:theme": "pnpm build && electron tests/e2e/theme.test.js",
+    "test:icons": "electron tests/integration/icons.test.js && electron tests/integration/bookmark-icon-sync.test.js",
+    "test:page-controls": "electron tests/integration/page-controls.test.js",
+    "test:internal-navigation": "electron tests/integration/internal-navigation.test.js",
+    "test:bookmarks": "node tests/integration/bookmarks.test.js && electron tests/integration/bookmark-popup.test.js && electron tests/integration/bookmark-links.test.js",
+    "test:translation": "pnpm build && electron tests/e2e/browser.test.js --translation-only",
+    "test:internal-pages": "pnpm build && electron tests/e2e/browser.test.js --internal-pages-only",
+    "package:win": "pnpm build && electron-builder --win nsis --x64 --publish never"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "type": "commonjs",
+  "productName": "Petrel",
+  "devDependencies": {
+    "@vitejs/plugin-vue": "6.1.2",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "electron-reload": "2.0.0-alpha.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.6",
+    "vue": "3.5.48",
+    "vue-tsc": "3.4.5"
+  },
+  "dependencies": {
+    "parse5": "^8.1.1"
+  }
+}

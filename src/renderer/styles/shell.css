@@ -1,0 +1,12 @@
+#app { display: contents; }
+#settings-panel { height: 100%; overflow: auto; width: min(760px, calc(100% - 70px)); margin: auto; padding: 44px 0; }
+.settings-card { min-width: 0; margin: 0 0 18px; padding: 22px 24px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.settings-card h2 { font-size: 15px; font-weight: 600; margin: 0 0 6px; }
+.settings-card > p { font-size: 12px; color: var(--muted); margin: 0 0 16px; line-height: 1.8; }
+.settings-options { display: flex; flex-wrap: wrap; gap: 10px; }
+.settings-option { display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); font-size: 13px; cursor: pointer; }
+.settings-option:has(input:checked) { border-color: var(--focus-strong); background: var(--subtle); color: var(--green); font-weight: 600; }
+.settings-option input { accent-color: var(--green); margin: 0; }
+.settings-link { padding: 8px 12px; border-radius: 7px; background: var(--subtle); font-size: 13px; }
+.settings-link:hover { background: var(--hover); }
+.settings-meta { font-size: 12px; color: var(--muted); line-height: 1.8; margin: 0; }

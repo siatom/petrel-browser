@@ -1,0 +1,15 @@
+:root, body { background: transparent; }
+.folder-target { position: fixed; background: #00000001; border-radius: 5px; }
+.folder-target:hover { background: color-mix(in srgb, var(--green) 12%, transparent); }
+.bookmark-menu { position: fixed; width: min(290px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow-y: auto; scrollbar-width: none; margin: 0; padding: 5px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); box-shadow: 0 8px 30px #00000026; }
+.bookmark-menu button { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 32px; border-radius: 5px; padding: 7px 9px; font-size: 12px; text-align: left; }
+.bookmark-menu button:hover, .bookmark-menu button[aria-expanded="true"] { background: var(--hover); }
+.bookmark-menu button:focus-visible { outline-offset: -2px; background: var(--hover); }
+.bookmark-menu .bookmark-inline-editor { min-height: 32px; padding: 4px 9px; font-size: 12px; }
+.bookmark-menu img { width: 16px; height: 16px; flex: none; object-fit: contain; pointer-events: none; }
+.bookmark-menu .menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.bookmark-menu .submenu-arrow { flex: none; color: var(--muted); }
+.bookmark-menu-empty { margin: 0; padding: 10px 12px; color: var(--muted); font-size: 12px; }
+[data-drop="before"] { box-shadow: inset 0 2px var(--green); }
+[data-drop="after"] { box-shadow: inset 0 -2px var(--green); }
+[data-drop="inside"] { outline: 2px solid var(--focus); outline-offset: -2px; background: var(--hover); }

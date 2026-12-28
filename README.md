@@ -1,0 +1,131 @@
+# Petrel
+
+<img src="assets/branding/petrel-icon-v2.png" alt="Petrel" width="96">
+
+基于 Electron、Vue 3 和 TypeScript 的桌面浏览器，使用 Chromium 渲染网页，提供标签页、书签管理、下载管理、历史记录、密码管理和 AI 翻译功能。当前提供 Windows x64 安装包构建配置。
+
+## 功能
+
+- 标签页：新建、复制、固定、静音、恢复关闭的标签页，以及前进、后退、缩放和页内查找。
+- 地址栏：输入网址或搜索内容，提供书签、历史记录和内置页面建议。
+- 书签：文件夹管理、拖放排序、批量移动和删除、HTML 导入导出，以及书签栏显示设置。
+- 网站图标：同步缺失的 favicon，并将图标保存到本地书签。
+- 链接检查：检查所有目录中的书签，按正常、失效、待确认展示结果；确认后可一键清除失效链接。HTTP 404 和 410 归为失效，超时、访问受限和其他错误归为待确认。
+- 下载：显示进度、速度和连接数；支持通过 aria2c 下载，失败时回退到 Chromium 下载。
+- 历史记录：搜索、打开、删除记录，以及清空历史。
+- 密码：保存、查看和删除登录凭据，使用 Electron `safeStorage` 加密存储。
+- AI 翻译：配置模型提供商、API 地址、API Key 和模型，支持 OpenAI 兼容接口、Anthropic、Gemini 和 Ollama 协议，以及目标语言和译文配色设置。
+- 外观：浅色、深色和跟随系统主题。
+
+## 本地开发
+
+建议使用 Node.js 24 或更高版本。包管理器版本记录在 `package.json` 的 `packageManager` 字段中。
+
+```bash
+git clone https://github.com/siatom/petrel-browser.git
+cd petrel-browser
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+`pnpm dev` 启动 Vite 和 Electron。开发服务器使用 `http://localhost:5173`，启动前需要确保端口空闲。
+
+也可以构建后启动：
+
+```bash
+pnpm build
+pnpm start
+```
+
+### 下载加速
+
+如需使用多连接下载，请将 `aria2c` 加入 `PATH`，或通过环境变量 `PETREL_ARIA2C` 指定可执行文件路径。未配置时使用 Chromium 下载。aria2c 需要单独安装。
+
+### AI 与翻译配置
+
+1. 打开 `petrel://ai`，选择提供商并填写接口地址、模型和所需的 API Key。
+2. 验证配置并保存。
+3. 在 `petrel://translation` 设置目标语言和译文配色，然后在网页中使用翻译功能。
+
+翻译文本会发送到配置的模型接口。AI 配置使用系统加密能力保存在本地。
+
+## 内置页面
+
+内置页面可以直接在地址栏打开，并支持前进、后退。
+
+| 地址 | 页面 |
+| --- | --- |
+| `petrel://bookmarks` | 书签管理 |
+| `petrel://downloads` | 下载管理 |
+| `petrel://history` | 历史记录 |
+| `petrel://passwords` | 密码管理 |
+| `petrel://ai` | AI 配置 |
+| `petrel://translation` | 翻译设置 |
+| `petrel://settings` | 外观与书签栏设置 |
+
+## 常用快捷键
+
+以下为 Windows 快捷键。
+
+| 快捷键 | 操作 |
+| --- | --- |
+| `Ctrl+T` | 新建标签页 |
+| `Ctrl+W` | 关闭标签页 |
+| `Ctrl+Shift+T` | 恢复关闭的标签页 |
+| `Ctrl+L` | 聚焦地址栏 |
+| `Alt+←` / `Alt+→` | 后退 / 前进 |
+| `Ctrl+R` / `F5` | 刷新 |
+| `Ctrl+F` | 页内查找 |
+| `Ctrl+D` | 添加或移除当前网页书签 |
+| `Ctrl+Shift+O` | 书签管理 |
+| `Ctrl+Shift+B` | 切换书签栏显示模式 |
+| `Ctrl+J` | 下载管理 |
+| `Ctrl+H` | 历史记录 |
+| `Ctrl+Shift+P` | 密码管理 |
+| `Ctrl+Shift+A` | AI 配置 |
+| `Ctrl+Shift+Y` | 翻译设置 |
+| `Ctrl+,` | 设置 |
+| `F11` | 切换全屏 |
+
+## 检查与构建
+
+```bash
+pnpm typecheck
+pnpm build
+pnpm test:integration
+```
+
+集成测试使用真实 Electron 窗口、临时数据目录和本地辅助服务，部分测试需要桌面环境。
+
+E2E 测试单独运行：
+
+```bash
+pnpm test
+```
+
+在 Windows 上构建 x64 NSIS 安装包：
+
+```bash
+pnpm package:win
+```
+
+输出目录为 `out/`，安装包名称为 `Petrel-Setup-<版本>-x64.exe`。
+
+## 项目结构
+
+```text
+assets/             品牌资源、默认图标与菜单图标
+scripts/            开发启动脚本
+src/main/           主进程、导航、数据存储和后台服务
+src/preload/        网页与界面通信桥接
+src/renderer/       Vue 界面和样式
+src/shared/         共享配置
+tests/integration/  集成测试
+tests/e2e/          E2E 测试
+```
+
+浏览器会话、书签、历史记录和配置保存在 Electron 的 `userData` 目录中。构建产物、依赖和本地工作记录不纳入 Git。
+
+## 许可证
+
+项目采用 [MIT License](LICENSE)。菜单图标使用 Lucide，相关版权及许可声明见 [Lucide 许可证](assets/menu/lucide-LICENSE.txt)。第三方依赖遵循各自的许可证。

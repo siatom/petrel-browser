@@ -1,0 +1,186 @@
+/// <reference types="vite/client" />
+
+export type ThemeMode = 'system' | 'light' | 'dark';
+export type BookmarkBarMode = 'home' | 'always';
+
+export interface ThemeState {
+  mode: ThemeMode;
+  dark: boolean;
+  message: string;
+}
+
+export interface TabState {
+  id: number;
+  title: string;
+  favicon?: string;
+  muted: boolean;
+  url: string;
+  loading: boolean;
+  error: string;
+  back: boolean;
+  forward: boolean;
+  home?: boolean;
+}
+
+export interface BookmarkItem {
+  id?: string;
+  url?: string;
+  title: string;
+  parentId?: string;
+  favicon?: string;
+  iconUrl?: string;
+}
+
+export interface PasswordSummary {
+  id: string;
+  origin: string;
+  username: string;
+}
+
+export interface FindState {
+  query: string;
+  activeMatchOrdinal: number;
+  matches: number;
+}
+
+export interface PasswordOfferState {
+  origin: string;
+  username: string;
+}
+
+export interface BrowserState {
+  bookmarkLinkCheck: {
+    checking: boolean;
+    completed: number;
+    total: number;
+    results: { url: string; status: 'valid' | 'invalid' | 'unknown'; reason: string; code?: number }[];
+  };
+  pageControls: {
+    zoomFactor: number;
+    canZoomIn: boolean;
+    canZoomOut: boolean;
+    canResetZoom: boolean;
+    fullScreen: boolean;
+    devToolsOpen: boolean;
+  };
+  theme: ThemeState;
+  tabs: TabState[];
+  active: number;
+  panel: string | null;
+  bookmarks: BookmarkItem[];
+  bookmarkMessage: string;
+  bookmarkRevision: number;
+  bookmarkIconSyncing: boolean;
+  offer: PasswordOfferState | null;
+  favicons: { url: string; favicon: string }[];
+  bookmarkBarVisible: boolean;
+  bookmarkBarMode: BookmarkBarMode;
+  toolsOpen: boolean;
+  historyRevision: number;
+  historyMessage: string;
+  passwords: PasswordSummary[];
+  passwordStatus: string;
+  passwordReady: boolean;
+  translationStatus: string;
+  find: FindState | null;
+}
+
+export interface DownloadRow {
+  id: string;
+  name: string;
+  state: 'active' | 'completed' | 'cancelled' | 'interrupted' | string;
+  engine: string;
+  connections?: number;
+  received?: number;
+  total?: number;
+  speed?: number;
+  path?: string;
+}
+
+export interface BookmarkCommand {
+  action: string;
+  key?: string;
+  parentId?: string;
+}
+
+export interface HistoryRow {
+  id: number;
+  url: string;
+  title: string;
+  visitedAt: number;
+}
+
+export interface HistoryPage {
+  rows?: HistoryRow[];
+  hasMore?: boolean;
+  error?: string;
+}
+
+export interface AISettings {
+  provider: string;
+  protocol: string;
+  endpoint: string;
+  key: string;
+  model: string;
+}
+
+export interface TranslationSettings {
+  language: string;
+  palette: number;
+}
+
+export interface TranslationResult {
+  settings?: TranslationSettings | null;
+  error?: string;
+}
+
+export interface PasswordResult {
+  password?: string;
+  error?: string;
+}
+
+export interface ActionError {
+  error?: string;
+}
+
+export interface AddressSuggestion {
+  type: 'input' | 'history' | 'bookmark' | 'page';
+  title: string;
+  url: string;
+}
+
+export interface AddressSuggestionState {
+  query: string;
+  rows: AddressSuggestion[];
+  selected: number;
+  dark: boolean;
+}
+
+export interface BrowserBridge {
+  manageAI(action: string, value?: unknown): Promise<{ settings?: AISettings | null; result?: string; error?: string }>;
+  act(action: string, value?: unknown): void;
+  onState(callback: (state: BrowserState) => void): void;
+  onDownloads(callback: (rows: DownloadRow[]) => void): void;
+  onFocus(callback: () => void): void;
+  onBookmarkCommand(callback: (command: BookmarkCommand) => void): void;
+  onFindFocus(callback: () => void): void;
+  onResize(callback: (width: number) => void): void;
+  managePassword(action: string, value?: unknown): Promise<PasswordResult>;
+  manageHistory(action: string, value?: unknown): Promise<HistoryPage & ActionError>;
+  suggestAddress(value: { query: string; bounds: { x: number; y: number; width: number } }): Promise<{ rows: AddressSuggestion[] }>;
+  addressCommand(action: string, value?: unknown): void;
+  onAddressClosed(callback: (reason: string) => void): void;
+  manageTranslation(action: string, value?: unknown): Promise<TranslationResult & ActionError>;
+}
+
+declare global {
+  interface Window {
+    browser: BrowserBridge;
+    addressSuggestions: {
+      onState(callback: (state: AddressSuggestionState) => void): void;
+      act(action: string, value?: number): void;
+    };
+  }
+}
+
+export const bridge: BrowserBridge = window.browser;

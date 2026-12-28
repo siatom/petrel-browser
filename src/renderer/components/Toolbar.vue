@@ -1,0 +1,77 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { act, activeTab, downloads, state, tabUrl } from '../store/browser';
+import AddressBar from './AddressBar.vue';
+
+const tab = computed(() => activeTab());
+const url = computed(() => tabUrl(tab.value));
+const backDisabled = computed(() => !tab.value?.back);
+const forwardDisabled = computed(() => !tab.value?.forward);
+const loading = computed(() => Boolean(tab.value?.loading));
+const reloadDisabled = computed(() => Boolean(state.panel) || !(url.value || loading.value));
+const reloadLabel = computed(() => loading.value ? '停止加载' : '刷新');
+const reloadTitle = computed(() => loading.value ? '停止加载 (Esc)' : '刷新 (Ctrl+R)');
+const ongoing = computed(() => downloads.rows.filter(row => row.state === 'active').length);
+const toolsLabel = computed(() => ongoing.value ? '浏览器菜单，' + ongoing.value + ' 个下载进行中' : '浏览器菜单');
+</script>
+
+<template>
+  <div class="toolbar">
+    <div class="navigation-actions" role="group" aria-label="页面导航">
+      <button
+        id="back"
+        class="icon navigation-button"
+        title="后退 (Alt+←)"
+        aria-label="后退"
+        aria-keyshortcuts="Alt+ArrowLeft"
+        :disabled="backDisabled"
+        @click="act('back')"
+      >
+        <svg class="navigation-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+        <span class="sr-only">后退</span>
+      </button>
+      <button
+        id="forward"
+        class="icon navigation-button"
+        title="前进 (Alt+→)"
+        aria-label="前进"
+        aria-keyshortcuts="Alt+ArrowRight"
+        :disabled="forwardDisabled"
+        @click="act('forward')"
+      >
+        <svg class="navigation-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 5 7 7-7 7M5 12h14"/></svg>
+        <span class="sr-only">前进</span>
+      </button>
+      <button
+        id="reload"
+        class="icon navigation-button"
+        :class="{ loading }"
+        :title="reloadTitle"
+        :aria-label="reloadLabel"
+        aria-keyshortcuts="Control+R"
+        :disabled="reloadDisabled"
+        @click="act('reload')"
+      >
+        <svg class="navigation-glyph reload-glyph" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 12a9 9 0 0 1 15-6.75L21 8"/><path d="M21 3v5h-5"/>
+          <path d="M21 12a9 9 0 0 1-15 6.75L3 16"/><path d="M3 21v-5h5"/>
+        </svg>
+        <svg class="navigation-glyph stop-glyph" viewBox="0 0 24 24" aria-hidden="true"><rect width="12" height="12" x="6" y="6" rx="1"/></svg>
+        <span class="sr-only">刷新</span>
+      </button>
+    </div>
+    <AddressBar />
+    <button
+      id="tools"
+      class="icon"
+      title="浏览器菜单 (Alt+F)"
+      :aria-label="toolsLabel"
+      aria-haspopup="menu"
+      :aria-expanded="state.toolsOpen"
+      @click="act('tools')"
+    >
+      <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      <b id="count" aria-hidden="true" :hidden="!ongoing">{{ ongoing }}</b>
+    </button>
+  </div>
+</template>

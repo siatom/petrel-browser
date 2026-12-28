@@ -1,0 +1,91 @@
+const path = require('node:path');
+const { BrowserWindow, ipcMain } = require('electron');
+
+function bookmarkItems(bookmarks, parentId, start) {
+  const children = new Map();
+  for (const item of bookmarks) {
+    if (!children.has(item.parentId)) children.set(item.parentId, []);
+    children.get(item.parentId).push(item);
+  }
+  const build = parent => (children.get(parent) ?? []).map(item => ({
+    key: item.id ?? item.url, title: item.title, url: item.url, favicon: item.favicon,
+    ...(item.id && { children: build(item.id) }),
+  }));
+  return build(parentId).slice(start);
+}
+
+function openBookmarkPopup({ owner, items, x, y, folders, getFolderItems, onOpen, onContext, onDrop, onRename }) {
+  const popup = new BrowserWindow({
+    ...owner.getContentBounds(), parent: owner, frame: false, transparent: true,
+    backgroundColor: '#00000000', hasShadow: false,
+    resizable: false, movable: false, skipTaskbar: true, show: false,
+    webPreferences: { sandbox: true, preload: path.join(__dirname, '../preload/bookmark-popup.js') },
+  });
+  const keys = new Map();
+  const collect = entries => {
+    for (const item of entries) {
+      keys.set(item.key, item);
+      if (item.children) collect(item.children);
+    }
+  };
+  collect(items);
+  let contextOpen = false;
+  const close = () => { if (!popup.isDestroyed()) popup.close(); };
+  const action = (event, command, value) => {
+    if (popup.isDestroyed() || event.sender !== popup.webContents || event.senderFrame !== popup.webContents.mainFrame) return;
+    if (command === 'ready') { event.sender.send('bookmark-popup:items', { items, x, y, folders }); return; }
+    if (command === 'switch' && !contextOpen) {
+      const folder = folders.find(entry => entry.id === value);
+      if (!folder) return;
+      items = getFolderItems(folder.id);
+      keys.clear();
+      collect(items);
+      event.sender.send('bookmark-popup:items', { items, x: folder.left, y: folder.bottom });
+      return;
+    }
+    if (command === 'close') { close(); return; }
+    const item = keys.get(value?.key);
+    if (!item) return;
+    if (command === 'open' && item.url) {
+      close();
+      onOpen(item.url, value.newTab === true);
+    }
+    if (command === 'context' && Number.isFinite(value.x) && Number.isFinite(value.y)) {
+      if (contextOpen) return;
+      contextOpen = true;
+      popup.off('blur', close);
+      onContext(item.key, { x: value.x, y: value.y }, popup, renameKey => {
+        if (popup.isDestroyed()) return;
+        if (renameKey !== item.key) { close(); return; }
+        contextOpen = false;
+        popup.on('blur', close);
+        popup.focus();
+        popup.webContents.send('bookmark-popup:rename', item.key);
+      });
+    }
+    if (command === 'rename' && typeof value.title === 'string' && value.title.trim() && value.title.length <= 256) {
+      const title = onRename({ key: item.key, title: value.title });
+      if (typeof title !== 'string') return;
+      item.title = title;
+      event.sender.send('bookmark-popup:renamed', { key: item.key, title });
+    }
+    if (command === 'drop' && keys.has(value.targetKey) && ['before', 'after', 'inside'].includes(value.position)) {
+      close();
+      onDrop({ key: item.key, targetKey: value.targetKey, position: value.position });
+    }
+  };
+  ipcMain.on('bookmark-popup:action', action);
+  popup.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  popup.webContents.on('will-navigate', event => event.preventDefault());
+  popup.once('ready-to-show', () => { if (!popup.isDestroyed()) { popup.show(); popup.focus(); } });
+  popup.on('blur', close);
+  for (const event of ['move', 'resize', 'closed']) owner.on(event, close);
+  popup.on('closed', () => {
+    ipcMain.off('bookmark-popup:action', action);
+    for (const event of ['move', 'resize', 'closed']) owner.off(event, close);
+  });
+  popup.loadFile(path.join(__dirname, '../renderer/bookmark-popup/bookmark-popup.html')).catch(close);
+  return popup;
+}
+
+module.exports = { bookmarkItems, openBookmarkPopup };

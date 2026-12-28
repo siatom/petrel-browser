@@ -1,0 +1,16 @@
+node_modules/
+out/
+dist/
+.agents/
+.workbuddy/
+.env
+.env.*
+!.env.example
+*.local
+*.log
+*.tmp
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+.DS_Store
+Thumbs.db

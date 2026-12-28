@@ -1,0 +1,143 @@
+const assert = require('node:assert/strict');
+const { clipboard, ipcMain, webContents } = require('electron');
+
+async function checkBrowserActions({ ui, window, until, origin, buildTabMenu, buildBookmarkMenu }) {
+  const evaluate = script => ui.executeJavaScript(script);
+  const ids = () => evaluate('Array.from(document.querySelectorAll(".tab"), tab => Number(tab.dataset.tabId))');
+  const active = () => evaluate('Number(document.querySelector(".tab.active").dataset.tabId)');
+  const count = async expected => until(async () => (await ids()).length === expected);
+  const click = (menu, id) => {
+    const item = menu.getMenuItemById(id);
+    assert.ok(item?.enabled, id);
+    item.click({}, window, ui);
+  };
+  const press = async (target, keyCode, modifiers) => {
+    window.focus();
+    target.focus();
+    target.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
+    target.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
+    await evaluate('new Promise(resolve => setTimeout(resolve, 80))');
+  };
+  const original = await active();
+  if ((await ids()).length > 1) click(buildTabMenu(original), 'tab-close-others');
+  else assert.equal(buildTabMenu(original).getMenuItemById('tab-close-others').enabled, false);
+  await count(1);
+  await press(ui, 'T', ['control']);
+  await count(2);
+  const second = await active();
+  await press(ui, 'T', ['control', 'shift', 'alt']);
+  assert.equal((await ids()).length, 2);
+  await press(ui, 'Tab', ['control']);
+  await until(async () => await active() === original);
+  await press(ui, 'Tab', ['control', 'shift']);
+  await until(async () => await active() === second);
+  await press(ui, '1', ['control']);
+  await until(async () => await active() === original);
+  await press(ui, '9', ['control']);
+  await until(async () => await active() === second);
+  await press(ui, 'W', ['control']);
+  await count(1);
+  await press(ui, 'T', ['control', 'shift']);
+  await count(2);
+  const restored = await active();
+  assert.deepEqual(await ids(), [original, restored]);
+  click(buildTabMenu(restored), 'tab-close');
+  await count(1);
+  await evaluate(`window.browser.act('navigate', ${JSON.stringify(origin + '/')})`);
+  const page = await until(() => webContents.getAllWebContents().find(item => item.getURL() === origin + '/' && item !== ui));
+  await until(() => !page.isLoading());
+  await press(page, 'T', ['control']);
+  await count(2);
+  click(buildTabMenu(original), 'tab-close-right');
+  await count(1);
+  assert.equal(buildTabMenu(original).getMenuItemById('tab-close-right').enabled, false);
+  click(buildTabMenu(original), 'tab-mute');
+  await until(() => page.isAudioMuted());
+  assert.equal(buildTabMenu(original).getMenuItemById('tab-mute').label, '取消标签页静音');
+  click(buildTabMenu(original), 'tab-duplicate');
+  await count(2);
+  const duplicate = await active();
+  await until(() => evaluate(`document.querySelector('.tab.active .tab-title').textContent.includes('Petrel E2E')`));
+  click(buildTabMenu(duplicate), 'tab-close');
+  await count(1);
+  await press(page, 'W', ['control']);
+  await count(1);
+  const replacement = await active();
+  assert.notEqual(replacement, original);
+  await press(ui, 'T', ['control', 'shift']);
+  await count(2);
+  const reopened = await active();
+  assert.deepEqual(await ids(), [reopened, replacement]);
+  const reopenedPage = await until(() => webContents.getAllWebContents().find(item => item.getURL() === origin + '/' && !item.isDestroyed()));
+  await until(() => !reopenedPage.isLoading());
+  assert.equal(reopenedPage.isAudioMuted(), true);
+  await press(reopenedPage, '=', ['control']);
+  assert.ok(reopenedPage.getZoomLevel() > 0);
+  await press(reopenedPage, '0', ['control']);
+  assert.equal(reopenedPage.getZoomLevel(), 0);
+  const pageTop = window.contentView.children.find(view => view.webContents === reopenedPage).getBounds().y;
+  await press(reopenedPage, 'F', ['control']);
+  await until(() => evaluate('document.activeElement.id === "find-query"'));
+  assert.equal(window.contentView.children.find(view => view.webContents === reopenedPage).getBounds().y, pageTop + 44);
+  await evaluate(`document.querySelector('#find-query').value = '下一页'; document.querySelector('#find-query').dispatchEvent(new Event('input'))`);
+  await until(() => evaluate('document.querySelector("#find-result").textContent === "1 / 1"'));
+  await press(ui, 'F3', []);
+  await until(() => evaluate('document.querySelector("#find-result").textContent === "1 / 1"'));
+  await evaluate(`document.querySelector('#find-query').value = '不存在的文字'; document.querySelector('#find-query').dispatchEvent(new Event('input'))`);
+  await until(() => evaluate('document.querySelector("#find-result").textContent === "0 / 0"')).catch(async error => {
+    throw new Error(error.message + ': ' + await evaluate('JSON.stringify({query: document.querySelector("#find-query").value, result: document.querySelector("#find-result").textContent, hidden: document.querySelector("#find-bar").hidden})'));
+  });
+  await press(ui, 'Escape', []);
+  await until(() => evaluate('document.querySelector("#find-bar").hidden'));
+  assert.equal(window.contentView.children.find(view => view.webContents === reopenedPage).getBounds().y, pageTop);
+  await press(reopenedPage, 'L', ['control']);
+  await until(() => evaluate('document.activeElement.id === "address"'));
+  click(buildBookmarkMenu(), 'bookmark-add-current');
+  await until(() => evaluate(`Array.from(document.querySelectorAll('.bookmark-shortcut')).some(item => item.title.endsWith(${JSON.stringify(origin + '/')}))`));
+  const bookmark = () => buildBookmarkMenu(origin + '/');
+  const previousClipboard = await clipboard.readText();
+  click(bookmark(), 'bookmark-copy');
+  await until(async () => await clipboard.readText() === origin + '/');
+  await clipboard.writeText(previousClipboard);
+  click(bookmark(), 'bookmark-open-new');
+  await count(3);
+  assert.equal(await active(), reopened);
+  click(bookmark(), 'bookmark-edit');
+  await until(() => evaluate('Boolean(document.querySelector(".bookmark-editor"))'));
+  await evaluate(`document.querySelector('.bookmark-editor input').value = '右键编辑'; document.querySelector('.bookmark-editor').requestSubmit()`);
+  await until(() => evaluate('Array.from(document.querySelectorAll(".bookmark-shortcut")).some(item => item.textContent === "右键编辑")'));
+  click(buildBookmarkMenu(), 'bookmark-folder-new');
+  await until(() => evaluate('!document.querySelector("#bookmark-folder-form").hidden'));
+  await evaluate(`document.querySelector('#bookmark-folder-name').value = '右键文件夹'; document.querySelector('#bookmark-folder-form').requestSubmit()`);
+  await until(() => evaluate('Array.from(document.querySelectorAll(".bookmark-shortcut")).some(item => item.textContent === "右键文件夹")'));
+  click(bookmark(), 'bookmark-move');
+  await until(() => evaluate('!document.querySelector("#bookmark-move-form").hidden'));
+  await evaluate(`{
+    const select = document.querySelector('#bookmark-destination');
+    select.value = Array.from(select.options).find(item => item.textContent === '右键文件夹').value;
+    document.querySelector('#bookmark-move-form').requestSubmit();
+  }`);
+  await until(() => evaluate('!Array.from(document.querySelectorAll(".bookmark-shortcut")).some(item => item.textContent === "右键编辑")'));
+  click(bookmark(), 'bookmark-delete');
+  await until(() => evaluate('!document.querySelector("#bookmark-delete-confirm").hidden'));
+  await evaluate('document.querySelector("#bookmark-delete-accept").click()');
+  await until(() => evaluate('!document.querySelector(".bookmark-row .bookmark-title:not(.bookmark-folder)")'));
+  await press(ui, 'Escape', []);
+  await until(() => evaluate('document.querySelector("#bookmark-panel").hidden'));
+  for (const [selector, action] of [['.tab', 'tab-context-menu'], ['#bookmark-bar', 'bookmark-context-menu']]) {
+    let received;
+    const listener = (_event, command, value) => { if (command === action) received = value; };
+    ipcMain.on('browser:action', listener);
+    try {
+      await evaluate(`document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 40 }))`);
+      await until(() => received);
+      assert.equal(received.x, 40);
+      await press(ui, 'Escape', []);
+    } finally {
+      ipcMain.off('browser:action', listener);
+    }
+  }
+  console.log('通过标签页菜单、书签栏菜单、恢复顺序、静音、网页查找和快捷键验证');
+}
+
+module.exports = { checkBrowserActions };

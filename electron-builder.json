@@ -1,0 +1,27 @@
+{
+  "appId": "com.petrel.browser",
+  "directories": {
+    "output": "out"
+  },
+  "files": [
+    "dist/renderer/**/*",
+    "src/main/**/*",
+    "src/shared/**/*",
+    "src/preload/**/*",
+    "src/renderer/bookmark-popup/**/*",
+    "src/renderer/styles/base.css",
+    "assets/branding/petrel-icon-v2.png",
+    "assets/icons/**/*",
+    "assets/menu/**/*",
+    "package.json"
+  ],
+  "win": {
+    "icon": "assets/branding/petrel.ico",
+    "target": "nsis",
+    "artifactName": "${productName}-Setup-${version}-${arch}.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true
+  }
+}

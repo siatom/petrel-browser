@@ -1,0 +1,12 @@
+[
+  { "id": "openai", "name": "OpenAI", "protocol": "openai", "endpoint": "https://api.openai.com/v1/chat/completions", "model": "gpt-4o-mini" },
+  { "id": "deepseek", "name": "DeepSeek", "protocol": "openai", "endpoint": "https://api.deepseek.com/chat/completions", "model": "deepseek-flash" },
+  { "id": "qwen", "name": "通义千问 · 阿里云百炼", "protocol": "openai", "endpoint": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions", "model": "qwen-plus" },
+  { "id": "moonshot", "name": "Kimi · Moonshot", "protocol": "openai", "endpoint": "https://api.moonshot.cn/v1/chat/completions", "model": "kimi-k2.5" },
+  { "id": "zhipu", "name": "智谱 GLM", "protocol": "openai", "endpoint": "https://open.bigmodel.cn/api/paas/v4/chat/completions", "model": "glm-4-flash" },
+  { "id": "siliconflow", "name": "硅基流动", "protocol": "openai", "endpoint": "https://api.siliconflow.cn/v1/chat/completions", "model": "Qwen/Qwen3-8B" },
+  { "id": "anthropic", "name": "Anthropic · Claude", "protocol": "anthropic", "endpoint": "https://api.anthropic.com/v1/messages", "model": "claude-sonnet-4-5" },
+  { "id": "gemini", "name": "Google · Gemini", "protocol": "gemini", "endpoint": "https://generativelanguage.googleapis.com/v1beta", "model": "gemini-2.5-flash" },
+  { "id": "ollama", "name": "Ollama · 本机模型", "protocol": "ollama", "endpoint": "http://localhost:11434/api/chat", "model": "qwen3:8b" },
+  { "id": "custom", "name": "自定义接口", "protocol": "openai", "endpoint": "", "model": "" }
+]

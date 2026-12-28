@@ -1,0 +1,1391 @@
+const { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, nativeImage, nativeTheme, protocol, session, shell } = require('electron');
+const path = require('node:path');
+const fs = require('node:fs');
+const { pathToFileURL } = require('node:url');
+const { createDownloads } = require('./downloads');
+const { exportBookmarks, importBookmarks, bookmarkIcon } = require('./bookmark-html');
+const { openPasswords, passwordOrigin } = require('./passwords');
+const { createIconLoader, trackIconRedirects } = require('./page-icons');
+const { syncMissingBookmarkIcons } = require('./bookmark-icon-sync');
+const { checkBookmarkLinks, invalidBookmarkKeys } = require('./bookmark-links');
+const { openHistory } = require('./history');
+const { openTranslation } = require('./translation');
+const { openAI } = require('./ai');
+const { menuItem } = require('./menu-icons');
+const { createPageControls } = require('./page-controls');
+const { createAddressSuggestions } = require('./address-suggestions');
+const { ancestors, updateBookmarks, mergeBookmarks, syncBookmarkIcons, bookmarkIconOrigins, associateBookmarkIcons } = require('./bookmarks');
+const { bookmarkItems, openBookmarkPopup } = require('./bookmark-popup');
+const { registerInternalProtocol, loadInternalPage, updateTabLocation } = require('./internal-navigation');
+
+protocol.registerSchemesAsPrivileged([{ scheme: 'petrel', privileges: { standard: true, secure: true } }]);
+
+if (!app.isPackaged && process.argv.includes('--dev')) {
+  require('electron-reload')(path.join(__dirname, '..'), { electron: process.execPath, hardResetMethod: 'exit' });
+}
+
+const tabBarHeight = 39;
+const chromeHeight = tabBarHeight + 49;
+const bookmarkBarHeight = 34;
+const tabs = new Map();
+const closedTabs = [];
+const internalPages = new Map([
+  ['passwords', '密码'], ['bookmarks', '书签'], ['ai', 'AI'], ['translation', '翻译'],
+  ['history', '历史记录'], ['downloads', '下载'], ['settings', '设置'],
+]);
+let window;
+let profile;
+let downloads;
+let active;
+let nextId = 0;
+let panel = null;
+let bookmarks = [];
+let iconLoader;
+let iconDark;
+let bookmarkPath;
+let bookmarkMessage = '';
+let bookmarkRevision = 0;
+let bookmarkIconSyncing = false;
+let bookmarkLinkCheck = { checking: false, completed: 0, total: 0, results: [] };
+let bookmarkBarMode = 'home';
+let bookmarkPopup;
+let bookmarkRenaming = false;
+let toolsOpen = false;
+let pageControls;
+let addressSuggestions;
+let themeMessage = '';
+let browsingHistory;
+let historyRevision = 0;
+let historyMessage = '';
+let passwords;
+let passwordStatus = '正在读取系统密码库。';
+let passwordOffer;
+let offerTimer;
+let translation;
+let ai;
+let aiTesting = false;
+let translationStatus = '正在读取 AI 与翻译设置。';
+const translationRequests = new Map();
+
+async function aiSettings(event, action, value) {
+  if (!trustShell(event) || panel !== 'ai') return { error: 'AI 设置面板未打开。' };
+  if (!ai) return { error: translationStatus };
+  try {
+    if (action === 'read') return { settings: ai.read() };
+    if (action === 'save') return { settings: await ai.save(value) };
+    if (action !== 'test') return { error: '无效的 AI 设置操作。' };
+    if (aiTesting) return { error: '正在测试连接，请稍候。' };
+    aiTesting = true;
+    try { return await ai.test(value); }
+    finally { aiTesting = false; }
+  } catch (error) {
+    return { error: error.code ? '无法保存 AI 设置。' : error.message };
+  }
+}
+
+function translationPage(event) {
+  const page = tabs.get(active)?.view.webContents;
+  return page && event.sender === page && event.senderFrame === page.mainFrame &&
+    httpUrl(page.getURL()) && !panel;
+}
+
+async function translationSettings(event, action, value) {
+  if (!trustShell(event) || panel !== 'translation') return { error: '翻译设置面板未打开。' };
+  if (!translation) return { error: translationStatus };
+  try {
+    if (action === 'read') return { settings: translation.read() };
+    if (action !== 'save') return { error: '无效的翻译设置操作。' };
+    const settings = await translation.save(value);
+    for (const { view } of tabs.values()) view.webContents.send('translation:palette', settings.palette);
+    return { settings };
+  } catch (error) {
+    return { error: error.code ? '无法保存翻译设置。' : error.message };
+  }
+}
+
+async function translateParagraph(event, text) {
+  if (!translationPage(event)) return { error: '请在当前网页中触发翻译。' };
+  if (!translation) return { error: translationStatus };
+  const id = event.sender.id;
+  const pending = translationRequests.get(id) ?? 0;
+  if (pending >= 4) return { error: '正在翻译的内容较多，请稍后重试。' };
+  translationRequests.set(id, pending + 1);
+  try {
+    return await translation.translate(text);
+  } finally {
+    const remaining = (translationRequests.get(id) ?? 1) - 1;
+    if (remaining) translationRequests.set(id, remaining);
+    else translationRequests.delete(id);
+  }
+}
+
+function clearOffer() {
+  clearTimeout(offerTimer);
+  passwordOffer = null;
+}
+
+function trustShell(event) {
+  return window && !window.isDestroyed() && event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame;
+}
+
+function offerPassword(event, value) {
+  const page = tabs.get(active)?.view.webContents;
+  const frame = event.senderFrame;
+  if (!passwords || !page || event.sender !== page || frame !== page.mainFrame || panel || !frame) return;
+  const origin = passwordOrigin(frame.url);
+  const { username, password } = value ?? {};
+  if (!origin || typeof username !== 'string' || username.length > 512 || typeof password !== 'string' ||
+      !password || password.length > 4096) return;
+  const offer = { origin, username, password };
+  if (passwords.matches(offer)) return;
+  clearOffer();
+  passwordOffer = offer;
+  offerTimer = setTimeout(() => {
+    clearOffer();
+    layout();
+    publish();
+  }, 60000);
+  layout();
+  publish();
+}
+
+async function passwordAction(event, action, value) {
+  if (!trustShell(event) || !passwords || panel !== 'passwords') return { error: '密码管理当前不可用。' };
+  try {
+    if (action === 'read') {
+      const password = passwords.read(value);
+      return password === undefined ? { error: '该密码已被移除。' } : { password };
+    }
+    if (action === 'save') await passwords.save(value ?? {});
+    else if (action === 'remove' && typeof value === 'string') await passwords.remove(value);
+    publish();
+    return {};
+  } catch (error) {
+    return { error: error instanceof Error && !error.code ? error.message : '无法保存密码。' };
+  }
+}
+
+function httpUrl(value) {
+  try {
+    const url = new URL(value);
+    return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function address(value) {
+  const input = value.trim();
+  if (!input) return null;
+  if (/^petrel:/i.test(input)) return input;
+  const direct = httpUrl(input);
+  if (direct) return direct;
+  if (/^(localhost|\[[\da-f:]+\]|[^\s/:]+\.[^\s/:]+)(:\d+)?([/?#].*)?$/i.test(input)) {
+    const protocol = /^(localhost|127\.0\.0\.1|\[::1\])(?=[:/?#]|$)/i.test(input) ? 'http://' : 'https://';
+    const host = httpUrl(protocol + input);
+    if (host) return host;
+  }
+  return 'https://www.google.com/search?q=' + encodeURIComponent(input);
+}
+
+function internalPage(value) {
+  const url = URL.parse(value);
+  const name = url?.hostname.toLowerCase();
+  if (!url || url.protocol !== 'petrel:' || !internalPages.has(name) || url.username || url.password ||
+      url.port || !['', '/'].includes(url.pathname) || url.search || url.hash) return null;
+  return name;
+}
+
+function tabAddress(tab) {
+  return tab.panel ? 'petrel://' + tab.panel : tab.error || tab.pendingUrl || httpUrl(tab.view.webContents.getURL());
+}
+
+function send(channel, data) {
+  if (window && !window.isDestroyed()) window.webContents.send(channel, data);
+}
+
+function publish() {
+  if (!window || window.isDestroyed()) return;
+  const state = [...tabs.values()].map(tab => {
+    const { id, view, error } = tab;
+    const page = view.webContents;
+    return {
+      id, home: tab.home,
+      title: internalPages.get(tab.panel) || page.getTitle() || (page.getURL() && page.getURL() !== 'about:blank' ? page.getURL() : '新标签页'),
+      favicon: tab.panel || error ? undefined : tab.home ? '../assets/branding/petrel-icon-v2.png' : tab.favicon,
+      muted: page.isAudioMuted(),
+      url: tabAddress(tab) || page.getURL(), loading: !tab.panel && page.isLoading(), error: tab.panel ? '' : error,
+      back: page.navigationHistory.canGoBack(), forward: page.navigationHistory.canGoForward(),
+    };
+  });
+  const offer = passwordOffer && { origin: passwordOffer.origin, username: passwordOffer.username };
+  const favicons = bookmarks.filter(item => item.url && item.favicon).map(item => ({ url: item.url, favicon: item.favicon }));
+  send('browser:state', {
+    theme: { mode: nativeTheme.themeSource, dark: nativeTheme.shouldUseDarkColors, message: themeMessage },
+    tabs: state, active, panel, bookmarks, bookmarkMessage, bookmarkRevision, bookmarkIconSyncing, bookmarkLinkCheck, offer,
+    favicons,
+    bookmarkBarVisible: showBookmarkBar(), bookmarkBarMode, toolsOpen, historyRevision, historyMessage,
+    pageControls: pageControls.state(),
+    passwords: panel === 'passwords' ? passwords?.list() ?? [] : [],
+    passwordStatus, passwordReady: Boolean(passwords),
+    translationStatus,
+    find: !panel && tabs.get(active)?.findOpen ? {
+      query: tabs.get(active).findQuery, ...tabs.get(active).findResult,
+    } : null,
+  });
+}
+
+function recordVisit(tab, rawUrl) {
+  const url = httpUrl(rawUrl);
+  tab.visitId = null;
+  if (!url || !browsingHistory) return;
+  try {
+    tab.visitId = browsingHistory.visit(url, Date.now());
+    historyMessage = '';
+    historyRevision++;
+  } catch {
+    historyMessage = '无法保存浏览历史。';
+  }
+}
+
+function updateVisitTitle(tab, title) {
+  if (!tab.visitId || !title) return;
+  try {
+    if (browsingHistory.title(tab.visitId, title)) historyRevision++;
+  } catch {
+    historyMessage = '无法更新浏览历史。';
+  }
+}
+
+function manageHistory(event, action, value) {
+  if (!trustShell(event) || panel !== 'history') return { error: '历史记录面板未打开。' };
+  if (!browsingHistory) return { error: '无法读取本地浏览历史。' };
+  try {
+    if (action === 'list') {
+      const { query, offset } = value ?? {};
+      if (typeof query !== 'string' || !Number.isSafeInteger(offset) || offset < 0) return { error: '无效的搜索请求。' };
+      return browsingHistory.list(query.trim().slice(0, 512), offset);
+    }
+    if (action === 'clear') browsingHistory.clear();
+    else if (Number.isSafeInteger(value) && value > 0) {
+      if (action === 'remove') browsingHistory.remove(value);
+      if (action === 'open') {
+        const url = httpUrl(browsingHistory.url(value));
+        if (url) navigate(tabs.get(active), url);
+        else return { error: '该记录已被移除。' };
+      }
+    }
+    if (action === 'clear' || action === 'remove') {
+      historyMessage = '';
+      historyRevision++;
+      publish();
+    }
+    return {};
+  } catch {
+    return { error: '无法完成历史记录操作。' };
+  }
+}
+
+function showBookmarkBar() {
+  const tab = tabs.get(active);
+  return bookmarkBarMode === 'always' || Boolean(!panel && tab && (tab.home || tab.view.webContents.getURL() === 'about:blank'));
+}
+
+function setBookmarkBarMode(mode) {
+  if (!['always', 'home'].includes(mode) || mode === bookmarkBarMode) return;
+  const file = path.join(app.getPath('userData'), 'bookmark-bar-mode');
+  try {
+    fs.writeFileSync(file + '.tmp', mode, 'utf8');
+    fs.renameSync(file + '.tmp', file);
+    bookmarkBarMode = mode;
+    bookmarkMessage = '';
+  } catch {
+    bookmarkMessage = '无法保存书签栏设置。';
+    togglePanel('bookmarks', true);
+    return;
+  }
+  layout();
+  publish();
+}
+
+function loadBookmarks() {
+  bookmarkPath = path.join(app.getPath('userData'), 'bookmarks.json');
+  try {
+    const saved = JSON.parse(fs.readFileSync(bookmarkPath, 'utf8'));
+    if (!Array.isArray(saved) || !saved.every(item => item && typeof item.title === 'string' &&
+        (item.id ? typeof item.id === 'string' && !item.url :
+          typeof item.url === 'string' && httpUrl(item.url) === item.url))) {
+      throw new Error('书签格式无效');
+    }
+    for (const item of saved) {
+      if (item.favicon && !bookmarkIcon(item.favicon, undefined, httpUrl)) delete item.favicon;
+      if (item.iconUrl && httpUrl(item.iconUrl) !== item.iconUrl) delete item.iconUrl;
+    }
+    const folders = new Map(saved.filter(item => item.id).map(item => [item.id, item]));
+    if (!saved.every(item => ancestors(folders, item.parentId))) throw new Error('书签目录无效');
+    bookmarks = saved;
+  } catch (error) {
+    if (error.code === 'ENOENT') return;
+    bookmarkPath = null;
+    bookmarkMessage = '无法读取本地书签。';
+  }
+}
+
+function withCachedIcons(items) {
+  try {
+    return syncBookmarkIcons(items, browsingHistory, nativeTheme.shouldUseDarkColors);
+  } catch {
+    historyMessage = '无法读取网站图标。';
+    return items;
+  }
+}
+
+function saveBookmarks(next, message = '') {
+  if (!bookmarkPath) return;
+  const temporary = bookmarkPath + '.tmp';
+  try {
+    fs.mkdirSync(path.dirname(bookmarkPath), { recursive: true });
+    fs.writeFileSync(temporary, JSON.stringify(next, null, 2), 'utf8');
+    fs.renameSync(temporary, bookmarkPath);
+    bookmarks = next;
+    bookmarkRevision++;
+    bookmarkMessage = message;
+  } catch {
+    bookmarkMessage = '无法保存本地书签。';
+  }
+  publish();
+}
+
+async function checkBookmarkUrls() {
+  if (bookmarkLinkCheck.checking) return;
+  bookmarkLinkCheck = { checking: true, completed: 0, total: 0, results: [] };
+  try {
+    await checkBookmarkLinks({
+      items: bookmarks, profile, httpUrl, timeoutMs: 8000, concurrency: 4,
+      onProgress: (results, total) => {
+        bookmarkLinkCheck = { checking: true, completed: results.length, total, results };
+        publish();
+      },
+    });
+  } catch {
+    bookmarkMessage = '链接检查失败，请重试。';
+  } finally {
+    bookmarkLinkCheck.checking = false;
+    publish();
+  }
+}
+
+async function syncBookmarkFavicons() {
+  if (bookmarkIconSyncing) return;
+  if (!bookmarkPath) {
+    bookmarkMessage = '书签存储不可用。';
+    publish();
+    return;
+  }
+  bookmarkIconSyncing = true;
+  const dark = nativeTheme.shouldUseDarkColors;
+  try {
+    const cached = withCachedIcons(bookmarks);
+    const next = bookmarks.map((item, index) => item.favicon ? item : cached[index]);
+    if (next.some((item, index) => item !== bookmarks[index])) saveBookmarks(next);
+    await syncMissingBookmarkIcons({
+      getBookmarks: () => bookmarks,
+      saveBookmarks: (items, { total, updated, failed }) => saveBookmarks(items, total
+        ? '已更新 ' + updated + ' 个图标' + (failed ? '，' + failed + ' 个网址未获取到图标。' : '。')
+        : '所有书签均已有图标。'),
+      loadIcon: url => iconLoader.loadPageIcon(url, dark),
+      onProgress: (completed, total) => {
+        bookmarkMessage = '正在同步图标（' + completed + '/' + total + '）';
+        publish();
+      },
+      concurrency: 4,
+    });
+  } catch {
+    bookmarkMessage = '同步图标失败，请重试。';
+  } finally {
+    bookmarkIconSyncing = false;
+    publish();
+  }
+}
+
+async function exchangeBookmarks(action) {
+  const filters = [{ name: 'HTML 书签', extensions: ['html', 'htm'] }];
+  try {
+    if (action === 'bookmark-import') {
+      const result = await dialog.showOpenDialog(window, {
+        title: '导入书签', defaultPath: app.getPath('downloads'), filters, properties: ['openFile'],
+      });
+      if (result.canceled) return;
+      if (!bookmarkPath) throw new Error('书签存储不可用。');
+      const file = result.filePaths[0];
+      if ((await fs.promises.stat(file)).size > 8 * 1024 * 1024) throw new Error('书签文件过大');
+      const incoming = await importBookmarks(await fs.promises.readFile(file, 'utf8'), httpUrl);
+      const merged = mergeBookmarks(bookmarks, incoming);
+      const additions = merged.slice(bookmarks.length);
+      if (additions.length) {
+        const folders = additions.filter(item => item.id).length;
+        const pages = additions.length - folders;
+        const summary = [pages && pages + ' 个书签', folders && folders + ' 个文件夹'].filter(Boolean).join('、');
+        saveBookmarks(withCachedIcons(merged), '已导入 ' + summary + '。');
+        return;
+      }
+      bookmarkMessage = incoming.length ? '书签均已存在。' : '文件中没有可导入的网页书签。';
+    } else {
+      const result = await dialog.showSaveDialog(window, {
+        title: '导出书签', defaultPath: path.join(app.getPath('downloads'), 'petrel-bookmarks.html'), filters,
+      });
+      if (result.canceled) return;
+      await fs.promises.writeFile(result.filePath, exportBookmarks(bookmarks), 'utf8');
+      bookmarkMessage = '书签已导出。';
+    }
+  } catch {
+    bookmarkMessage = action === 'bookmark-import' ? '无法导入该书签文件。' : '无法导出书签文件。';
+  }
+  publish();
+}
+
+function toggleBookmark(tab) {
+  const page = tab?.view.webContents;
+  const url = tab && !tab.panel && !tab.error && httpUrl(page.getURL());
+  if (!url) return;
+  const existing = bookmarks.some(item => item.url === url);
+  if (existing) saveBookmarks(bookmarks.filter(item => item.url !== url));
+  else {
+    const favicon = tab.favicon;
+    saveBookmarks([{ url, title: page.getTitle() || url, ...(favicon && { favicon }) }, ...bookmarks]);
+  }
+}
+
+async function refreshPageIcon(tab, sources) {
+  const page = tab.view.webContents;
+  const url = httpUrl(page.getURL());
+  if (!url || tab.error) return;
+  const { origin } = new URL(url);
+  const dark = nativeTheme.shouldUseDarkColors;
+  const favicon = await iconLoader.loadIcons(tab, origin, sources);
+  if (dark !== nativeTheme.shouldUseDarkColors) return;
+  if (!favicon || page.isDestroyed() || tab.error || URL.parse(page.getURL())?.origin !== origin) return;
+  if (tab.visitId) {
+    try {
+      browsingHistory.saveIcon(origin, favicon, tab.visitId, dark);
+    } catch {
+      historyMessage = '无法缓存网站图标。';
+    }
+  }
+  tab.favicon = favicon;
+  let changed = false;
+  const next = bookmarks.map(item => {
+    if (!item.url || item.favicon === favicon || !bookmarkIconOrigins(item.url, item.iconUrl).includes(origin)) return item;
+    changed = true;
+    return { ...item, favicon };
+  });
+  if (changed) {
+    saveBookmarks(next, bookmarkMessage);
+  } else {
+    publish();
+  }
+}
+
+function buildBookmarkFolderMenu(id, icons, start) {
+  const children = new Map();
+  for (const item of bookmarks) {
+    if (!children.has(item.parentId)) children.set(item.parentId, []);
+    children.get(item.parentId).push(item);
+  }
+  function items(parent) {
+    const entries = children.get(parent) ?? [];
+    if (!entries.length) return [{ label: '空文件夹', enabled: false }];
+    return entries.map(item => {
+      const label = item.title.replaceAll('&', '&&');
+      if (item.id) return menuItem('folder', { label, submenu: items(item.id) });
+      const entry = menuItem('bookmark', { label, toolTip: item.title + '\n' + item.url, click: () => navigate(tabs.get(active), item.url) });
+      const source = icons[item.url];
+      if (!source) return entry;
+      const image = nativeImage.createFromDataURL(source);
+      if (image.isEmpty()) return entry;
+      entry.icon = image.resize({ width: 16, height: 16 });
+      entry.icon.addRepresentation({ scaleFactor: 2, dataURL: source });
+      return entry;
+    });
+  }
+  if (!id) children.set(undefined, (children.get(undefined) ?? []).slice(start));
+  return Menu.buildFromTemplate(items(id));
+}
+
+function layout() {
+  if (!window || window.isDestroyed()) return;
+  const [width, height] = window.getContentSize();
+  const top = chromeHeight + (passwordOffer ? 48 : 0) + (showBookmarkBar() ? bookmarkBarHeight : 0) + (!panel && tabs.get(active)?.findOpen ? 44 : 0);
+  for (const { id, view, home, error } of tabs.values()) {
+    const visible = id === active && !panel && !home && !error;
+    view.setVisible(visible);
+    if (visible) view.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top) });
+  }
+}
+
+function select(id) {
+  if (!tabs.has(id)) return;
+  addressSuggestions.close('dismiss');
+  if (active !== id) clearOffer();
+  active = id;
+  panel = tabs.get(id).panel ?? null;
+  layout();
+  const tab = tabs.get(id);
+  if (!panel && !tab.home && !tab.error) tab.view.webContents.focus();
+  else window.webContents.focus();
+  publish();
+}
+
+function navigate(tab, url) {
+  if (!tab || !url) return;
+  addressSuggestions.close('dismiss');
+  if (/^petrel:/i.test(url)) {
+    const name = internalPage(url);
+    if (name) {
+      tab.panel = name;
+      tab.error = '';
+      if (tab.id === active) {
+        panel = name;
+        window.webContents.focus();
+      }
+      layout();
+      void loadInternalPage(tab.view.webContents, 'petrel://' + name).catch(() => {});
+      publish();
+      return;
+    }
+    tab.panel = null;
+    tab.home = false;
+    tab.error = url;
+    if (tab.id === active) panel = null;
+    layout();
+    publish();
+    return;
+  }
+  tab.panel = null;
+  tab.home = false;
+  tab.error = '';
+  tab.pendingUrl = url;
+  if (tab.id === active) panel = null;
+  layout();
+  tab.view.webContents.focus();
+  tab.view.webContents.loadURL(url).catch(() => {});
+  publish();
+}
+
+function close(id) {
+  const tab = tabs.get(id);
+  if (!tab) return;
+  const ids = [...tabs.keys()];
+  closedTabs.push({ url: tabAddress(tab), index: ids.indexOf(id), muted: tab.view.webContents.isAudioMuted() });
+  if (closedTabs.length > 25) closedTabs.shift();
+  tabs.delete(id);
+  window.contentView.removeChildView(tab.view);
+  tab.view.webContents.close();
+  if (!tabs.size) createTab();
+  else if (active === id) select(ids[ids.indexOf(id) + 1] ?? ids[ids.indexOf(id) - 1]);
+  else publish();
+}
+
+function restoreTab() {
+  const saved = closedTabs.pop();
+  if (!saved) return;
+  const tab = createTab(saved.url);
+  tab.view.webContents.setAudioMuted(saved.muted);
+  const ordered = [...tabs.values()].filter(item => item !== tab);
+  ordered.splice(Math.min(saved.index, ordered.length), 0, tab);
+  tabs.clear();
+  for (const item of ordered) tabs.set(item.id, item);
+  publish();
+}
+
+function reloadTab(tab, bypassCache) {
+  if (!tab || tab.home || tab.panel) return;
+  if (tab.error) navigate(tab, httpUrl(tab.error));
+  else if (bypassCache) tab.view.webContents.reloadIgnoringCache();
+  else tab.view.webContents.reload();
+}
+
+function openFind() {
+  const tab = tabs.get(active);
+  if (!tab || tab.home || tab.error || panel) return;
+  tab.findOpen = true;
+  layout();
+  publish();
+  window.webContents.focus();
+  send('browser:find-focus');
+}
+
+function findInTab(query, forward, next) {
+  const tab = tabs.get(active);
+  if (!tab?.findOpen || panel || typeof query !== 'string' || query.length > 512) return;
+  if (query !== tab.findQuery) tab.view.webContents.stopFindInPage('clearSelection');
+  tab.findQuery = query;
+  if (!query) {
+    tab.view.webContents.stopFindInPage('clearSelection');
+    tab.findResult = { activeMatchOrdinal: 0, matches: 0 };
+    publish();
+    return;
+  }
+  tab.view.webContents.findInPage(query, { forward, findNext: !next });
+}
+
+function closeFind() {
+  const tab = tabs.get(active);
+  if (!tab?.findOpen) return;
+  tab.findOpen = false;
+  tab.view.webContents.stopFindInPage('clearSelection');
+  layout();
+  publish();
+  tab.view.webContents.focus();
+}
+
+function buildTabMenu(id) {
+  const tab = tabs.get(id);
+  const entries = [
+    menuItem('panel-top', { id: 'tab-new', label: '新建标签页', accelerator: 'CommandOrControl+T', click: () => createTab() }),
+    menuItem('undo-2', { id: 'tab-restore', label: '重新打开关闭的标签页', accelerator: 'CommandOrControl+Shift+T', enabled: closedTabs.length > 0, click: restoreTab }),
+  ];
+  if (!tab) return Menu.buildFromTemplate(entries);
+  const ids = [...tabs.keys()];
+  const right = ids.slice(ids.indexOf(id) + 1);
+  return Menu.buildFromTemplate([
+    ...entries, { type: 'separator' },
+    menuItem('rotate-cw', { id: 'tab-reload', label: '重新加载', accelerator: 'CommandOrControl+R', enabled: !tab.home && !tab.panel, click: () => reloadTab(tab, false) }),
+    menuItem('copy', { id: 'tab-duplicate', label: '复制标签页', click: () => createTab(tabAddress(tab)) }),
+    menuItem(tab.view.webContents.isAudioMuted() ? 'volume-2' : 'volume-x', {
+      id: 'tab-mute', label: tab.view.webContents.isAudioMuted() ? '取消标签页静音' : '标签页静音',
+      click: () => {
+        if (!tabs.has(id)) return;
+        tab.view.webContents.setAudioMuted(!tab.view.webContents.isAudioMuted());
+        publish();
+      },
+    }),
+    { type: 'separator' },
+    menuItem('panel-top', { id: 'tab-close', label: '关闭标签页', accelerator: 'CommandOrControl+W', click: () => close(id) }),
+    menuItem('panel-top', { id: 'tab-close-others', label: '关闭其他标签页', enabled: ids.length > 1, click: () => {
+      select(id);
+      for (const other of ids.filter(value => value !== id)) close(other);
+    } }),
+    menuItem('panel-top', { id: 'tab-close-right', label: '关闭右侧标签页', enabled: right.length > 0, click: () => {
+      for (const other of right) close(other);
+    } }),
+  ]);
+}
+
+function bookmarkCommand(action, item) {
+  togglePanel('bookmarks', true);
+  send('browser:bookmark-command', { action, key: item?.id ?? item?.url, parentId: item?.id ?? item?.parentId });
+}
+
+function buildBookmarkMenu(key, onRename) {
+  const item = bookmarks.find(entry => (entry.id ?? entry.url) === key);
+  const folders = new Map(bookmarks.filter(entry => entry.id).map(entry => [entry.id, entry]));
+  const pages = item?.url ? [item] : bookmarks.filter(entry => entry.url && (!item || ancestors(folders, entry.parentId)?.some(folder => folder.id === item.id)));
+  const entries = [];
+  if (pages.length) entries.push(menuItem('external-link', {
+    id: 'bookmark-open-new', label: item?.url ? '在新标签页中打开' : '在新标签页中打开全部书签',
+    click: () => { for (const page of pages) createTab(page.url, false); },
+  }));
+  if (item?.url) entries.push(
+    menuItem('external-link', { id: 'bookmark-open-current', label: '在当前标签页中打开', click: () => navigate(tabs.get(active), item.url) }),
+    menuItem('link', { id: 'bookmark-copy', label: '复制书签地址', click: () => clipboard.writeText(item.url) }),
+  );
+  if (item) entries.push(
+    menuItem('text-cursor-input', { id: 'bookmark-rename', label: '重命名', click: () => onRename?.(item) }),
+    ...(item.url ? [menuItem('text-cursor-input', { id: 'bookmark-edit', label: '编辑书签', click: () => bookmarkCommand('edit', item) })] : []),
+    menuItem('folder', { id: 'bookmark-move', label: '移动', click: () => bookmarkCommand('move', item) }),
+    menuItem('scissors', { id: 'bookmark-delete', label: '删除', click: () => bookmarkCommand('delete', item) }),
+  );
+  if (entries.length) entries.push({ type: 'separator' });
+  entries.push(
+    menuItem('bookmark', { id: 'bookmark-add-current', label: '收藏当前网页', enabled: Boolean(httpUrl(tabs.get(active)?.view.webContents.getURL())), click: () => {
+      const tab = tabs.get(active);
+      const page = tab?.view.webContents;
+      const url = httpUrl(page?.getURL());
+      if (!url) return;
+      const existing = bookmarks.find(entry => entry.url === url);
+      if (existing) bookmarkCommand('edit', existing);
+      else saveBookmarks([{ url, title: page.getTitle() || url, favicon: tab.favicon, parentId: item?.id ?? item?.parentId }, ...bookmarks]);
+    } }),
+    menuItem('folder', { id: 'bookmark-folder-new', label: '新建文件夹', click: () => bookmarkCommand('folder', item) }),
+    menuItem('bookmark', { id: 'bookmark-manager', label: '管理书签', accelerator: 'CommandOrControl+Shift+O', click: () => togglePanel('bookmarks', true) }),
+    menuItem('panel-top', { id: 'bookmark-bar-toggle', label: '始终显示书签栏', type: 'checkbox', checked: bookmarkBarMode === 'always', accelerator: 'CommandOrControl+Shift+B', click: () => setBookmarkBarMode(bookmarkBarMode === 'always' ? 'home' : 'always') }),
+  );
+  return Menu.buildFromTemplate(entries);
+}
+
+function popupMenu(menu, value, callback) {
+  const { x, y } = value ?? {};
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  const [width, height] = window.getContentSize();
+  menu.popup({ window, callback, x: Math.round(Math.max(0, Math.min(x, width))), y: Math.round(Math.max(0, Math.min(y, height))) });
+}
+
+function renameBookmark(value) {
+  try {
+    saveBookmarks(updateBookmarks(bookmarks, 'bookmark-rename', value, httpUrl));
+  } catch (error) {
+    bookmarkMessage = error.message;
+    publish();
+  }
+  return bookmarks.find(item => (item.id ?? item.url) === value?.key)?.title;
+}
+
+function showBookmarkContextMenu(value) {
+  let rename;
+  const menu = buildBookmarkMenu(value?.key, item => { rename = item; });
+  popupMenu(menu, value, () => {
+    if (!rename || window.isDestroyed()) return;
+    bookmarkRenaming = true;
+    window.webContents.focus();
+    send('browser:bookmark-command', { action: 'rename', key: rename.id ?? rename.url });
+  });
+}
+
+function reorderBookmark(value) {
+  try {
+    saveBookmarks(updateBookmarks(bookmarks, 'bookmark-reorder', value, httpUrl));
+  } catch (error) {
+    bookmarkMessage = error.message;
+    publish();
+  }
+}
+
+function showBookmarkPopup(value) {
+  const { id, start, x, y } = value ?? {};
+  if (!Array.isArray(value?.folders)) return;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  if (id ? !bookmarks.some(item => item.id === id) : !Number.isInteger(start) || start < 0) return;
+  if (bookmarkPopup && !bookmarkPopup.isDestroyed()) bookmarkPopup.close();
+  bookmarkPopup = openBookmarkPopup({
+    owner: window, items: bookmarkItems(bookmarks, id, id ? 0 : start), x, y,
+    folders: value.folders.filter(folder => bookmarks.some(item => item.id === folder.id && !item.parentId)),
+    getFolderItems: key => bookmarkItems(bookmarks, key, 0),
+    onOpen: (url, newTab) => {
+      if (!bookmarks.some(item => item.url === url)) return;
+      if (newTab) createTab(url, false);
+      else navigate(tabs.get(active), url);
+    },
+    onContext: (key, position, host, dismiss) => {
+      let renameKey;
+      const [width, height] = host.getContentSize();
+      buildBookmarkMenu(key, item => { renameKey = item.id ?? item.url; }).popup({
+        window: host, callback: () => dismiss(renameKey),
+        x: Math.round(Math.max(0, Math.min(position.x, width))),
+        y: Math.round(Math.max(0, Math.min(position.y, height))),
+      });
+    },
+    onDrop: reorderBookmark,
+    onRename: renameBookmark,
+  });
+}
+
+function applyTheme() {
+  if (!window || window.isDestroyed()) return;
+  const dark = nativeTheme.shouldUseDarkColors;
+  if (iconDark !== dark) {
+    iconDark = dark;
+    const synced = withCachedIcons(bookmarks);
+    if (synced !== bookmarks) saveBookmarks(synced, bookmarkMessage);
+  }
+  window.setBackgroundColor(dark ? '#1d2320' : '#f5f4ee');
+  window.setTitleBarOverlay({ color: dark ? '#171d1a' : '#eae9e1', symbolColor: dark ? '#e4ebe4' : '#353c32' });
+  publish();
+}
+
+function setTheme(mode) {
+  if (!['system', 'light', 'dark'].includes(mode)) return;
+  const file = path.join(app.getPath('userData'), 'theme-mode');
+  try {
+    fs.writeFileSync(file + '.tmp', mode, 'utf8');
+    fs.renameSync(file + '.tmp', file);
+    nativeTheme.themeSource = mode;
+    themeMessage = '';
+  } catch {
+    themeMessage = '无法保存主题设置，请重试。';
+  }
+  applyTheme();
+}
+
+function buildThemeMenu() {
+  return Menu.buildFromTemplate([
+    ['system', '跟随系统'], ['light', '浅色'], ['dark', '深色'],
+  ].map(([mode, label]) => ({ id: 'theme-' + mode, label, type: 'radio', checked: nativeTheme.themeSource === mode, click: () => setTheme(mode) })));
+}
+
+function togglePanel(name, open = panel !== name) {
+  addressSuggestions.close('dismiss');
+  const tab = tabs.get(active);
+  if (!tab) return;
+  if (open) {
+    if (tab.panel !== name) navigate(tab, 'petrel://' + name);
+    return;
+  }
+  const page = tab.view.webContents;
+  if (page.navigationHistory.canGoBack()) page.navigationHistory.goBack();
+  else navigate(tab, 'about:blank');
+}
+
+function toggleTranslation() {
+  togglePanel('translation');
+  const tab = tabs.get(active);
+  if (!panel && tab && !tab.home && !tab.error) tab.view.webContents.focus();
+}
+
+function buildToolsMenu() {
+  const controls = pageControls.state();
+  return Menu.buildFromTemplate([
+    menuItem('key-round', { id: 'passwords', label: '密码', accelerator: 'CommandOrControl+Shift+P', click: () => togglePanel('passwords', true) }),
+    menuItem('bookmark', { id: 'bookmarks', label: '书签', accelerator: 'CommandOrControl+Shift+O', click: () => togglePanel('bookmarks', true) }),
+    menuItem('download', { id: 'downloads', label: '下载', accelerator: 'CommandOrControl+J', click: () => togglePanel('downloads', true) }),
+    menuItem('history', { id: 'history', label: '历史记录', accelerator: 'CommandOrControl+H', click: () => togglePanel('history', true) }),
+    menuItem('key-round', { id: 'ai', label: 'AI', accelerator: 'CommandOrControl+Shift+A', click: () => togglePanel('ai', true) }),
+    menuItem('text-cursor-input', { id: 'translation', label: '翻译', accelerator: 'CommandOrControl+Shift+Y', click: () => togglePanel('translation', true) }),
+    menuItem('panel-top', { id: 'settings', label: '设置', accelerator: 'CommandOrControl+,', click: () => togglePanel('settings', true) }),
+    { type: 'separator' },
+    menuItem('panel-top', { label: '书签栏', submenu: [
+      menuItem('pin', { id: 'bookmark-bar-always', label: '始终显示', type: 'radio', checked: bookmarkBarMode === 'always',
+        accelerator: bookmarkBarMode === 'home' ? 'CommandOrControl+Shift+B' : undefined, click: () => setBookmarkBarMode('always') }),
+      menuItem('house', { id: 'bookmark-bar-home', label: '仅在空白页和开始页显示', type: 'radio', checked: bookmarkBarMode === 'home',
+        accelerator: bookmarkBarMode === 'always' ? 'CommandOrControl+Shift+B' : undefined, click: () => setBookmarkBarMode('home') }),
+    ] }),
+    { type: 'separator' },
+    menuItem('search', { id: 'zoom', label: '页面缩放（' + Math.round(controls.zoomFactor * 100) + '%）', submenu: [
+      menuItem('search', { id: 'zoom-in', label: '放大', accelerator: 'CommandOrControl+Plus', enabled: controls.canZoomIn, click: () => pageControls.act('zoom-in') }),
+      menuItem('search', { id: 'zoom-out', label: '缩小', accelerator: 'CommandOrControl+-', enabled: controls.canZoomOut, click: () => pageControls.act('zoom-out') }),
+      menuItem('rotate-cw', { id: 'zoom-reset', label: '恢复 100%', accelerator: 'CommandOrControl+0', enabled: controls.canResetZoom, click: () => pageControls.act('zoom-reset') }),
+    ] }),
+    menuItem('panel-top', { id: 'fullscreen', label: controls.fullScreen ? '退出全屏' : '全屏', accelerator: 'F11', click: () => pageControls.act('fullscreen') }),
+    menuItem('panel-top', { id: 'devtools', label: controls.devToolsOpen ? '关闭开发者工具' : '开发者工具', accelerator: 'F12', click: () => pageControls.act('devtools') }),
+    { type: 'separator' },
+    menuItem('search', { id: 'find', label: '在网页中查找', accelerator: 'CommandOrControl+F', enabled: Boolean(!panel && tabs.get(active) && !tabs.get(active).home && !tabs.get(active).error), click: openFind }),
+  ]);
+}
+
+function openToolsMenu() {
+  if (toolsOpen) return;
+  addressSuggestions.close('dismiss');
+  toolsOpen = true;
+  publish();
+  buildToolsMenu().popup({
+    window, x: window.getContentSize()[0] - 140, y: chromeHeight - 4,
+    callback: () => {
+      toolsOpen = false;
+      publish();
+    },
+  });
+}
+
+function shortcuts(event, input) {
+  if (input.type !== 'keyDown') return;
+  const key = input.key.toLowerCase();
+  if (bookmarkRenaming && key === 'escape') return;
+  if (addressSuggestions.handleEscape(event, input)) return;
+  if (pageControls.shortcut(event, input)) return;
+  const control = input.control || input.meta;
+  const page = tabs.get(active)?.view.webContents;
+  const plainControl = control && !input.alt && !input.shift;
+  if (plainControl && key === 'f') {
+    openFind();
+  } else if (plainControl && key === ',') {
+    togglePanel('settings', true);
+  } else if ((!control && !input.alt && key === 'f3') || (control && !input.alt && key === 'g')) {
+    const tab = tabs.get(active);
+    if (!tab?.findOpen) openFind();
+    else findInTab(tab.findQuery, !input.shift, true);
+  } else if (control && !input.alt && input.shift && key === 't') {
+    restoreTab();
+  } else if (control && !input.alt && (key === 'tab' || (!input.shift && ['pageup', 'pagedown'].includes(key)))) {
+    const ids = [...tabs.keys()];
+    const direction = input.shift || key === 'pageup' ? -1 : 1;
+    select(ids[(ids.indexOf(active) + direction + ids.length) % ids.length]);
+  } else if (plainControl && /^[1-9]$/.test(key)) {
+    const ids = [...tabs.keys()];
+    select(key === '9' ? ids.at(-1) : ids[Number(key) - 1]);
+  } else if ((plainControl && key === 'l') || (input.alt && !control && !input.shift && key === 'd') || (!control && !input.alt && !input.shift && key === 'f6')) {
+    window.webContents.focus();
+    send('browser:focus');
+  } else if (plainControl && key === 't') {
+    createTab();
+  } else if ((plainControl && key === 'w') || (plainControl && key === 'f4')) {
+    close(active);
+  } else if (plainControl && key === 'j') {
+    togglePanel('downloads');
+  } else if (plainControl && key === 'h') {
+    togglePanel('history');
+  } else if (plainControl && key === 'd') {
+    toggleBookmark(tabs.get(active));
+  } else if (control && !input.alt && input.shift && key === 'o') {
+    togglePanel('bookmarks');
+  } else if (control && !input.alt && input.shift && key === 'p') {
+    togglePanel('passwords');
+  } else if (control && !input.alt && input.shift && key === 'a') {
+    togglePanel('ai');
+  } else if (control && !input.alt && input.shift && key === 'y') {
+    toggleTranslation();
+  } else if (control && !input.alt && input.shift && key === 'b') {
+    setBookmarkBarMode(bookmarkBarMode === 'always' ? 'home' : 'always');
+  } else if (input.alt && !control && !input.shift && key === 'f') {
+    openToolsMenu();
+  } else if ((control && !input.alt && key === 'r') || (!input.alt && key === 'f5')) {
+    reloadTab(tabs.get(active), Boolean(input.shift || (control && key === 'f5')));
+  } else if (!control && !input.alt && !input.shift && key === 'escape') {
+    if (panel) togglePanel(panel, false);
+    else if (tabs.get(active)?.findOpen) closeFind();
+    else if (page?.isLoading()) page.stop();
+    else return;
+  } else if (input.alt && !control && !input.shift && key === 'arrowleft' && page?.navigationHistory.canGoBack()) {
+    page.navigationHistory.goBack();
+  } else if (input.alt && !control && !input.shift && key === 'arrowright' && page?.navigationHistory.canGoForward()) {
+    page.navigationHistory.goForward();
+  } else return;
+  event.preventDefault();
+}
+
+function buildPageMenu(page, params) {
+  const { editFlags, frame, hasImageContents, isEditable, linkURL, mediaFlags, mediaType, selectionText, srcURL, x, y } = params;
+  const link = httpUrl(linkURL);
+  const source = httpUrl(srcURL);
+  const selected = selectionText.trim();
+  const mediaLabel = { image: '图片', video: '视频', audio: '音频' }[mediaType];
+  const playable = mediaType === 'video' || mediaType === 'audio';
+  const sourceItems = mediaLabel && source ? [
+    menuItem('external-link', { label: '在新标签页中打开' + mediaLabel, click: () => createTab(source, false) }),
+    menuItem('link', { label: '复制' + mediaLabel + '地址', click: () => clipboard.writeText(source) }),
+    ...(!playable || mediaFlags.canSave ? [
+      menuItem('download', { label: mediaLabel + '另存为…', click: () => page.downloadURL(source) }),
+    ] : []),
+  ] : [];
+  const history = page.navigationHistory;
+  const mediaAction = operation => {
+    if (!frame || frame.detached) return;
+    const zoom = page.getZoomFactor();
+    const hit = frame === page.mainFrame ? [x / zoom, y / zoom] : null;
+    const args = [mediaType, srcURL, hit].map(value => JSON.stringify(value)).join(', ');
+    void frame.executeJavaScript(`((tag, source, hit) => {
+      const pointed = hit && document.elementFromPoint(...hit)?.closest(tag);
+      const matches = media => (media.currentSrc || media.src) === source;
+      const candidates = Array.from(document.querySelectorAll(tag)).filter(matches);
+      const target = pointed && matches(pointed) ? pointed : candidates.length === 1 ? candidates[0] : null;
+      if (target) return (${operation})(target);
+    })(${args})`, true).catch(() => {});
+  };
+  const groups = [
+    link && [
+      menuItem('external-link', { label: '在新标签页中打开链接', click: () => createTab(link, false) }),
+      menuItem('link', { label: '复制链接地址', click: () => clipboard.writeText(link) }),
+      menuItem('download', { label: '链接另存为…', click: () => page.downloadURL(link) }),
+    ],
+    mediaType === 'image' && [
+      menuItem('image', { label: '复制图片', enabled: hasImageContents, click: () => page.copyImageAt(x, y) }),
+      ...sourceItems,
+    ],
+    playable && [
+      menuItem(mediaFlags.isPaused ? 'play' : 'pause', {
+        label: (mediaFlags.isPaused ? '播放' : '暂停') + mediaLabel,
+        enabled: Boolean(frame) && !mediaFlags.inError,
+        click: () => mediaAction(media => media.paused ? media.play() : media.pause()),
+      }),
+      menuItem(mediaFlags.isMuted ? 'volume-2' : 'volume-x', {
+        label: mediaFlags.isMuted ? '取消静音' : '静音',
+        enabled: Boolean(frame) && mediaFlags.hasAudio,
+        click: () => mediaAction(media => { media.muted = !media.muted; }),
+      }),
+      menuItem('repeat', {
+        label: '循环播放', type: 'checkbox', checked: mediaFlags.isLooping, enabled: Boolean(frame),
+        click: () => mediaAction(media => { media.loop = !media.loop; }),
+      }),
+      ...sourceItems,
+    ],
+    isEditable && [
+      menuItem('undo-2', { label: '撤销', accelerator: 'CommandOrControl+Z', role: 'undo', enabled: editFlags.canUndo }),
+      menuItem('redo-2', { label: '重做', accelerator: process.platform === 'win32' ? 'Ctrl+Y' : 'CommandOrControl+Shift+Z', role: 'redo', enabled: editFlags.canRedo }),
+      { type: 'separator' },
+      menuItem('scissors', { label: '剪切', accelerator: 'CommandOrControl+X', role: 'cut', enabled: editFlags.canCut }),
+      menuItem('copy', { label: '复制', accelerator: 'CommandOrControl+C', role: 'copy', enabled: editFlags.canCopy }),
+      menuItem('clipboard', { label: '粘贴', accelerator: 'CommandOrControl+V', role: 'paste', enabled: editFlags.canPaste }),
+      menuItem('text-cursor-input', { label: '全选', accelerator: 'CommandOrControl+A', role: 'selectAll', enabled: editFlags.canSelectAll }),
+    ],
+    !isEditable && selected && [
+      menuItem('copy', { label: '复制选中文字', accelerator: 'CommandOrControl+C', role: 'copy', enabled: editFlags.canCopy }),
+      menuItem('search', { label: '在新标签页中搜索选中文字', click: () => createTab('https://www.google.com/search?q=' + encodeURIComponent(selected), false) }),
+    ],
+    !isEditable && !selected && !link && !mediaLabel && [
+      menuItem('arrow-left', { label: '后退', accelerator: 'Alt+Left', enabled: history.canGoBack(), click: () => history.goBack() }),
+      menuItem('arrow-right', { label: '前进', accelerator: 'Alt+Right', enabled: history.canGoForward(), click: () => history.goForward() }),
+      menuItem('rotate-cw', { label: '重新加载', accelerator: 'CommandOrControl+R', click: () => page.reload() }),
+    ],
+  ].filter(Boolean);
+
+  const items = groups.flatMap((group, index) => index ? [{ type: 'separator' }, ...group] : group);
+  if (items.length) items.push({ type: 'separator' });
+  items.push(menuItem('search', { id: 'inspect', label: '检查', click: () => {
+    if (page.isDestroyed()) return;
+    if (!page.isDevToolsOpened()) page.openDevTools({ mode: 'detach' });
+    page.inspectElement(x, y);
+  } }));
+  return Menu.buildFromTemplate(items);
+}
+
+function createTab(url, foreground = true) {
+  const id = ++nextId;
+  const view = new WebContentsView({
+    webPreferences: { session: profile, sandbox: true, preload: path.join(__dirname, '../preload/password.js') },
+  });
+  const tab = { id, view, home: !url, error: '', pendingUrl: httpUrl(url) || '', findOpen: false, findQuery: '', findResult: { activeMatchOrdinal: 0, matches: 0 } };
+  tabs.set(id, tab);
+  window.contentView.addChildView(view);
+  const page = view.webContents;
+  pageControls.observe(page);
+  trackIconRedirects(page, (sources, target) => {
+    const associated = associateBookmarkIcons(bookmarks, sources, target);
+    if (associated !== bookmarks) saveBookmarks(withCachedIcons(associated), bookmarkMessage);
+  });
+  page.on('context-menu', (_event, params) => {
+    buildPageMenu(page, params).popup({ window, frame: params.frame ?? undefined });
+  });
+  page.setWindowOpenHandler(({ url, disposition }) => {
+    const target = httpUrl(url);
+    if (target) createTab(target, disposition !== 'background-tab');
+    return { action: 'deny' };
+  });
+  page.on('will-navigate', (event, url) => { if (!httpUrl(url) && !internalPage(url)) event.preventDefault(); });
+  page.on('will-redirect', (event, url) => { if (!httpUrl(url) && !internalPage(url)) event.preventDefault(); });
+  page.on('before-input-event', shortcuts);
+  page.on('found-in-page', (_event, result) => {
+    if (!tab.findOpen || !tab.findQuery) return;
+    tab.findResult = { activeMatchOrdinal: result.matches ? result.activeMatchOrdinal : 0, matches: result.matches };
+    if (tab.id === active) publish();
+  });
+  page.on('did-start-loading', publish);
+  page.on('did-stop-loading', () => {
+    tab.pendingUrl = '';
+    publish();
+  });
+  page.on('did-start-navigation', (_event, target, sameDocument, mainFrame) => {
+    if (!mainFrame || sameDocument) return;
+    tab.findResult = { activeMatchOrdinal: 0, matches: 0 };
+    updateTabLocation(tab, target, internalPage);
+    if (tab.id === active) {
+      panel = tab.panel;
+      if (panel) window.webContents.focus();
+    }
+    tab.pendingUrl = httpUrl(target) || '';
+    layout();
+    publish();
+  });
+  page.on('did-redirect-navigation', (_event, target, _sameDocument, mainFrame) => {
+    if (!mainFrame) return;
+    tab.pendingUrl = httpUrl(target) || '';
+    publish();
+  });
+  page.on('did-navigate', (_event, target) => {
+    updateTabLocation(tab, target, internalPage);
+    if (tab.id === active) panel = tab.panel;
+    tab.pendingUrl = '';
+    tab.iconRequest = undefined;
+    tab.iconSources = undefined;
+    const origin = URL.parse(httpUrl(target))?.origin;
+    tab.favicon = undefined;
+    if (origin) {
+      try {
+        tab.favicon = browsingHistory?.icon(origin, nativeTheme.shouldUseDarkColors);
+      } catch {
+        historyMessage = '无法读取网站图标。';
+      }
+      tab.favicon ??= bookmarks.find(item => item.favicon && item.url === target)?.favicon
+        ?? bookmarks.find(item => item.favicon && bookmarkIconOrigins(item.url, item.iconUrl).includes(origin))?.favicon;
+    }
+    recordVisit(tab, target);
+    layout();
+    publish();
+  });
+  page.on('did-navigate-in-page', (_event, target, mainFrame) => {
+    if (!mainFrame) return;
+    recordVisit(tab, target);
+    updateVisitTitle(tab, page.getTitle());
+    publish();
+  });
+  page.on('page-title-updated', (_event, title) => {
+    updateVisitTitle(tab, title);
+    publish();
+  });
+  page.ipc.on('page:icons', async (event, sources, dark, alternate) => {
+    if (event.senderFrame !== page.mainFrame || dark !== nativeTheme.shouldUseDarkColors) return;
+    if (tab.iconSources?.dark !== dark) tab.iconRequest = undefined;
+    const selection = { dark, sources };
+    tab.iconSources = selection;
+    void refreshPageIcon(tab, sources);
+    if (!alternate.length || !tab.visitId) return;
+    const origin = URL.parse(page.getURL())?.origin;
+    if (!origin || tab.error) return;
+    if (!bookmarks.some(item => item.url && bookmarkIconOrigins(item.url, item.iconUrl).includes(origin))) return;
+    const favicon = await iconLoader.loadAlternate(alternate);
+    if (!favicon || tab.iconSources !== selection || page.isDestroyed() || tab.error) return;
+    try {
+      browsingHistory.saveIcon(origin, favicon, tab.visitId, !dark);
+    } catch {
+      historyMessage = '无法缓存网站图标。';
+    }
+  });
+  page.on('did-finish-load', () => {
+    if (tab.findOpen && tab.findQuery) page.findInPage(tab.findQuery, { forward: true, findNext: true });
+    void page.insertCSS(':has(> [data-duanyi-button]) { flex-wrap: wrap !important; row-gap: 6px; }').catch(() => {});
+    updateVisitTitle(tab, page.getTitle());
+    publish();
+    if (!tab.iconRequest) void refreshPageIcon(tab, tab.iconSources?.sources ?? []);
+  });
+  page.on('page-favicon-updated', (_event, sources) => {
+    if (sources.length && !tab.iconSources?.sources.length) void refreshPageIcon(tab, sources);
+  });
+  page.on('destroyed', () => {
+    tab.iconRequest = undefined;
+  });
+  function showLoadError(target) {
+    tab.pendingUrl = '';
+    tab.iconRequest = undefined;
+    tab.favicon = undefined;
+    tab.error = target;
+    layout();
+    publish();
+  }
+  page.on('did-fail-load', (_event, code, _description, target, mainFrame) => {
+    if (!mainFrame || code === -3) return;
+    showLoadError(target);
+  });
+  page.on('render-process-gone', () => {
+    showLoadError(page.getURL() || '网页进程已退出');
+  });
+
+  if (foreground) select(id);
+  if (url) {
+    if (/^petrel:/i.test(url)) {
+      navigate(tab, url);
+      return tab;
+    }
+    layout();
+    page.loadURL(url).catch(() => {});
+    publish();
+  }
+  return tab;
+}
+
+function handle(event, action, value) {
+  if (!trustShell(event)) return;
+  if (pageControls.act(action)) return;
+  const tab = tabs.get(active);
+  const page = tab?.view.webContents;
+  switch (action) {
+    case 'ready': publish(); break;
+    case 'theme-menu': popupMenu(buildThemeMenu(), value); break;
+    case 'theme-set': setTheme(value); break;
+    case 'new': createTab(); break;
+    case 'close': close(value); break;
+    case 'select': select(value); break;
+    case 'find': findInTab(value?.query, value?.forward !== false, value?.next === true); break;
+    case 'find-close': closeFind(); break;
+    case 'tab-context-menu': popupMenu(buildTabMenu(value?.id), value); break;
+    case 'bookmark-context-menu': showBookmarkContextMenu(value); break;
+    case 'bookmark-rename-end': bookmarkRenaming = false; break;
+    case 'bookmark-rename': bookmarkRenaming = false; renameBookmark(value); break;
+    case 'bookmark-open-new':
+      if (bookmarks.some(item => item.url === value)) createTab(value, false);
+      break;
+    case 'navigate': if (typeof value === 'string') navigate(tab, address(value)); break;
+    case 'back': if (page?.navigationHistory.canGoBack()) page.navigationHistory.goBack(); break;
+    case 'forward': if (page?.navigationHistory.canGoForward()) page.navigationHistory.goForward(); break;
+    case 'reload':
+      if (page?.isLoading()) page.stop();
+      else if (tab?.error) navigate(tab, httpUrl(tab.error));
+      else if (tab && !tab.home) page.reload();
+      break;
+    case 'downloads': togglePanel('downloads'); break;
+    case 'bookmarks': togglePanel('bookmarks'); break;
+    case 'passwords': togglePanel('passwords'); break;
+    case 'history': togglePanel('history'); break;
+    case 'bookmark-bar-mode': if (typeof value === 'string') setBookmarkBarMode(value); break;
+    case 'ai': togglePanel('ai'); break;
+    case 'translation': toggleTranslation(); break;
+    case 'settings': togglePanel('settings'); break;
+    case 'tools': openToolsMenu(); break;
+    case 'bookmark-manage': togglePanel('bookmarks', true); break;
+    case 'password-accept':
+    case 'password-dismiss': {
+      const offer = passwordOffer;
+      clearOffer();
+      layout();
+      publish();
+      if (offer && action === 'password-accept') {
+        passwords.save(offer).then(() => {
+          passwordStatus = '密码已保存。';
+          publish();
+        }).catch(() => {
+          passwordStatus = '无法保存密码。';
+          if (panel !== 'passwords') togglePanel('passwords');
+          else publish();
+        });
+      }
+      break;
+    }
+    case 'bookmark-import':
+    case 'bookmark-export':
+      void exchangeBookmarks(action);
+      break;
+    case 'bookmark-sync-icons':
+      void syncBookmarkFavicons();
+      break;
+    case 'bookmark-check-links':
+      void checkBookmarkUrls();
+      break;
+    case 'bookmark-clear-invalid': {
+      if (bookmarkLinkCheck.checking) break;
+      const selected = new Set(Array.isArray(value?.keys) ? value.keys : []);
+      const keys = invalidBookmarkKeys(bookmarks, bookmarkLinkCheck.results).filter(key => selected.has(key));
+      if (!keys.length) break;
+      const next = updateBookmarks(bookmarks, 'bookmark-delete-many', { keys }, httpUrl);
+      saveBookmarks(next, '已清除 ' + keys.length + ' 个失效链接。');
+      break;
+    }
+    case 'bookmark-toggle': toggleBookmark(tab); break;
+    case 'bookmark-folder-menu':
+      showBookmarkPopup(value);
+      break;
+    case 'bookmark-reorder': reorderBookmark(value); break;
+    case 'bookmark-open':
+      if (bookmarks.some(item => item.url === value)) navigate(tab, value);
+      break;
+    case 'bookmark-folder-add':
+    case 'bookmark-edit':
+    case 'bookmark-move':
+    case 'bookmark-delete-many': {
+      try {
+        const next = updateBookmarks(bookmarks, action, value, httpUrl);
+        saveBookmarks(action === 'bookmark-edit' ? withCachedIcons(next) : next);
+      } catch (error) {
+        bookmarkMessage = error.message;
+        publish();
+      }
+      break;
+    }
+    case 'cancel': downloads.get(value)?.cancel?.(); break;
+    case 'reveal': {
+      const row = downloads.get(value)?.row;
+      if (row?.state === 'completed') shell.showItemInFolder(row.path);
+      break;
+    }
+  }
+}
+
+app.whenReady().then(() => {
+  if (process.platform === 'win32') app.setAppUserModelId('com.petrel.browser');
+  try {
+    const saved = fs.readFileSync(path.join(app.getPath('userData'), 'theme-mode'), 'utf8');
+    nativeTheme.themeSource = ['system', 'light', 'dark'].includes(saved) ? saved : 'system';
+  } catch (error) {
+    nativeTheme.themeSource = 'system';
+    if (error.code !== 'ENOENT') themeMessage = '无法读取主题设置，请重新选择。';
+  }
+  loadBookmarks();
+  try {
+    fs.mkdirSync(app.getPath('userData'), { recursive: true });
+    browsingHistory = openHistory(path.join(app.getPath('userData'), 'history.sqlite'));
+  } catch {
+    historyMessage = '无法读取本地浏览历史。';
+  }
+  const synced = withCachedIcons(bookmarks);
+  if (synced !== bookmarks) saveBookmarks(synced, bookmarkMessage);
+  try {
+    const savedMode = fs.readFileSync(path.join(app.getPath('userData'), 'bookmark-bar-mode'), 'utf8');
+    if (['always', 'home'].includes(savedMode)) bookmarkBarMode = savedMode;
+  } catch (error) {
+    if (error.code !== 'ENOENT') bookmarkMessage = '无法读取书签栏设置。';
+  }
+  profile = session.fromPartition('persist:petrel');
+  registerInternalProtocol(profile, internalPage);
+  iconDark = nativeTheme.shouldUseDarkColors;
+  iconLoader = createIconLoader(profile, httpUrl);
+  profile.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, '../preload/icon.js'), matches: ['http://*/*', 'https://*/*'] });
+  profile.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, '../preload/translation.js'), matches: ['http://*/*', 'https://*/*'] });
+  profile.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  profile.setPermissionCheckHandler(() => false);
+  window = new BrowserWindow({
+    title: 'Petrel', width: 1200, height: 800, minWidth: 680, minHeight: 470,
+    icon: path.join(__dirname, '../../assets/branding/petrel-icon-v2.png'),
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1d2320' : '#f5f4ee', titleBarStyle: 'hidden',
+    titleBarOverlay: { color: nativeTheme.shouldUseDarkColors ? '#171d1a' : '#eae9e1', symbolColor: nativeTheme.shouldUseDarkColors ? '#e4ebe4' : '#353c32', height: tabBarHeight },
+    webPreferences: { preload: path.join(__dirname, '../preload/shell.js'), sandbox: true },
+  });
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  const devServer = !app.isPackaged && process.env.VITE_DEV_SERVER_URL;
+  addressSuggestions = createAddressSuggestions({
+    owner: window,
+    getHistory: () => browsingHistory,
+    getBookmarks: () => bookmarks,
+    internalPages,
+    resolveAddress: address,
+    navigate: url => navigate(tabs.get(active), url),
+    rendererUrl: devServer ? new URL('/address-suggestions.html', devServer).href
+      : pathToFileURL(path.join(__dirname, '../../dist/renderer/address-suggestions.html')).href,
+  });
+  pageControls = createPageControls({
+    window,
+    getPage: () => {
+      const tab = tabs.get(active);
+      return tab && !panel && !tab.home && !tab.error ? tab.view.webContents : null;
+    },
+    publish,
+  });
+  nativeTheme.on('updated', applyTheme);
+  window.webContents.on('will-navigate', event => event.preventDefault());
+  window.webContents.on('before-input-event', shortcuts);
+  window.on('resize', () => {
+    layout();
+    if (!window.isDestroyed()) window.webContents.send('browser:resize', window.getContentSize()[0]);
+  });
+  window.on('closed', () => {
+    nativeTheme.off('updated', applyTheme);
+    for (const { view } of tabs.values()) view.webContents.close();
+    tabs.clear();
+  });
+  downloads = createDownloads({
+    dialog, window, session: profile, downloadsPath: app.getPath('downloads'),
+    publish: rows => send('browser:downloads', rows),
+  });
+  ipcMain.on('browser:action', handle);
+  ipcMain.on('password:offer', offerPassword);
+  ipcMain.handle('password:manage', passwordAction);
+  ipcMain.handle('history:manage', manageHistory);
+  ipcMain.handle('translation:settings', translationSettings);
+  ipcMain.handle('ai:settings', aiSettings);
+  ipcMain.handle('translation:request', translateParagraph);
+  ipcMain.handle('translation:palette', event => {
+    const owned = [...tabs.values()].some(tab => tab.view.webContents === event.sender);
+    return owned && event.senderFrame === event.sender.mainFrame ? translation?.read()?.palette ?? 0 : 0;
+  });
+  openAI(path.join(app.getPath('userData'), 'ai.bin'), path.join(app.getPath('userData'), 'translation.bin')).then(async service => {
+    ai = service;
+    return openTranslation(path.join(app.getPath('userData'), 'translation.bin'), service);
+  }).then(store => {
+    translation = store;
+    translationStatus = '';
+    for (const { view } of tabs.values()) view.webContents.send('translation:palette', store.read()?.palette ?? 0);
+    publish();
+  }).catch(error => {
+    translationStatus = error.message;
+    publish();
+  });
+  openPasswords(path.join(app.getPath('userData'), 'passwords.bin')).then(store => {
+    passwords = store;
+    passwordStatus = '';
+    publish();
+  }).catch(() => {
+    passwordStatus = '无法打开系统加密的本地密码库。';
+    publish();
+  });
+  createTab();
+  if (devServer) window.loadURL(devServer).catch(() => {});
+  else window.loadFile(path.join(__dirname, '../..', 'dist', 'renderer', 'index.html'));
+});
+app.on('window-all-closed', () => app.quit());
+
+module.exports = { buildPageMenu, buildToolsMenu, buildTabMenu, buildBookmarkMenu, buildBookmarkFolderMenu, buildThemeMenu };

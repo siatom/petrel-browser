@@ -1,0 +1,55 @@
+:root {
+  color-scheme: light dark;
+  font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  color: var(--text);
+  background: var(--canvas);
+  --text: light-dark(#252e25, #e4ebe4);
+  --canvas: light-dark(#f5f4ee, #1d2320);
+  --rail: light-dark(#e3e5dc, #171d1a);
+  --line: light-dark(#dedfd3, #3a463e);
+  --muted: light-dark(#656e62, #a2afa5);
+  --green: light-dark(#2e5541, #a2c9ae);
+  --surface: light-dark(#fffefa, #252d28);
+  --input: light-dark(#fff, #202722);
+  --hover: light-dark(#dce1d5, #343f36);
+  --pressed: light-dark(#cfd8c9, #405044);
+  --subtle: light-dark(#e4ecdf, #303d32);
+  --field: light-dark(#eaece3, #29322c);
+  --field-focus: light-dark(#fbfbf7, #272f29);
+  --focus: light-dark(#698670, #91b49b);
+  --focus-strong: light-dark(#47765b, #a3c9ad);
+  --tab-text: light-dark(#4a5449, #b1beb4);
+  --tab-hover: light-dark(#d4dbcf, #29332d);
+  --tab-divider: light-dark(#a8b1a3, #55635a);
+  --tab-active: light-dark(#fffefa, #34463c);
+  --nav: light-dark(#415447, #b2c7b8);
+  --nav-hover: light-dark(#dfe7dc, #344438);
+  --nav-text: light-dark(#284b38, #c8e0cc);
+  --nav-pressed: light-dark(#d2ded0, #405446);
+  --placeholder: light-dark(#697366, #8f9f93);
+  --search-icon: light-dark(#627160, #9daf9f);
+  --bar: light-dark(#f0f1e8, #202923);
+  --home-glow: light-dark(#fcfbf5, #26362c);
+  --primary: light-dark(#2e5541, #3e624c);
+  --primary-hover: light-dark(#244634, #4a745b);
+  --home-line: light-dark(#dfe1d5, #415045);
+  --home-button: light-dark(#edf0e7, #344438);
+  --shortcut-icon: light-dark(#e9eee2, #344438);
+  --shortcut-border: light-dark(#9bab99, #789581);
+  --kbd: light-dark(#d9ded0, #48584b);
+  --star: light-dark(#80621f, #e1be6b);
+  --warning: light-dark(#f8efe2, #392e26);
+  --danger-bg: light-dark(#f1dfd4, #50352e);
+  --danger: light-dark(#773c2f, #efb09c);
+  --offer-hover: light-dark(#dce5d8, #3e5042);
+  --shadow: light-dark(#29352609, #00000024);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+[hidden] { display: none !important; }
+button, input { font: inherit; color: inherit; }
+button { border: 0; cursor: pointer; background: transparent; padding: 0; }
+button:disabled { opacity: .31; cursor: default; }
+button:focus-visible { outline: 2px solid var(--focus-strong); outline-offset: 2px; }

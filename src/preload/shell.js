@@ -1,0 +1,18 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('browser', {
+  act: (action, value) => ipcRenderer.send('browser:action', action, value),
+  onState: callback => ipcRenderer.on('browser:state', (_, state) => callback(state)),
+  onDownloads: callback => ipcRenderer.on('browser:downloads', (_, rows) => callback(rows)),
+  onFocus: callback => ipcRenderer.on('browser:focus', () => callback()),
+  onBookmarkCommand: callback => ipcRenderer.on('browser:bookmark-command', (_, command) => callback(command)),
+  onFindFocus: callback => ipcRenderer.on('browser:find-focus', () => callback()),
+  onResize: callback => ipcRenderer.on('browser:resize', (_, width) => callback(width)),
+  managePassword: (action, value) => ipcRenderer.invoke('password:manage', action, value),
+  manageHistory: (action, value) => ipcRenderer.invoke('history:manage', action, value),
+  suggestAddress: value => ipcRenderer.invoke('address:suggest', value),
+  addressCommand: (action, value) => ipcRenderer.send('address:command', action, value),
+  onAddressClosed: callback => ipcRenderer.on('address:closed', (_event, reason) => callback(reason)),
+  manageTranslation: (action, value) => ipcRenderer.invoke('translation:settings', action, value),
+  manageAI: (action, value) => ipcRenderer.invoke('ai:settings', action, value),
+});

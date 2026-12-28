@@ -1,0 +1,85 @@
+const fs = require('node:fs/promises');
+const { randomUUID } = require('node:crypto');
+const { safeStorage } = require('electron');
+
+function passwordOrigin(value) {
+  try {
+    const url = new URL(value);
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if (url.username || url.password) return null;
+    return url.protocol === 'https:' || (local && url.protocol === 'http:') ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+async function openPasswords(file) {
+  if (!await safeStorage.isAsyncEncryptionAvailable() ||
+      (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')) {
+    throw new Error('系统密码加密服务不可用。');
+  }
+
+  let entries = [];
+  let queue = Promise.resolve();
+
+  async function commit(next) {
+    const temporary = file + '.tmp';
+    const encrypted = await safeStorage.encryptStringAsync(JSON.stringify(next));
+    try {
+      await fs.writeFile(temporary, encrypted, { mode: 0o600 });
+      await fs.rename(temporary, file);
+    } finally {
+      await fs.rm(temporary, { force: true });
+    }
+  }
+
+  let encrypted;
+  try {
+    encrypted = await fs.readFile(file);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  if (encrypted) {
+    const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(encrypted);
+    entries = JSON.parse(result);
+    if (!Array.isArray(entries) || !entries.every(item => item && typeof item.id === 'string' &&
+        item.origin && passwordOrigin(item.origin) === item.origin && typeof item.username === 'string' &&
+        typeof item.password === 'string' && item.password)) throw new Error('密码文件格式无效。');
+    if (shouldReEncrypt) await commit(entries);
+  }
+
+  function change(getNext) {
+    const pending = queue.then(async () => {
+      const next = getNext();
+      await commit(next);
+      entries = next;
+    });
+    queue = pending.catch(() => {});
+    return pending;
+  }
+
+  return {
+    list: () => entries.map(({ id, origin, username }) => ({ id, origin, username })),
+    read: id => entries.find(item => item.id === id)?.password,
+    matches: ({ origin, username, password }) => entries.some(item =>
+      item.origin === origin && item.username === username && item.password === password),
+    save: ({ id, origin: value, username, password }) => {
+      const origin = passwordOrigin(value);
+      if (!origin || typeof username !== 'string' || username.length > 512 ||
+          typeof password !== 'string' || !password || password.length > 4096) {
+        throw new Error('请输入有效的网站地址和密码。');
+      }
+      return change(() => {
+        const original = entries.find(item => item.id === id);
+        if (id && !original) throw new Error('该密码已被移除。');
+        const existing = entries.find(item => item.origin === origin && item.username === username);
+        if (original && existing && original.id !== existing.id) throw new Error('该网站和用户名已有保存的密码。');
+        const key = (original ?? existing)?.id ?? randomUUID();
+        return [{ id: key, origin, username, password }, ...entries.filter(item => item.id !== key)];
+      });
+    },
+    remove: id => change(() => entries.filter(item => item.id !== id)),
+  };
+}
+
+module.exports = { openPasswords, passwordOrigin };
