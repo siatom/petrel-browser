@@ -1,11 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 
 const root = path.resolve(import.meta.dirname, '..');
 const outDir = path.join(root, 'out');
+const { productName, version } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { cwd: root, stdio: 'inherit', ...options });
@@ -13,37 +14,23 @@ function run(command, args, options = {}) {
   if (result.status !== 0) throw new Error(`${command} 执行失败，退出码 ${result.status}`);
 }
 
-function findInstallers(extension, filter = () => true) {
-  return readdirSync(outDir)
-    .filter(name => name.toLowerCase().includes('petrel') && name.endsWith(extension) && filter(name))
-    .map(name => path.join(outDir, name));
-}
-
-function findInstaller(extension, filter) {
-  const matches = findInstallers(extension, filter);
-  if (matches.length === 0) {
-    throw new Error(`未在 out/ 中找到 *${extension} 安装包，请先执行 pnpm package`);
+function findInstaller(fileName) {
+  const installer = path.join(outDir, fileName);
+  if (!existsSync(installer)) {
+    throw new Error(`未在 out/ 中找到安装包 ${fileName}，请先执行 pnpm package`);
   }
-  return matches[0];
+  return installer;
 }
 
 function installWindows() {
-  const installer = findInstaller('.exe', name => /setup/i.test(name));
+  const installer = findInstaller(`${productName}-Setup-${version}-win-x64.exe`);
   console.log(`正在静默安装：${installer}`);
   run(installer, ['/S']);
   console.log('安装完成。');
 }
 
 function installMac() {
-  const dmgs = findInstallers('.dmg');
-  if (dmgs.length === 0) {
-    throw new Error('未在 out/ 中找到 .dmg 安装包，请先执行 pnpm package');
-  }
-  const archDmg = dmgs.find(name => name.includes('-' + process.arch + '.'));
-  if (!archDmg && dmgs.length > 1) {
-    throw new Error(`找到多个 DMG 但无法确定 ${process.arch} 架构对应的安装包`);
-  }
-  const dmg = archDmg ?? dmgs[0];
+  const dmg = findInstaller(`${productName}-${version}-mac-${process.arch}.dmg`);
   const mountDir = mkdtempSync(path.join(os.tmpdir(), 'petrel-install-'));
   try {
     run('hdiutil', ['attach', dmg, '-nobrowse', '-noautoopen', '-mountpoint', mountDir]);
@@ -61,7 +48,7 @@ function installMac() {
 
 function installLinux() {
   const debArch = { x64: 'amd64', arm64: 'arm64' }[process.arch] ?? process.arch;
-  const deb = findInstaller('.deb', name => name.includes('-' + debArch + '.') || name.includes('_' + debArch + '.'));
+  const deb = findInstaller(`${productName}-${version}-linux-${debArch}.deb`);
   console.log(`正在安装：${deb}`);
   if (process.getuid?.() === 0) {
     run('dpkg', ['-i', deb]);
