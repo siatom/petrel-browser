@@ -48,12 +48,13 @@ function changeEngine(): void {
 
 const bookmarked = computed(() => state.bookmarks.some(item => item.url === url.value));
 const starDisabled = computed(() => Boolean(tab.value?.error) || !/^https?:\/\//i.test(url.value));
+const starVisible = computed(() => !starDisabled.value && !tab.value?.home);
 const starLabel = computed(() => bookmarked.value ? '移除当前网页的书签' : '收藏当前网页');
 const readerActive = computed(() => Boolean(tab.value?.readerActive));
-const readerDisabled = computed(() => starDisabled.value || Boolean(state.panel) || tab.value?.readerAvailable === false);
+const readerDisabled = computed(() => starDisabled.value || Boolean(state.panel) || Boolean(tab.value?.home) || tab.value?.readerAvailable === false);
+const readerVisible = computed(() => readerActive.value || !readerDisabled.value);
 const readerLabel = computed(() => readerActive.value ? '退出阅读模式' : '阅读模式');
-const readerTitle = computed(() => readerActive.value ? '退出阅读模式 (Esc)'
-  : tab.value?.readerAvailable === false ? '当前页面没有可阅读的正文' : '阅读模式 (F9)');
+const readerTitle = computed(() => readerActive.value ? '退出阅读模式 (Esc)' : '阅读模式 (F9)');
 
 function syncAddress(): void {
   const input = inputRef.value;
@@ -274,13 +275,13 @@ function restore(): void {
       <div v-for="(row, index) in suggestions" :id="'address-option-' + index" :key="row.url" role="option" :aria-selected="selected === index">{{ row.title }}，{{ row.url }}</div>
     </div>
     <button
+      v-if="readerVisible"
       type="button"
       class="icon reader-toggle"
       id="reader-toggle"
       :aria-label="readerLabel"
       :title="readerTitle"
       :aria-pressed="readerActive"
-      :disabled="readerDisabled"
       @click="act('reader-toggle')"
     >
       <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -289,6 +290,7 @@ function restore(): void {
       </svg>
     </button>
     <button
+      v-if="starVisible"
       type="button"
       class="icon bookmark-star"
       :class="{ 'is-bookmarked': bookmarked }"
@@ -296,7 +298,6 @@ function restore(): void {
       :aria-label="starLabel"
       :aria-pressed="bookmarked"
       :title="starLabel + ' (' + shortcutLabel('Ctrl+D') + ')'"
-      :disabled="starDisabled"
       @click="act('bookmark-toggle')"
     >
       <svg class="lucide-icon bookmark-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg>
