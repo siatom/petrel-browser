@@ -4,6 +4,7 @@ node_modules/
 # 构建产物
 dist/
 out/
+out-build/
 *.tsbuildinfo
 
 # 本地工具与配置
