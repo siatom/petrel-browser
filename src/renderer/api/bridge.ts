@@ -28,6 +28,8 @@ export interface TabState {
   forward: boolean;
   incognito: boolean;
   home?: boolean;
+  readerActive?: boolean;
+  readerAvailable?: boolean;
 }
 
 export interface BookmarkItem {
@@ -97,6 +99,8 @@ export interface BrowserState {
 export interface DownloadRow {
   id: string;
   name: string;
+  url?: string;
+  startedAt: number;
   state: 'active' | 'completed' | 'cancelled' | 'interrupted' | string;
   engine: string;
   connections?: number;
@@ -104,6 +108,7 @@ export interface DownloadRow {
   total?: number;
   speed?: number;
   path?: string;
+  missing?: boolean;
 }
 
 export interface BookmarkCommand {
@@ -165,6 +170,17 @@ export interface AddressSuggestionState {
   dark: boolean;
 }
 
+export interface ToolsMenuState {
+  zoomFactor: number;
+  canZoomIn: boolean;
+  canZoomOut: boolean;
+  canResetZoom: boolean;
+  fullScreen: boolean;
+  devToolsOpen: boolean;
+  canFind: boolean;
+  dark: boolean;
+}
+
 export interface BrowserBridge {
   manageAI(action: string, value?: unknown): Promise<{ settings?: AISettings | null; result?: string; error?: string }>;
   act(action: string, value?: unknown): void;
@@ -189,6 +205,10 @@ declare global {
     addressSuggestions: {
       onState(callback: (state: AddressSuggestionState) => void): void;
       act(action: string, value?: number): void;
+    };
+    toolsMenu: {
+      onState(callback: (state: ToolsMenuState) => void): void;
+      act(action: string, value?: unknown): void;
     };
   }
 }

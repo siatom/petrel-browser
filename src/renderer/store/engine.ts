@@ -22,7 +22,7 @@ function readPreferences() {
     const hidden = names.filter(name => name !== primary && Array.isArray(saved.hidden) && saved.hidden.includes(name));
     return { primary, order: [...new Set<string>([...order, ...names])], hidden };
   } catch {
-    message.value = '读取引擎设置失败，已使用初始设置。';
+    message.value = '读取搜索与AI引擎设置失败，已使用初始设置。';
     return defaults();
   }
 }
@@ -58,7 +58,7 @@ watch(preferences, () => {
     localStorage.setItem(storageKey, JSON.stringify(preferences));
     message.value = '';
   } catch {
-    message.value = '引擎设置保存失败，更改仅在本次运行期间生效。';
+    message.value = '搜索与AI引擎设置保存失败，更改仅在本次运行期间生效。';
   }
 });
 

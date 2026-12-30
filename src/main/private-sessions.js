@@ -16,6 +16,9 @@ function createPrivateSessions(resolvePage) {
       current.registerPreloadScript({
         type: 'frame', filePath: path.join(__dirname, '../preload/translation.js'), matches: ['http://*/*', 'https://*/*'],
       });
+      current.registerPreloadScript({
+        type: 'frame', filePath: path.join(__dirname, '../preload/reader.js'), matches: ['http://*/*', 'https://*/*'],
+      });
     }
     count++;
     return current;

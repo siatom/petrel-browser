@@ -1,0 +1,637 @@
+const { ipcRenderer } = require('electron');
+
+if (process.isMainFrame && ['http:', 'https:'].includes(location.protocol)) {
+  let active = false;
+  let view = null;
+  let fontSize = 18;
+  let theme = 'light';
+
+  const NOISE_SELECTOR = [
+    'script', 'style', 'noscript', 'template', 'svg', 'canvas', 'iframe', 'object', 'embed',
+    'video', 'audio', 'nav', 'aside', 'footer', 'header', 'form', 'button', 'input', 'select',
+    'textarea', '[hidden]', '[aria-hidden="true"]', '[role="navigation"]', '[role="complementary"]',
+    '[role="contentinfo"]', '[role="banner"]', '[role="search"]', '[role="dialog"]',
+  ].join(', ');
+  const NOISE_TAGS = new Set(NOISE_SELECTOR.split(',').map(part => part.trim()).filter(part => /^[a-z]+$/.test(part)));
+  const ALLOWED_TAGS = new Set([
+    'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'blockquote', 'pre', 'code',
+    'em', 'strong', 'b', 'i', 'u', 's', 'del', 'ins', 'mark', 'sub', 'sup', 'small', 'figure',
+    'figcaption', 'img', 'a', 'hr', 'br', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
+    'caption', 'dl', 'dt', 'dd', 'span', 'kbd', 'samp', 'var', 'abbr', 'cite', 'q', 'time',
+  ]);
+  const INLINE_TAGS = new Set([
+    'a', 'span', 'strong', 'b', 'em', 'i', 'code', 'small', 'mark', 'sub', 'sup', 'u', 's',
+    'del', 'ins', 'abbr', 'cite', 'q', 'time', 'kbd', 'samp', 'var',
+  ]);
+  const ALLOWED_ATTRIBUTES = {
+    a: ['title', 'hreflang'],
+    img: ['alt', 'title'],
+    td: ['colspan', 'rowspan'],
+    th: ['colspan', 'rowspan', 'scope'],
+    ol: ['start', 'reversed'],
+    li: ['value'],
+    blockquote: ['cite'],
+    q: ['cite'],
+    time: ['datetime'],
+    del: ['datetime'],
+    ins: ['datetime'],
+    abbr: ['title'],
+  };
+  const NEGATIVE_HINT = /(?:^|[\s_-])(?:ads?|advert\w*|banner|breadcrumb\w*|comment\w*|disqus|footer|header|sidebar|menu|nav(?:igation)?|related|recommend\w*|share|sharing|social|promo\w*|sponsor\w*|newsletter|subscribe\w*|cookie\w*|popup|modal|toolbar|widget|pagination|pager|login|signup|entry-meta|post-meta)(?:$|[\s_-])/i;
+  const POSITIVE_HINT = /article|content|post|entry|main|story|prose|markdown|rich_media|text|blog|news|detail|body/i;
+  const BLOCK_TAGS = /^(?:p|h[1-6]|ul|ol|blockquote|pre|table|figure|div|section|article|main|img|hr)$/;
+
+  const STYLE = `
+html[data-petrel-reader],
+html[data-petrel-reader] body { overflow: hidden !important; background: #fbfaf6 !important; }
+html[data-petrel-reader] body {
+  display: block !important; width: 100% !important; height: 100% !important; min-height: 0 !important;
+  margin: 0 !important; padding: 0 !important; box-sizing: border-box !important;
+  transform: none !important; filter: none !important; perspective: none !important; contain: none !important;
+}
+html[data-petrel-reader] body > :not(#petrel-reader-root) { display: none !important; }
+html[data-petrel-reader] body::before, html[data-petrel-reader] body::after,
+html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: none !important; }
+#petrel-reader-root {
+  all: initial !important;
+  position: fixed !important; inset: 0 !important; z-index: 2147483647 !important;
+  display: block !important; width: 100% !important; height: 100% !important;
+  overflow-y: auto !important; overflow-x: hidden !important;
+  background: var(--reader-bg) !important; color: var(--reader-text) !important;
+  font-family: "Segoe UI", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif;
+  font-size: 16px; line-height: 1.6; text-align: start; text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased; overscroll-behavior: contain; scroll-behavior: smooth;
+}
+#petrel-reader-root[data-reader-theme="light"] {
+  --reader-bg: #fbfaf6; --reader-surface: rgba(251, 250, 246, .88); --reader-text: #242b25;
+  --reader-muted: #6b756b; --reader-line: #e3e0d4; --reader-accent: #2d6a4f;
+  --reader-code-bg: #f0eee4; --reader-quote-bg: #f4f2e9; --reader-quote-text: #3c4a3f;
+  --reader-hover: rgba(45, 106, 79, .09); --reader-hover-strong: rgba(45, 106, 79, .16);
+  --reader-focus: #2d6a4f; color-scheme: light;
+}
+#petrel-reader-root[data-reader-theme="sepia"] {
+  --reader-bg: #f4ecd8; --reader-surface: rgba(244, 236, 216, .9); --reader-text: #3a3122;
+  --reader-muted: #7a6c52; --reader-line: #e2d5b8; --reader-accent: #8a5a1f;
+  --reader-code-bg: #ece1c8; --reader-quote-bg: #eee3cc; --reader-quote-text: #4a3f2c;
+  --reader-hover: rgba(138, 90, 31, .1); --reader-hover-strong: rgba(138, 90, 31, .17);
+  --reader-focus: #8a5a1f; color-scheme: light;
+}
+#petrel-reader-root[data-reader-theme="green"] {
+  --reader-bg: #e9f2e6; --reader-surface: rgba(233, 242, 230, .9); --reader-text: #223328;
+  --reader-muted: #667a69; --reader-line: #cbdcc9; --reader-accent: #2f6b45;
+  --reader-code-bg: #dfeadb; --reader-quote-bg: #dfeadd; --reader-quote-text: #33493a;
+  --reader-hover: rgba(47, 107, 69, .1); --reader-hover-strong: rgba(47, 107, 69, .17);
+  --reader-focus: #2f6b45; color-scheme: light;
+}
+#petrel-reader-root[data-reader-theme="dark"] {
+  --reader-bg: #1b211d; --reader-surface: rgba(27, 33, 29, .88); --reader-text: #e3e9e1;
+  --reader-muted: #9dab9f; --reader-line: #334038; --reader-accent: #9cc7a9;
+  --reader-code-bg: #242d27; --reader-quote-bg: #232c26; --reader-quote-text: #c8d4c9;
+  --reader-hover: rgba(156, 199, 169, .1); --reader-hover-strong: rgba(156, 199, 169, .17);
+  --reader-focus: #9cc7a9; color-scheme: dark;
+}
+#petrel-reader-root *, #petrel-reader-root *::before, #petrel-reader-root *::after { box-sizing: border-box; }
+#petrel-reader-root .petrel-reader-bar {
+  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 14px;
+  min-height: 52px; padding: 9px max(22px, calc((100% - 780px) / 2));
+  background: var(--reader-surface); border-bottom: 1px solid var(--reader-line);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2); backdrop-filter: blur(14px) saturate(1.2);
+}
+#petrel-reader-root .petrel-reader-brand {
+  display: flex; align-items: center; gap: 8px; flex: none; color: var(--reader-accent);
+  font-size: 13px; font-weight: 650; letter-spacing: .02em;
+}
+#petrel-reader-root .petrel-reader-brand svg {
+  width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+#petrel-reader-root .petrel-reader-meta {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--reader-muted); font-size: 12px;
+}
+#petrel-reader-root .petrel-reader-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+#petrel-reader-root .petrel-reader-btn {
+  display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border: 0; border-radius: 8px; background: transparent; color: var(--reader-muted);
+  font: 600 13px/1 "Segoe UI", "Microsoft YaHei UI", sans-serif; cursor: pointer;
+  transition: background-color .15s, color .15s;
+}
+#petrel-reader-root .petrel-reader-btn:hover { background: var(--reader-hover); color: var(--reader-text); }
+#petrel-reader-root .petrel-reader-btn:focus-visible { outline: 2px solid var(--reader-focus); outline-offset: 1px; }
+#petrel-reader-root .petrel-reader-btn svg {
+  width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+#petrel-reader-root .petrel-reader-close { margin-left: 4px; color: var(--reader-text); }
+#petrel-reader-root .petrel-reader-close:hover { background: var(--reader-hover-strong); }
+#petrel-reader-root .petrel-reader-article {
+  width: min(720px, calc(100% - 48px)); margin: 0 auto; padding: 54px 0 110px;
+  color: var(--reader-text);
+  font-family: Georgia, "Noto Serif SC", "Songti SC", "Microsoft YaHei UI", serif;
+  font-size: var(--reader-font-size, 18px); line-height: 1.9; letter-spacing: .01em;
+  overflow-wrap: break-word; word-break: break-word;
+}
+#petrel-reader-root .petrel-reader-article .petrel-reader-title {
+  margin: 0 0 .62em; font-family: "Segoe UI", "Microsoft YaHei UI", "Noto Sans SC", sans-serif;
+  font-size: 2.1em; line-height: 1.28; font-weight: 700; letter-spacing: -.02em;
+}
+#petrel-reader-root .petrel-reader-article p { margin: 0 0 1.15em; }
+#petrel-reader-root .petrel-reader-article h1,
+#petrel-reader-root .petrel-reader-article h2,
+#petrel-reader-root .petrel-reader-article h3,
+#petrel-reader-root .petrel-reader-article h4,
+#petrel-reader-root .petrel-reader-article h5,
+#petrel-reader-root .petrel-reader-article h6 {
+  margin: 1.75em 0 .65em; font-family: "Segoe UI", "Microsoft YaHei UI", "Noto Sans SC", sans-serif;
+  line-height: 1.35; font-weight: 700; letter-spacing: -.01em;
+}
+#petrel-reader-root .petrel-reader-article h1.petrel-reader-title + h1,
+#petrel-reader-root .petrel-reader-article .petrel-reader-title + h2 { margin-top: 0; }
+#petrel-reader-root .petrel-reader-article h1 { font-size: 1.72em; }
+#petrel-reader-root .petrel-reader-article h2 { font-size: 1.42em; }
+#petrel-reader-root .petrel-reader-article h3 { font-size: 1.2em; }
+#petrel-reader-root .petrel-reader-article h4 { font-size: 1.08em; }
+#petrel-reader-root .petrel-reader-article h5,
+#petrel-reader-root .petrel-reader-article h6 { font-size: 1em; }
+#petrel-reader-root .petrel-reader-article a {
+  color: var(--reader-accent); text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--reader-accent) 42%, transparent); text-underline-offset: .18em;
+}
+#petrel-reader-root .petrel-reader-article a:hover { text-decoration-color: currentColor; }
+#petrel-reader-root .petrel-reader-article ul,
+#petrel-reader-root .petrel-reader-article ol { margin: 0 0 1.15em; padding-inline-start: 1.55em; }
+#petrel-reader-root .petrel-reader-article li { margin: .35em 0; }
+#petrel-reader-root .petrel-reader-article li > p { margin: .35em 0; }
+#petrel-reader-root .petrel-reader-article blockquote {
+  margin: 1.4em 0; padding: .85em 1.2em; border-inline-start: 3px solid var(--reader-accent);
+  border-radius: 0 8px 8px 0; background: var(--reader-quote-bg); color: var(--reader-quote-text);
+}
+#petrel-reader-root .petrel-reader-article pre {
+  margin: 1.4em 0; padding: 1em 1.2em; overflow-x: auto; border: 1px solid var(--reader-line);
+  border-radius: 10px; background: var(--reader-code-bg);
+  font: .84em/1.65 "Cascadia Code", "Consolas", "Courier New", monospace;
+}
+#petrel-reader-root .petrel-reader-article :not(pre) > code {
+  padding: .12em .35em; border-radius: 4px; background: var(--reader-code-bg);
+  font: .88em/1.5 "Cascadia Code", "Consolas", "Courier New", monospace;
+}
+#petrel-reader-root .petrel-reader-article figure { margin: 1.8em 0; }
+#petrel-reader-root .petrel-reader-article img {
+  display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: 8px;
+}
+#petrel-reader-root .petrel-reader-article figcaption {
+  margin-top: .65em; color: var(--reader-muted); text-align: center;
+  font: 13px/1.6 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+}
+#petrel-reader-root .petrel-reader-article hr { height: 1px; margin: 2.2em 0; border: 0; background: var(--reader-line); }
+#petrel-reader-root .petrel-reader-article table {
+  width: 100%; margin: 1.5em 0; border-collapse: collapse; font-size: .9em;
+  font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+}
+#petrel-reader-root .petrel-reader-article th,
+#petrel-reader-root .petrel-reader-article td { padding: .55em .75em; border: 1px solid var(--reader-line); text-align: start; }
+#petrel-reader-root .petrel-reader-article th { background: var(--reader-quote-bg); font-weight: 600; }
+@media (max-width: 640px) {
+  #petrel-reader-root .petrel-reader-bar { padding: 8px 14px; gap: 8px; }
+  #petrel-reader-root .petrel-reader-brand span { display: none; }
+  #petrel-reader-root .petrel-reader-article { width: calc(100% - 32px); padding-top: 34px; }
+}
+`;
+
+  function normalize(value) {
+    return (value || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function textLength(element) {
+    return normalize(element?.textContent).length;
+  }
+
+  function linkDensity(element) {
+    const total = textLength(element);
+    if (!total) return 0;
+    let links = 0;
+    for (const link of element.querySelectorAll('a')) links += textLength(link);
+    return Math.min(1, links / total);
+  }
+
+  function tagWeight(element) {
+    const tag = element.tagName.toLowerCase();
+    if (tag === 'article') return 1.55;
+    if (tag === 'main') return 1.35;
+    if (tag === 'section') return 1.1;
+    if (tag === 'div') return 1;
+    if (tag === 'td' || tag === 'table') return 0.8;
+    if (tag === 'body') return 0.45;
+    return 1;
+  }
+
+  function hintOf(element) {
+    return (element.getAttribute('class') || '') + ' ' + (element.id || '');
+  }
+
+  function isContainer(element) {
+    return /^(?:article|main|section|div|td|table|body|ul|ol|dl|blockquote|figure)$/.test(element.tagName.toLowerCase());
+  }
+
+  function chooseCandidate(root) {
+    const scores = new Map();
+    const addScore = (element, value) => {
+      if (!element || element.nodeType !== 1) return;
+      scores.set(element, (scores.get(element) || 0) + value);
+    };
+    const blocks = root.querySelectorAll('p, pre, blockquote, li, td, dd, div');
+    for (const block of blocks) {
+      if (block.matches('div') && block.querySelector('p, pre, blockquote, li, td, dd, div')) continue;
+      const text = normalize(block.textContent);
+      if (text.length < 20) continue;
+      const density = linkDensity(block);
+      if (density > 0.5) continue;
+      const punctuation = (text.match(/[，,。.；;！!？?、：:]/g) || []).length;
+      const score = 1 + Math.min(text.length / 90, 3) + Math.min(punctuation, 12) * 0.3;
+      let node = block.parentElement;
+      let weight = 1;
+      for (let depth = 0; depth < 4 && node; depth++) {
+        addScore(node, score * weight * (1 - density * 0.5));
+        node = node.parentElement;
+        weight *= 0.5;
+      }
+    }
+    let best = null;
+    let bestScore = 0;
+    for (const [element, base] of scores) {
+      if (!isContainer(element)) continue;
+      const hint = hintOf(element);
+      let adjustment = 0;
+      if (POSITIVE_HINT.test(hint)) adjustment += 1.5;
+      if (NEGATIVE_HINT.test(hint)) adjustment -= 3;
+      const total = (base * tagWeight(element) + adjustment) * (1 - Math.min(linkDensity(element), 0.75));
+      if (total > bestScore) {
+        bestScore = total;
+        best = element;
+      }
+    }
+    if (best && textLength(best) >= 40) return best;
+
+    let fallback = null;
+    let fallbackValue = 0;
+    for (const element of root.querySelectorAll('article, main, section, div, td')) {
+      const length = textLength(element);
+      if (length < 40) continue;
+      const density = linkDensity(element);
+      if (density > 0.65) continue;
+      const value = length * (1 - density) * tagWeight(element);
+      if (value > fallbackValue) {
+        fallbackValue = value;
+        fallback = element;
+      }
+    }
+    if (fallback) return fallback;
+    return textLength(root) >= 20 ? root : null;
+  }
+
+  function extractTitle() {
+    const articleHeading = document.querySelector('article h1, main h1, [role="main"] h1');
+    const og = document.querySelector('meta[property="og:title"], meta[name="twitter:title"]');
+    return normalize(articleHeading?.textContent) ||
+      normalize(og?.getAttribute('content')) ||
+      normalize(document.title) ||
+      normalize(document.querySelector('h1')?.textContent);
+  }
+
+  function safeUrl(value) {
+    const raw = (value || '').trim();
+    if (!raw || raw.startsWith('#')) return '';
+    try {
+      const resolved = new URL(raw, document.baseURI || location.href);
+      if (['http:', 'https:', 'mailto:'].includes(resolved.protocol)) return resolved.href;
+    } catch {}
+    return '';
+  }
+
+  function imageUrl(element) {
+    const candidates = ['src', 'data-src', 'data-original', 'data-lazy-src', 'data-url'];
+    for (const name of candidates) {
+      const raw = (element.getAttribute(name) || '').trim();
+      if (!raw || raw.startsWith('data:image/gif')) continue;
+      try {
+        const resolved = new URL(raw, document.baseURI || location.href);
+        if (['http:', 'https:'].includes(resolved.protocol) ||
+            (resolved.protocol === 'data:' && /^data:image\/(?:png|jpe?g|webp|avif|gif|svg\+xml)/i.test(raw) && resolved.href.length < 4 * 1024 * 1024)) {
+          return resolved.href;
+        }
+      } catch {}
+    }
+    const srcset = element.getAttribute('srcset') || element.getAttribute('data-srcset');
+    if (srcset) {
+      const first = srcset.split(',')[0]?.trim().split(/\s+/)[0];
+      return safeUrl(first);
+    }
+    return '';
+  }
+
+  function buildContent(candidate, title) {
+    const fragment = document.createDocumentFragment();
+    const titleKey = normalize(title);
+    let removedTitle = false;
+
+    function isNoise(element) {
+      const tag = element.tagName.toLowerCase();
+      if (NOISE_TAGS.has(tag)) return true;
+      if (element.hasAttribute('hidden') || element.getAttribute('aria-hidden') === 'true') return true;
+      const role = (element.getAttribute('role') || '').toLowerCase();
+      if (['navigation', 'complementary', 'contentinfo', 'banner', 'search', 'dialog', 'menu', 'menubar', 'toolbar', 'button'].includes(role)) return true;
+      const hint = hintOf(element);
+      return NEGATIVE_HINT.test(hint) && !POSITIVE_HINT.test(hint) && !element.querySelector('article, main');
+    }
+
+    function copyAttributes(source, target, tag) {
+      for (const name of ALLOWED_ATTRIBUTES[tag] || []) {
+        const value = source.getAttribute(name);
+        if (value !== null) target.setAttribute(name, value.slice(0, 2048));
+      }
+    }
+
+    function addImage(source, parent) {
+      const width = Number(source.getAttribute('width'));
+      const height = Number(source.getAttribute('height'));
+      if ((Number.isFinite(width) && width > 0 && width <= 32) ||
+          (Number.isFinite(height) && height > 0 && height <= 32)) return;
+      const url = imageUrl(source);
+      if (!url) return;
+      const image = document.createElement('img');
+      image.src = url;
+      image.alt = source.getAttribute('alt') || '';
+      image.loading = 'lazy';
+      image.decoding = 'async';
+      const titleText = source.getAttribute('title');
+      if (titleText) image.title = titleText;
+      parent.appendChild(image);
+    }
+
+    function build(source, parent) {
+      for (const node of Array.from(source.childNodes)) {
+        if (node.nodeType === 3) {
+          const text = node.nodeValue?.replace(/\u00a0/g, ' ');
+          if (text) parent.appendChild(document.createTextNode(text));
+          continue;
+        }
+        if (node.nodeType !== 1) continue;
+        const element = node;
+        if (isNoise(element)) continue;
+        const tag = element.tagName.toLowerCase();
+        if (tag === 'img') {
+          addImage(element, parent);
+          continue;
+        }
+        if (tag === 'a') {
+          const href = safeUrl(element.getAttribute('href'));
+          const target = href ? document.createElement('a') : document.createElement('span');
+          if (href) {
+            target.href = href;
+            target.rel = 'noopener noreferrer';
+          }
+          copyAttributes(element, target, 'a');
+          build(element, target);
+          if (normalize(target.textContent) || target.querySelector('img')) parent.appendChild(target);
+          continue;
+        }
+        if (ALLOWED_TAGS.has(tag)) {
+          if (tag === 'h1' && titleKey && !removedTitle && normalize(element.textContent) === titleKey) {
+            removedTitle = true;
+            continue;
+          }
+          const output = document.createElement(tag);
+          copyAttributes(element, output, tag);
+          build(element, output);
+          if (['img', 'br', 'hr'].includes(tag) || output.querySelector('img, br, hr') || normalize(output.textContent)) {
+            parent.appendChild(output);
+          }
+          continue;
+        }
+        if (['div', 'section', 'article', 'main', 'center', 'address'].includes(tag)) {
+          const hasBlock = Boolean(element.querySelector('p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre, table, figure, div, section, article, main, img, hr'));
+          if (!hasBlock && normalize(element.textContent)) {
+            const paragraph = document.createElement('p');
+            build(element, paragraph);
+            if (normalize(paragraph.textContent)) parent.appendChild(paragraph);
+          } else {
+            build(element, parent);
+          }
+          continue;
+        }
+        const span = document.createElement('span');
+        build(element, span);
+        if (normalize(span.textContent) || span.querySelector('img')) parent.appendChild(span);
+      }
+    }
+
+    function wrapTopLevelInline(fragmentNode) {
+      const nodes = Array.from(fragmentNode.childNodes);
+      let paragraph = null;
+      for (const node of nodes) {
+        const inline = node.nodeType === 3 ||
+          (node.nodeType === 1 && (INLINE_TAGS.has(node.tagName.toLowerCase()) || ['br', 'img'].includes(node.tagName.toLowerCase())));
+        if (!inline) {
+          paragraph = null;
+          continue;
+        }
+        if (!paragraph) {
+          paragraph = document.createElement('p');
+          fragmentNode.insertBefore(paragraph, node);
+        }
+        paragraph.appendChild(node);
+      }
+      for (const child of Array.from(fragmentNode.childNodes)) {
+        if (child.nodeType === 1 && child.tagName.toLowerCase() === 'p' && !normalize(child.textContent) && !child.querySelector('img')) {
+          child.remove();
+        }
+      }
+    }
+
+    build(candidate, fragment);
+    wrapTopLevelInline(fragment);
+    return fragment;
+  }
+
+  function extract(probeOnly) {
+    if (!document.body) return null;
+    const title = extractTitle();
+    const clone = document.body.cloneNode(true);
+    for (const node of Array.from(clone.querySelectorAll(NOISE_SELECTOR))) node.remove();
+    const candidate = chooseCandidate(clone);
+    if (!candidate) return null;
+    if (probeOnly) {
+      const length = textLength(candidate);
+      return length >= 20 ? { title, textLength: length, minutes: Math.max(1, Math.round(length / 400)) } : null;
+    }
+    const fragment = buildContent(candidate, title);
+    const length = normalize(fragment.textContent).length;
+    if (length < 20 && !fragment.querySelector('img')) return null;
+    return {
+      title,
+      fragment,
+      textLength: length,
+      minutes: Math.max(1, Math.round(length / 400)),
+    };
+  }
+
+  function installStyles() {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(STYLE);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    return sheet;
+  }
+
+  function createReaderRoot(extracted) {
+    const root = document.createElement('div');
+    root.id = 'petrel-reader-root';
+    root.dataset.readerTheme = theme;
+    root.style.setProperty('--reader-font-size', fontSize + 'px');
+    root.innerHTML = `
+      <div class="petrel-reader-bar">
+        <div class="petrel-reader-brand">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>
+          <span>阅读模式</span>
+        </div>
+        <div class="petrel-reader-meta"></div>
+        <div class="petrel-reader-actions">
+          <button type="button" class="petrel-reader-btn" data-reader-action="smaller" title="减小字号" aria-label="减小字号">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2.5 17 4-10 4 10"/><path d="M4 13.5h5"/><path d="M14 12h7"/></svg>
+          </button>
+          <button type="button" class="petrel-reader-btn" data-reader-action="larger" title="增大字号" aria-label="增大字号">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2.5 17 4-10 4 10"/><path d="M4 13.5h5"/><path d="M17.5 8v8"/><path d="M13.5 12h8"/></svg>
+          </button>
+          <button type="button" class="petrel-reader-btn" data-reader-action="theme" title="切换配色" aria-label="切换配色">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/></svg>
+          </button>
+          <button type="button" class="petrel-reader-btn petrel-reader-close" data-reader-action="close" title="退出阅读模式 (Esc)" aria-label="退出阅读模式">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>`;
+    const host = location.hostname.replace(/^www\./i, '') || '当前网页';
+    root.querySelector('.petrel-reader-meta').textContent = host + ' · 约 ' + extracted.minutes + ' 分钟';
+    const article = document.createElement('article');
+    article.className = 'petrel-reader-article';
+    if (extracted.title) {
+      const heading = document.createElement('h1');
+      heading.className = 'petrel-reader-title';
+      heading.textContent = extracted.title;
+      article.appendChild(heading);
+    }
+    article.appendChild(extracted.fragment);
+    root.appendChild(article);
+    root.querySelector('[data-reader-action="smaller"]').addEventListener('click', () => {
+      fontSize = Math.max(15, fontSize - 1);
+      root.style.setProperty('--reader-font-size', fontSize + 'px');
+    });
+    root.querySelector('[data-reader-action="larger"]').addEventListener('click', () => {
+      fontSize = Math.min(26, fontSize + 1);
+      root.style.setProperty('--reader-font-size', fontSize + 'px');
+    });
+    root.querySelector('[data-reader-action="theme"]').addEventListener('click', () => {
+      const order = ['light', 'sepia', 'green', 'dark'];
+      theme = order[(order.indexOf(theme) + 1) % order.length];
+      root.dataset.readerTheme = theme;
+    });
+    root.querySelector('[data-reader-action="close"]').addEventListener('click', () => {
+      closeReader(true);
+    });
+    return root;
+  }
+
+  function openReader(options) {
+    if (active) return { action: 'opened', active: true };
+    let extracted;
+    try {
+      extracted = extract(false);
+    } catch {
+      extracted = null;
+    }
+    if (!extracted) return { action: 'opened', active: false, reason: 'empty' };
+    theme = options?.dark ? 'dark' : 'light';
+    const scrollX = window.scrollX;
+    const scrollY = window.scrollY;
+    const playing = Array.from(document.querySelectorAll('video, audio')).filter(media => !media.paused && !media.ended);
+    for (const media of playing) {
+      try { media.pause(); } catch {}
+    }
+    let sheet;
+    try {
+      sheet = installStyles();
+    } catch {
+      sheet = null;
+    }
+    const root = createReaderRoot(extracted);
+    document.body.appendChild(root);
+    document.documentElement.setAttribute('data-petrel-reader', '');
+    document.body.setAttribute('data-petrel-reader', '');
+    view = { root, sheet, playing, scrollX, scrollY };
+    active = true;
+    root.scrollTop = 0;
+    return {
+      action: 'opened',
+      active: true,
+      title: extracted.title,
+      minutes: extracted.minutes,
+    };
+  }
+
+  function closeReader(notify) {
+    if (!active || !view) {
+      if (notify) ipcRenderer.send('page:reader', { action: 'closed' });
+      return { action: 'closed', active: false };
+    }
+    const { root, sheet, playing, scrollX, scrollY } = view;
+    root.remove();
+    document.documentElement.removeAttribute('data-petrel-reader');
+    document.body.removeAttribute('data-petrel-reader');
+    if (sheet) {
+      try {
+        document.adoptedStyleSheets = Array.from(document.adoptedStyleSheets).filter(item => item !== sheet);
+      } catch {}
+    }
+    for (const media of playing) {
+      try {
+        const result = media.play();
+        if (result && typeof result.catch === 'function') result.catch(() => {});
+      } catch {}
+    }
+    active = false;
+    view = null;
+    try { window.scrollTo(scrollX, scrollY); } catch {}
+    if (notify) ipcRenderer.send('page:reader', { action: 'closed' });
+    return { action: 'closed', active: false };
+  }
+
+  function probeAvailability() {
+    if (active) return;
+    let available = false;
+    try {
+      available = Boolean(extract(true));
+    } catch {}
+    ipcRenderer.send('page:reader', { action: 'available', available });
+  }
+
+  ipcRenderer.on('reader:command', (_event, command) => {
+    if (!command || typeof command !== 'object') return;
+    if (command.action === 'open') {
+      const result = openReader(command.options || {});
+      ipcRenderer.send('page:reader', result);
+    } else if (command.action === 'close') {
+      closeReader(true);
+    } else if (command.action === 'toggle') {
+      if (active) closeReader(true);
+      else ipcRenderer.send('page:reader', openReader(command.options || {}));
+    }
+  });
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', probeAvailability, { once: true });
+  } else {
+    probeAvailability();
+  }
+  window.addEventListener('load', () => {
+    if (!active) probeAvailability();
+  }, { once: true });
+}

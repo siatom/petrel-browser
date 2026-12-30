@@ -1,0 +1,236 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import type { ToolsMenuState } from '../api/bridge';
+import iconsAtlas from '../../../assets/menu/icons.png';
+import bookmarkIconsAtlas from '../../../assets/menu/bookmarks.png';
+
+interface MenuEntry {
+  id: string;
+  label: string;
+  icon: string;
+  shortcut: string;
+}
+
+const iconNames = 'key-round bookmark download history panel-top pin house external-link link image play pause volume-x volume-2 repeat undo-2 redo-2 scissors copy clipboard text-cursor-input search arrow-left arrow-right rotate-cw folder ghost maximize code expand code-xml x copy-x panel-right-close settings-2 sparkles languages send'.split(' ');
+const bookmarkIconNames = 'bookmark-plus folder-plus library pencil folder-input trash-2 toggle-left toggle-right file-pen-line'.split(' ');
+
+const entries: MenuEntry[] = [
+  { id: 'passwords', label: '密码', icon: 'key-round', shortcut: 'Ctrl+Shift+P' },
+  { id: 'bookmarks', label: '书签', icon: 'bookmark', shortcut: 'Ctrl+Shift+O' },
+  { id: 'downloads', label: '下载', icon: 'download', shortcut: 'Ctrl+J' },
+  { id: 'history', label: '历史记录', icon: 'history', shortcut: 'Ctrl+H' },
+  { id: 'clear-browsing-data', label: '删除浏览数据…', icon: 'trash-2', shortcut: 'Ctrl+Shift+Delete' },
+  { id: 'ai', label: 'AI', icon: 'sparkles', shortcut: 'Ctrl+Shift+A' },
+  { id: 'translation', label: '翻译', icon: 'languages', shortcut: 'Ctrl+Shift+Y' },
+  { id: 'engines', label: '搜索与AI引擎', icon: 'send', shortcut: 'Ctrl+Shift+E' },
+  { id: 'settings', label: '设置', icon: 'settings-2', shortcut: 'Ctrl+,' },
+];
+
+const state = reactive<ToolsMenuState>({
+  zoomFactor: 1,
+  canZoomIn: false,
+  canZoomOut: false,
+  canResetZoom: false,
+  fullScreen: false,
+  devToolsOpen: false,
+  canFind: false,
+  dark: false,
+});
+
+const menuRef = ref<HTMLElement>();
+
+const percent = computed(() => Math.round(state.zoomFactor * 100) + '%');
+const fullscreenLabel = computed(() => state.fullScreen ? '退出全屏' : '全屏');
+const fullscreenTitle = computed(() => fullscreenLabel.value + ' (F11)');
+
+function act(action: string, value?: unknown): void {
+  window.toolsMenu.act(action, value);
+}
+
+function run(id: string): void {
+  act('run', id);
+}
+
+function iconStyle(name: string): Record<string, string> {
+  const bookmark = bookmarkIconNames.includes(name);
+  const names = bookmark ? bookmarkIconNames : iconNames;
+  const index = Math.max(0, names.indexOf(name));
+  return {
+    backgroundImage: 'url(' + (bookmark ? bookmarkIconsAtlas : iconsAtlas) + ')',
+    backgroundSize: names.length * 16 + 'px 32px',
+    backgroundPosition: index * -16 + 'px ' + (state.dark ? -16 : 0) + 'px',
+  };
+}
+
+function reportSize(): void {
+  const height = menuRef.value?.offsetHeight;
+  if (height) act('size', Math.ceil(height));
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    act('close');
+    return;
+  }
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+  const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('.tools-menu button:not(:disabled)'));
+  if (!buttons.length) return;
+  event.preventDefault();
+  const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  let next = 0;
+  if (event.key === 'ArrowDown') next = index < 0 ? 0 : (index + 1) % buttons.length;
+  else if (event.key === 'ArrowUp') next = index < 0 ? buttons.length - 1 : (index + buttons.length - 1) % buttons.length;
+  else if (event.key === 'End') next = buttons.length - 1;
+  buttons[next].focus();
+}
+
+window.toolsMenu.onState(next => {
+  Object.assign(state, next);
+  document.documentElement.dataset.theme = next.dark ? 'dark' : 'light';
+  void nextTick(reportSize);
+});
+
+onMounted(() => {
+  document.addEventListener('keydown', onKeydown);
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onKeydown);
+});
+</script>
+
+<template>
+  <div class="overlay" @mousedown.self="act('close')">
+    <div
+      ref="menuRef"
+      class="tools-menu"
+      role="menu"
+      aria-label="浏览器菜单"
+    >
+      <button
+        v-for="entry in entries"
+        :key="entry.id"
+        class="menu-item"
+        type="button"
+        role="menuitem"
+        @click="run(entry.id)"
+      >
+        <span class="menu-icon" aria-hidden="true" :style="iconStyle(entry.icon)"></span>
+        <span class="menu-label">{{ entry.label }}</span>
+        <span class="menu-shortcut">{{ entry.shortcut }}</span>
+      </button>
+      <div class="menu-separator" role="separator"></div>
+
+      <div class="zoom-row">
+        <div class="zoom-label">
+          <svg class="zoom-glyph" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"/>
+            <path d="m21 21-4.3-4.3M11 8v6M8 11h6"/>
+          </svg>
+          <span>缩放</span>
+        </div>
+        <button
+          class="zoom-button"
+          type="button"
+          title="缩小 (Ctrl+-)"
+          aria-label="缩小"
+          :disabled="!state.canZoomOut"
+          @click="act('zoom-out')"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+        </button>
+        <button
+          class="zoom-value"
+          type="button"
+          title="恢复 100% (Ctrl+0)"
+          aria-label="恢复 100%"
+          :disabled="!state.canResetZoom"
+          @click="act('zoom-reset')"
+        >{{ percent }}</button>
+        <button
+          class="zoom-button"
+          type="button"
+          title="放大 (Ctrl++)"
+          aria-label="放大"
+          :disabled="!state.canZoomIn"
+          @click="act('zoom-in')"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+        </button>
+        <span class="zoom-divider" aria-hidden="true"></span>
+        <button
+          class="zoom-button fullscreen-button"
+          type="button"
+          :title="fullscreenTitle"
+          :aria-label="fullscreenLabel"
+          @click="run('fullscreen')"
+        >
+          <svg v-if="!state.fullScreen" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M8 3H5a2 2 0 0 0-2 2v3"/>
+            <path d="M21 8V5a2 2 0 0 0-2-2h-3"/>
+            <path d="M3 16v3a2 2 0 0 0 2 2h3"/>
+            <path d="M16 21h3a2 2 0 0 0 2-2v-3"/>
+          </svg>
+          <svg v-else viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M8 3v3a2 2 0 0 1-2 2H3"/>
+            <path d="M21 8h-3a2 2 0 0 1-2-2V3"/>
+            <path d="M3 16h3a2 2 0 0 1 2 2v3"/>
+            <path d="M16 21v-3a2 2 0 0 1 2-2h3"/>
+          </svg>
+        </button>
+      </div>
+
+      <button class="menu-item" type="button" role="menuitem" @click="run('devtools')">
+        <span class="menu-icon" aria-hidden="true" :style="iconStyle('code-xml')"></span>
+        <span class="menu-label">{{ state.devToolsOpen ? '关闭开发者工具' : '开发者工具' }}</span>
+        <span class="menu-shortcut">F12</span>
+      </button>
+      <div class="menu-separator" role="separator"></div>
+      <button class="menu-item" type="button" role="menuitem" :disabled="!state.canFind" @click="run('find')">
+        <span class="menu-icon" aria-hidden="true" :style="iconStyle('search')"></span>
+        <span class="menu-label">在网页中查找</span>
+        <span class="menu-shortcut">Ctrl+F</span>
+      </button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+:global(html), :global(body) { height: 100%; background: transparent; overflow: hidden; }
+:global(html:root) { background: transparent; }
+:global(#app) { height: 100%; }
+.overlay { position: fixed; inset: 0; padding: 12px; }
+.tools-menu {
+  width: 300px; padding: 5px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface); box-shadow: 0 10px 32px #00000026;
+  font-size: 13px; color: var(--text);
+}
+.menu-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; height: 34px;
+  padding: 0 10px; border-radius: 6px; text-align: left;
+}
+.menu-item:not(:disabled):hover, .menu-item:not(:disabled):focus-visible { background: var(--hover); outline: none; }
+.menu-icon { flex: none; width: 16px; height: 16px; background-repeat: no-repeat; }
+.menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-shortcut { flex: none; color: var(--muted); font-size: 11px; letter-spacing: .01em; }
+.menu-separator { height: 1px; margin: 5px 6px; background: var(--line); }
+.zoom-row { display: flex; align-items: center; height: 38px; padding: 0 4px 0 10px; gap: 1px; }
+.zoom-label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.zoom-glyph, .zoom-button svg {
+  width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.zoom-glyph { flex: none; }
+.zoom-button {
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px;
+}
+.zoom-value {
+  flex: none; min-width: 46px; height: 28px; padding: 0 4px; border-radius: 6px;
+  font-size: 12px; font-variant-numeric: tabular-nums; text-align: center;
+}
+.zoom-button:not(:disabled):hover, .zoom-value:not(:disabled):hover { background: var(--hover); }
+.zoom-button:not(:disabled):active, .zoom-value:not(:disabled):active { background: var(--pressed); }
+.zoom-button:focus-visible, .zoom-value:focus-visible { outline-offset: -2px; }
+.zoom-divider { flex: none; width: 1px; height: 18px; margin: 0 5px; background: var(--line); }
+</style>

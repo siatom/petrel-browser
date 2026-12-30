@@ -69,6 +69,18 @@ function openHistory(filename) {
     },
     url: id => lookup.get(id)?.url,
     remove: id => remove.run(id),
+    removeMany(ids) {
+      let removed = 0;
+      database.exec('BEGIN');
+      try {
+        for (const id of ids) removed += remove.run(id).changes;
+        database.exec('COMMIT');
+      } catch (error) {
+        database.exec('ROLLBACK');
+        throw error;
+      }
+      return removed;
+    },
     clearRange: (origin, since) => clearRange.run(since, origin ? origin + '/' : ''),
     clear: () => clear.run(),
     close: () => database.close(),

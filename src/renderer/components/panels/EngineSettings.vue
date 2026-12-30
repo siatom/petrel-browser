@@ -5,7 +5,7 @@ import { engineMessage, icons, orderedGroups, preferences, resetEngines, swapEng
 <template>
   <div id="engine-settings" class="settings-card">
     <header>
-      <h2>引擎管理</h2>
+      <h2>搜索与AI引擎</h2>
       <button class="settings-link" @click="resetEngines">恢复默认设置</button>
     </header>
     <p>新标签页使用默认引擎。可在组内调整顺序，隐藏的引擎不会出现在地址栏菜单中。</p>

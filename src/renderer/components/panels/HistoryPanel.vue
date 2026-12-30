@@ -4,23 +4,87 @@ import { act, state } from '../../store/browser';
 import { bridge, type HistoryRow } from '../../api/bridge';
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+const timeFormat = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const panelOpen = computed(() => state.panel === 'history');
 const searchRef = ref<HTMLInputElement>();
 const clearRef = ref<HTMLButtonElement>();
 const cancelClearRef = ref<HTMLButtonElement>();
+const bulkDeleteRef = ref<HTMLButtonElement>();
+const deleteCancelRef = ref<HTMLButtonElement>();
 const query = ref('');
 const rows = ref<HistoryRow[]>([]);
+const selected = ref<Set<number>>(new Set());
 const hasMore = ref(false);
 const loading = ref(false);
 const statusMessage = ref('');
 const confirmOpen = ref(false);
+const deleteOpen = ref(false);
+const pendingIds = ref<number[]>([]);
 const offset = ref(0);
 let request = 0;
 let lastRevision: number | undefined;
 
+interface HistoryGroup {
+  key: string;
+  label: string;
+  rows: HistoryRow[];
+}
+
+function dayKey(timestamp: number): string {
+  const date = new Date(timestamp);
+  return date.getFullYear() + '-' + date.getMonth() + '-' + date.getDate();
+}
+
+function dayLabel(timestamp: number): string {
+  const date = new Date(timestamp);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const target = new Date(date);
+  target.setHours(0, 0, 0, 0);
+  const days = Math.round((today.getTime() - target.getTime()) / 86400000);
+  if (days === 0) return '今天';
+  if (days === 1) return '昨天';
+  return date.getFullYear() + '年' + (date.getMonth() + 1) + '月' + date.getDate() + '日';
+}
+
+const groups = computed<HistoryGroup[]>(() => {
+  const result: HistoryGroup[] = [];
+  for (const row of rows.value) {
+    const key = dayKey(row.visitedAt);
+    let group = result.at(-1);
+    if (!group || group.key !== key) {
+      group = { key, label: dayLabel(row.visitedAt), rows: [] };
+      result.push(group);
+    }
+    group.rows.push(row);
+  }
+  return result;
+});
+
+const selectedRows = computed(() => rows.value.filter(row => selected.value.has(row.id)));
+const selectedCount = computed(() => selectedRows.value.length);
+const allChecked = computed(() => rows.value.length > 0 && selectedCount.value === rows.value.length);
+const allIndeterminate = computed(() => selectedCount.value > 0 && !allChecked.value);
+const selectionText = computed(() => selectedCount.value ? '已选择 ' + selectedCount.value + ' 条' : '未选择记录');
 const emptyHidden = computed(() => rows.value.length > 0 || !showEmpty.value);
 const showEmpty = ref(false);
 const emptyText = computed(() => query.value.trim() ? '没有匹配的历史记录' : '暂无历史记录');
+
+function clearSelection(): void {
+  selected.value = new Set();
+}
+
+function pruneSelection(): void {
+  const valid = new Set(rows.value.map(row => row.id));
+  const next = new Set([...selected.value].filter(id => valid.has(id)));
+  if (next.size !== selected.value.size) selected.value = next;
+}
+
+function closeConfirms(): void {
+  confirmOpen.value = false;
+  deleteOpen.value = false;
+  pendingIds.value = [];
+}
 
 async function load(reset: boolean): Promise<void> {
   const token = ++request;
@@ -36,20 +100,25 @@ async function load(reset: boolean): Promise<void> {
   if (result.error) {
     statusMessage.value = result.error;
     rows.value = [];
+    clearSelection();
     showEmpty.value = false;
     return;
   }
   const page = result.rows ?? [];
-  if (reset) rows.value = [];
   rows.value = reset ? page : [...rows.value, ...page];
+  pruneSelection();
   offset.value += page.length;
   hasMore.value = Boolean(result.hasMore);
   showEmpty.value = rows.value.length === 0;
 }
 
-async function changeHistory(action: string, id?: number): Promise<void> {
-  const result = await bridge.manageHistory(action, id);
-  if (panelOpen.value && result.error) statusMessage.value = result.error;
+async function changeHistory(action: string, value?: unknown): Promise<boolean> {
+  const result = await bridge.manageHistory(action, value);
+  if (panelOpen.value && result.error) {
+    statusMessage.value = result.error;
+    return false;
+  }
+  return true;
 }
 
 watch(
@@ -60,12 +129,17 @@ watch(
     if (!open) {
       if (wasOpen) {
         request++;
-        confirmOpen.value = false;
+        closeConfirms();
+        clearSelection();
         loading.value = false;
       }
       return;
     }
     statusMessage.value = message;
+    if (!wasOpen) {
+      closeConfirms();
+      clearSelection();
+    }
     if (!wasOpen || lastRevision !== revision) void load(true);
     if (!wasOpen) void nextTick(() => searchRef.value?.focus());
     lastRevision = revision;
@@ -74,10 +148,27 @@ watch(
 
 function onSearch(event: Event): void {
   query.value = (event.target as HTMLInputElement).value;
+  closeConfirms();
+  clearSelection();
   void load(true);
 }
 
+function onSelectAll(event: Event): void {
+  deleteOpen.value = false;
+  selected.value = (event.target as HTMLInputElement).checked ? new Set(rows.value.map(row => row.id)) : new Set();
+}
+
+function onRowCheck(event: Event, id: number): void {
+  const next = new Set(selected.value);
+  if ((event.target as HTMLInputElement).checked) next.add(id);
+  else next.delete(id);
+  selected.value = next;
+  deleteOpen.value = false;
+}
+
 function showClearConfirm(): void {
+  deleteOpen.value = false;
+  pendingIds.value = [];
   confirmOpen.value = true;
   void nextTick(() => cancelClearRef.value?.focus());
 }
@@ -87,10 +178,46 @@ function cancelClear(): void {
   void nextTick(() => clearRef.value?.focus());
 }
 
-function acceptClear(): void {
+async function acceptClear(): Promise<void> {
   confirmOpen.value = false;
   void nextTick(() => clearRef.value?.focus());
-  void changeHistory('clear');
+  const ok = await changeHistory('clear');
+  if (ok) clearSelection();
+}
+
+function showBulkDelete(): void {
+  const ids = selectedRows.value.map(row => row.id);
+  if (!ids.length) return;
+  confirmOpen.value = false;
+  pendingIds.value = ids;
+  deleteOpen.value = true;
+  void nextTick(() => deleteCancelRef.value?.focus());
+}
+
+function cancelBulkDelete(): void {
+  deleteOpen.value = false;
+  pendingIds.value = [];
+  void nextTick(() => bulkDeleteRef.value?.focus());
+}
+
+async function acceptBulkDelete(): Promise<void> {
+  const ids = pendingIds.value;
+  deleteOpen.value = false;
+  pendingIds.value = [];
+  if (!ids.length) return;
+  const ok = await changeHistory('remove-many', ids);
+  if (ok) clearSelection();
+}
+
+async function openSelected(): Promise<void> {
+  const ids = selectedRows.value.map(row => row.id);
+  if (!ids.length) return;
+  const ok = await changeHistory('open-many', ids);
+  if (ok) clearSelection();
+}
+
+function removeRow(id: number): void {
+  void changeHistory('remove', id);
 }
 
 function openRow(id: number): void {
@@ -100,21 +227,33 @@ function openRow(id: number): void {
 
 <template>
   <section id="history-panel" :hidden="!panelOpen">
-    <div class="downloads-heading">
-      <h1>历史记录</h1>
-      <div class="bookmark-actions">
-        <button id="history-clear" ref="clearRef" @click="showClearConfirm">清空历史</button>
-        <button id="dismiss-history" class="icon" aria-label="关闭历史记录面板" @click="act('history')">
+    <div class="history-shell">
+    <header class="history-topbar">
+      <div class="history-title">
+        <span class="history-title-icon" aria-hidden="true">
+          <svg class="lucide-icon" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+        </span>
+        <h1>历史记录</h1>
+      </div>
+      <div class="history-actions">
+        <button id="history-clear" ref="clearRef" type="button" class="icon history-delete" title="清空浏览历史" aria-label="清空浏览历史" @click="showClearConfirm">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
+        </button>
+        <button id="dismiss-history" type="button" class="icon" title="关闭历史记录面板" aria-label="关闭历史记录面板" @click="act('history')">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>
       </div>
+    </header>
+    <div id="history-confirm" class="history-confirm" :hidden="!confirmOpen">
+      <span>清空所有浏览历史？</span>
+      <button id="history-confirm-clear" type="button" class="icon history-delete" title="确认清空" aria-label="确认清空" @click="acceptClear">
+        <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
+      </button>
+      <button id="history-cancel-clear" ref="cancelClearRef" type="button" class="icon" title="取消清空" aria-label="取消清空" @click="cancelClear">
+        <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
     </div>
-    <div id="history-confirm" class="bookmark-row" :hidden="!confirmOpen">
-      <div>清空所有浏览历史？</div>
-      <button id="history-confirm-clear" @click="acceptClear">清空</button>
-      <button id="history-cancel-clear" ref="cancelClearRef" @click="cancelClear">取消</button>
-    </div>
-    <label class="field bookmark-search">
+    <label class="field history-search">
       <svg class="lucide-icon search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
       <input
         id="history-search"
@@ -127,18 +266,61 @@ function openRow(id: number): void {
         @input="onSearch"
       >
     </label>
+    <div id="history-selection" class="history-controls" :hidden="!rows.length">
+      <label><input id="history-select-all" type="checkbox" :checked="allChecked" :indeterminate.prop="allIndeterminate" @change="onSelectAll">全选</label>
+      <span id="history-selection-count" role="status">{{ selectionText }}</span>
+      <div class="history-selection-actions">
+        <button id="history-bulk-open" type="button" class="icon" title="在新标签页中打开所选记录" aria-label="在新标签页中打开所选记录" :disabled="!selectedCount" @click="openSelected">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h6"/></svg>
+        </button>
+        <button id="history-bulk-delete" ref="bulkDeleteRef" type="button" class="icon history-delete" title="删除所选记录" aria-label="删除所选记录" :disabled="!selectedCount" @click="showBulkDelete">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
+        </button>
+      </div>
+    </div>
+    <div id="history-bulk-confirm" class="history-confirm" :hidden="!deleteOpen">
+      <span>删除所选的 {{ pendingIds.length }} 条历史记录？</span>
+      <button id="history-bulk-delete-accept" type="button" class="icon history-delete" title="确认删除" aria-label="确认删除" @click="acceptBulkDelete">
+        <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
+      </button>
+      <button id="history-bulk-delete-cancel" ref="deleteCancelRef" type="button" class="icon" title="取消删除" aria-label="取消删除" @click="cancelBulkDelete">
+        <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
     <p id="history-status" role="status" :hidden="!statusMessage">{{ statusMessage }}</p>
     <p id="history-empty" :hidden="emptyHidden">{{ emptyText }}</p>
-    <div id="history-list">
-      <article v-for="row in rows" :key="row.id" class="bookmark-row history-row">
-        <div>
-          <button type="button" class="bookmark-title" @click="openRow(row.id)">{{ row.title }}</button>
-          <p>{{ row.url }}</p>
+    <div id="history-list" class="history-groups">
+      <section v-for="group in groups" :key="group.key" class="history-group">
+        <div class="history-group-heading">
+          <h2>{{ group.label }}</h2>
+          <span>{{ group.rows.length }} 条</span>
         </div>
-        <time :datetime="new Date(row.visitedAt).toISOString()">{{ dateFormat.format(new Date(row.visitedAt)) }}</time>
-        <button type="button" :aria-label="'删除历史记录：' + row.title" @click="changeHistory('remove', row.id)">删除</button>
-      </article>
+        <div class="history-group-list">
+          <article v-for="row in group.rows" :key="row.id" class="bookmark-row history-row" :class="{ 'is-selected': selected.has(row.id) }">
+            <input
+              class="bookmark-check history-check"
+              type="checkbox"
+              :checked="selected.has(row.id)"
+              :aria-label="'选择历史记录：' + row.title"
+              @change="onRowCheck($event, row.id)"
+            >
+            <div class="history-main">
+              <button type="button" class="bookmark-title" :title="row.title" @click="openRow(row.id)">
+                <span>{{ row.title }}</span>
+              </button>
+              <p :title="row.url">{{ row.url }}</p>
+            </div>
+            <time :datetime="new Date(row.visitedAt).toISOString()" :title="dateFormat.format(new Date(row.visitedAt))">{{ timeFormat.format(new Date(row.visitedAt)) }}</time>
+            <button type="button" class="icon history-delete" :title="'删除历史记录：' + row.title" :aria-label="'删除历史记录：' + row.title" @click="removeRow(row.id)">
+              <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
+            </button>
+          </article>
+        </div>
+      </section>
     </div>
-    <button id="history-more" :hidden="!hasMore || loading" :disabled="loading" @click="load(false)">加载更多</button>
+    <button id="history-more" type="button" title="加载更多" aria-label="加载更多" :hidden="!hasMore || loading" :disabled="loading" @click="load(false)">
+      <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+    </button>
+    </div>
   </section>
 </template>

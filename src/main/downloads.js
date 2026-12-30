@@ -114,8 +114,8 @@ function createDownloads({ dialog, window, session, downloadsPath, publish }) {
     const nativePath = useAria ? path.join(path.dirname(destination), '.petrel-native-' + id) : destination;
     item.setSavePath(nativePath);
     const row = {
-      id, startedAt: Date.now(), name: path.basename(destination), total: item.getTotalBytes(), path: destination,
-      received: 0, connections: 1, speed: 0, state: 'active', engine: 'Chromium',
+      id, startedAt: Date.now(), name: path.basename(destination), url, total: item.getTotalBytes(), path: destination,
+      received: 0, connections: 1, speed: 0, state: 'active', engine: 'Chromium', missing: false,
     };
     const controller = new AbortController();
     const entry = { row, controller, cancel: () => {

@@ -9,8 +9,8 @@ const panelOpen = computed(() => state.panel === 'engines');
 <template>
   <section id="engines-panel" :hidden="!panelOpen">
     <div class="downloads-heading">
-      <h1>引擎管理</h1>
-      <button id="dismiss-engines" class="icon" aria-label="关闭引擎管理" @click="act('engines')">
+      <h1>搜索与AI引擎</h1>
+      <button id="dismiss-engines" class="icon" aria-label="关闭搜索与AI引擎" @click="act('engines')">
         <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
       </button>
     </div>

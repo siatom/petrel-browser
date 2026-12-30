@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, nativeImage, nativeTheme, protocol, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, nativeImage, nativeTheme, protocol, screen, session, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -16,6 +16,9 @@ const { openAI } = require('./ai');
 const { menuItem } = require('./menu-icons');
 const { createPageControls } = require('./page-controls');
 const { createAddressSuggestions } = require('./address-suggestions');
+const { createToolsMenu } = require('./tools-menu');
+const { createFullscreenExit } = require('./fullscreen-exit');
+const { readerState, canReadPage } = require('./reader');
 const { ancestors, updateBookmarks, mergeBookmarks, syncBookmarkIcons, bookmarkIconOrigins, associateBookmarkIcons } = require('./bookmarks');
 const { bookmarkItems, openBookmarkPopup } = require('./bookmark-popup');
 const { httpUrl, address } = require('./address');
@@ -51,7 +54,7 @@ const tabs = new Map();
 const closedTabs = [];
 const internalPages = new Map([
   ['passwords', '密码'], ['bookmarks', '书签'], ['ai', 'AI'], ['translation', '翻译'],
-  ['history', '历史记录'], ['downloads', '下载'], ['settings', '设置'], ['engines', '引擎管理'],
+  ['history', '历史记录'], ['downloads', '下载'], ['settings', '设置'], ['engines', '搜索与AI引擎'],
 ]);
 let window;
 let profile;
@@ -76,6 +79,9 @@ let bookmarkPopup;
 let bookmarkRenaming = false;
 let toolsOpen = false;
 let pageControls;
+let toolsMenu;
+let fullscreenExit;
+let fullscreenWatcher;
 let addressSuggestions;
 let themeMessage = '';
 let defaultBrowserService;
@@ -211,6 +217,14 @@ function send(channel, data) {
   if (window && !window.isDestroyed()) window.webContents.send(channel, data);
 }
 
+function sendDownloads() {
+  if (!downloads) return;
+  for (const { row } of downloads.values()) {
+    if (row.state === 'completed' && row.path) row.missing = !fs.existsSync(row.path);
+  }
+  send('browser:downloads', [...downloads.values()].map(({ row }) => row));
+}
+
 function publish() {
   if (!window || window.isDestroyed()) return;
   const state = [...tabs.values()].map(tab => {
@@ -223,6 +237,7 @@ function publish() {
       muted: page.isAudioMuted(),
       url: tabAddress(tab) || page.getURL(), loading: !tab.panel && page.isLoading(), error: tab.panel ? '' : error,
       back: page.navigationHistory.canGoBack(), forward: page.navigationHistory.canGoForward(),
+      ...readerState(tab),
     };
   });
   const offer = passwordOffer && { origin: passwordOffer.origin, username: passwordOffer.username };
@@ -241,6 +256,7 @@ function publish() {
       query: tabs.get(active).findQuery, ...tabs.get(active).findResult,
     } : null,
   });
+  toolsMenu?.update();
 }
 
 function recordVisit(tab, rawUrl) {
@@ -265,6 +281,12 @@ function updateVisitTitle(tab, title) {
   }
 }
 
+function historySelection(value) {
+  if (!Array.isArray(value) || !value.length) return null;
+  if (!value.every(id => Number.isSafeInteger(id) && id > 0)) return null;
+  return [...new Set(value)];
+}
+
 function manageHistory(event, action, value) {
   if (!trustShell(event) || panel !== 'history') return { error: '历史记录面板未打开。' };
   if (!browsingHistory) return { error: '无法读取本地浏览历史。' };
@@ -275,7 +297,18 @@ function manageHistory(event, action, value) {
       return browsingHistory.list(query.trim().slice(0, 512), offset);
     }
     if (action === 'clear') browsingHistory.clear();
-    else if (Number.isSafeInteger(value) && value > 0) {
+    else if (action === 'remove-many') {
+      const ids = historySelection(value);
+      if (!ids) return { error: '无效的历史记录选择。' };
+      browsingHistory.removeMany(ids);
+    } else if (action === 'open-many') {
+      const ids = historySelection(value);
+      if (!ids) return { error: '无效的历史记录选择。' };
+      const urls = ids.map(id => httpUrl(browsingHistory.url(id))).filter(Boolean);
+      if (!urls.length) return { error: '所选记录已被移除。' };
+      for (const [index, url] of urls.entries()) createTab(url, index === urls.length - 1);
+      return {};
+    } else if (Number.isSafeInteger(value) && value > 0) {
       if (action === 'remove') browsingHistory.remove(value);
       if (action === 'open') {
         const url = httpUrl(browsingHistory.url(value));
@@ -283,7 +316,7 @@ function manageHistory(event, action, value) {
         else return { error: '该记录已被移除。' };
       }
     }
-    if (action === 'clear' || action === 'remove') {
+    if (action === 'clear' || action === 'remove' || action === 'remove-many') {
       historyMessage = '';
       historyRevision++;
       publish();
@@ -935,7 +968,7 @@ async function deleteBrowserData(event, selection, minutes) {
       if (selection.includes('history')) tab.skipVisitUrl = tab.view.webContents.getURL();
       reloadTab(tab, selection.includes('cache'));
     }
-    if (selection.includes('downloads')) send('browser:downloads', [...downloads.values()].map(({ row }) => row));
+    if (selection.includes('downloads')) sendDownloads();
     publish();
     return {};
   } catch {
@@ -965,45 +998,64 @@ function toggleTranslation() {
   if (!panel && tab && !tab.home && !tab.error) tab.view.webContents.focus();
 }
 
-function buildToolsMenu() {
-  const controls = pageControls.state();
-  return Menu.buildFromTemplate([
-    privateTabItem(),
-    { type: 'separator' },
-    menuItem('key-round', { id: 'passwords', label: '密码', accelerator: 'CommandOrControl+Shift+P', click: () => togglePanel('passwords', true) }),
-    menuItem('bookmark', { id: 'bookmarks', label: '书签', accelerator: 'CommandOrControl+Shift+O', click: () => togglePanel('bookmarks', true) }),
-    menuItem('download', { id: 'downloads', label: '下载', accelerator: 'CommandOrControl+J', click: () => togglePanel('downloads', true) }),
-    menuItem('history', { id: 'history', label: '历史记录', accelerator: 'CommandOrControl+H', click: () => togglePanel('history', true) }),
-    menuItem('trash-2', { id: 'clear-browsing-data', label: '删除浏览数据…', accelerator: 'CommandOrControl+Shift+Delete', click: () => openDataDialog(null) }),
-    menuItem('key-round', { id: 'ai', label: 'AI', accelerator: 'CommandOrControl+Shift+A', click: () => togglePanel('ai', true) }),
-    menuItem('text-cursor-input', { id: 'translation', label: '翻译', accelerator: 'CommandOrControl+Shift+Y', click: () => togglePanel('translation', true) }),
-    menuItem('search', { id: 'engines', label: '引擎管理', accelerator: 'CommandOrControl+Shift+E', click: () => togglePanel('engines', true) }),
-    menuItem('panel-top', { id: 'settings', label: '设置', accelerator: 'CommandOrControl+,', click: () => togglePanel('settings', true) }),
-    { type: 'separator' },
-    menuItem('search', { id: 'zoom', label: '页面缩放（' + Math.round(controls.zoomFactor * 100) + '%）', submenu: [
-      menuItem('search', { id: 'zoom-in', label: '放大', accelerator: 'CommandOrControl+Plus', enabled: controls.canZoomIn, click: () => pageControls.act('zoom-in') }),
-      menuItem('search', { id: 'zoom-out', label: '缩小', accelerator: 'CommandOrControl+-', enabled: controls.canZoomOut, click: () => pageControls.act('zoom-out') }),
-      menuItem('rotate-cw', { id: 'zoom-reset', label: '恢复 100%', accelerator: 'CommandOrControl+0', enabled: controls.canResetZoom, click: () => pageControls.act('zoom-reset') }),
-    ] }),
-    menuItem('expand', { id: 'fullscreen', label: controls.fullScreen ? '退出全屏' : '全屏', accelerator: 'F11', click: () => pageControls.act('fullscreen') }),
-    menuItem('code-xml', { id: 'devtools', label: controls.devToolsOpen ? '关闭开发者工具' : '开发者工具', accelerator: 'F12', click: () => pageControls.act('devtools') }),
-    { type: 'separator' },
-    menuItem('search', { id: 'find', label: '在网页中查找', accelerator: 'CommandOrControl+F', enabled: Boolean(!panel && tabs.get(active) && !tabs.get(active).home && !tabs.get(active).error), click: openFind }),
-  ]);
+function toggleReader() {
+  const tab = tabs.get(active);
+  const page = tab?.view.webContents;
+  if (!canReadPage(tab, page, panel) || tab.readerAvailable === false) return;
+  if (tab.readerActive) {
+    tab.readerActive = false;
+    page.send('reader:command', { action: 'close' });
+    publish();
+  } else {
+    page.send('reader:command', { action: 'open', options: { dark: nativeTheme.shouldUseDarkColors } });
+  }
+}
+
+function runToolsAction(id) {
+  if (pageControls.act(id)) return;
+  switch (id) {
+    case 'passwords': togglePanel('passwords', true); break;
+    case 'bookmarks': togglePanel('bookmarks', true); break;
+    case 'downloads': togglePanel('downloads', true); break;
+    case 'history': togglePanel('history', true); break;
+    case 'clear-browsing-data': openDataDialog(null); break;
+    case 'ai': togglePanel('ai', true); break;
+    case 'translation': togglePanel('translation', true); break;
+    case 'engines': togglePanel('engines', true); break;
+    case 'settings': togglePanel('settings', true); break;
+    case 'find': openFind(); break;
+  }
 }
 
 function openToolsMenu() {
-  if (toolsOpen) return;
+  if (toolsMenu.isOpen()) return;
   addressSuggestions.close('dismiss');
-  toolsOpen = true;
-  publish();
-  buildToolsMenu().popup({
-    window, x: window.getContentSize()[0] - 140, y: chromeHeight - 4,
-    callback: () => {
-      toolsOpen = false;
-      publish();
-    },
-  });
+  const width = window.getContentSize()[0];
+  toolsMenu.open({ x: width - 13 - 300, y: chromeHeight - 2 });
+}
+
+function updateFullscreenExit() {
+  if (!window || window.isDestroyed() || !window.isFullScreen()) {
+    fullscreenExit?.hide();
+    return;
+  }
+  const bounds = window.getBounds();
+  const cursor = screen.getCursorScreenPoint();
+  const insideX = cursor.x >= bounds.x && cursor.x <= bounds.x + bounds.width;
+  const atTop = insideX && cursor.y <= bounds.y + 4;
+  const nearTop = insideX && cursor.y >= bounds.y && cursor.y <= bounds.y + 72;
+  if (atTop || (nearTop && fullscreenExit.isVisible())) fullscreenExit.show(bounds);
+  else fullscreenExit.hide();
+}
+
+function startFullscreenWatch() {
+  stopFullscreenWatch();
+  fullscreenWatcher = setInterval(updateFullscreenExit, 60);
+}
+
+function stopFullscreenWatch() {
+  clearInterval(fullscreenWatcher);
+  fullscreenWatcher = undefined;
 }
 
 function shortcuts(event, input) {
@@ -1040,6 +1092,8 @@ function shortcuts(event, input) {
   } else if (plainControl && /^[1-9]$/.test(key)) {
     const ids = [...tabs.keys()];
     select(key === '9' ? ids.at(-1) : ids[Number(key) - 1]);
+  } else if (!control && !input.alt && !input.shift && key === 'f9') {
+    toggleReader();
   } else if ((plainControl && key === 'l') || (input.alt && !control && !input.shift && key === 'd') || (!control && !input.alt && !input.shift && key === 'f6')) {
     window.webContents.focus();
     send('browser:focus');
@@ -1070,7 +1124,11 @@ function shortcuts(event, input) {
   } else if (!control && !input.alt && !input.shift && key === 'escape') {
     if (panel) togglePanel(panel, false);
     else if (tabs.get(active)?.findOpen) closeFind();
-    else if (page?.isLoading()) page.stop();
+    else if (tabs.get(active)?.readerActive) {
+      tabs.get(active).readerActive = false;
+      page?.send('reader:command', { action: 'close' });
+      publish();
+    } else if (page?.isLoading()) page.stop();
     else return;
   } else if (input.alt && !control && !input.shift && key === 'arrowleft' && page?.navigationHistory.canGoBack()) {
     page.navigationHistory.goBack();
@@ -1174,7 +1232,10 @@ function createTab(url, foreground = true, incognito = Boolean(url && tabs.get(a
       sandbox: true, preload: incognito ? undefined : path.join(__dirname, '../preload/password.js'),
     },
   });
-  const tab = { id, view, incognito, home: !url, error: '', pendingUrl: httpUrl(url) || '', findOpen: false, findQuery: '', findResult: { activeMatchOrdinal: 0, matches: 0 } };
+  const tab = {
+    id, view, incognito, home: !url, error: '', pendingUrl: httpUrl(url) || '', findOpen: false, findQuery: '',
+    findResult: { activeMatchOrdinal: 0, matches: 0 }, readerActive: false, readerAvailable: undefined,
+  };
   tabs.set(id, tab);
   window.contentView.addChildView(view);
   const page = view.webContents;
@@ -1207,6 +1268,8 @@ function createTab(url, foreground = true, incognito = Boolean(url && tabs.get(a
   });
   page.on('did-start-navigation', (_event, target, sameDocument, mainFrame) => {
     if (!mainFrame || sameDocument) return;
+    tab.readerActive = false;
+    tab.readerAvailable = undefined;
     tab.findResult = { activeMatchOrdinal: 0, matches: 0 };
     updateTabLocation(tab, target, internalPage);
     if (tab.id === active) {
@@ -1223,6 +1286,8 @@ function createTab(url, foreground = true, incognito = Boolean(url && tabs.get(a
     publish();
   });
   page.on('did-navigate', (_event, target) => {
+    tab.readerActive = false;
+    tab.readerAvailable = undefined;
     updateTabLocation(tab, target, internalPage);
     if (tab.id === active) panel = tab.panel;
     tab.pendingUrl = '';
@@ -1247,6 +1312,11 @@ function createTab(url, foreground = true, incognito = Boolean(url && tabs.get(a
   });
   page.on('did-navigate-in-page', (_event, target, mainFrame) => {
     if (!mainFrame) return;
+    if (tab.readerActive) {
+      tab.readerActive = false;
+      tab.readerAvailable = undefined;
+      page.send('reader:command', { action: 'close' });
+    }
     recordVisit(tab, target);
     updateVisitTitle(tab, page.getTitle());
     publish();
@@ -1290,6 +1360,8 @@ function createTab(url, foreground = true, incognito = Boolean(url && tabs.get(a
     tab.pendingUrl = '';
     tab.iconRequest = undefined;
     tab.favicon = undefined;
+    tab.readerActive = false;
+    tab.readerAvailable = undefined;
     tab.error = target;
     layout();
     publish();
@@ -1313,6 +1385,24 @@ function createTab(url, foreground = true, incognito = Boolean(url && tabs.get(a
     publish();
   }
   return tab;
+}
+
+function handleReaderEvent(event, payload) {
+  if (!payload || typeof payload !== 'object') return;
+  const tab = [...tabs.values()].find(item => item.view.webContents === event.sender);
+  if (!tab || event.senderFrame !== event.sender.mainFrame) return;
+  if (payload.action === 'opened') {
+    tab.readerActive = payload.active === true;
+    if (tab.readerActive) tab.readerAvailable = true;
+    else if (payload.reason === 'empty') tab.readerAvailable = false;
+  } else if (payload.action === 'closed') {
+    tab.readerActive = false;
+  } else if (payload.action === 'available') {
+    if (!tab.readerActive) tab.readerAvailable = payload.available === true;
+  } else {
+    return;
+  }
+  publish();
 }
 
 function handle(event, action, value) {
@@ -1409,6 +1499,7 @@ function handle(event, action, value) {
       break;
     }
     case 'bookmark-toggle': toggleBookmark(tab); break;
+    case 'reader-toggle': toggleReader(); break;
     case 'bookmark-folder-menu':
       showBookmarkPopup(value);
       break;
@@ -1430,9 +1521,47 @@ function handle(event, action, value) {
       break;
     }
     case 'cancel': downloads.get(value)?.cancel?.(); break;
+    case 'downloads-sync': sendDownloads(); break;
+    case 'downloads-clear': {
+      for (const [id, entry] of downloads) {
+        if (entry.row.state !== 'active') downloads.delete(id);
+      }
+      sendDownloads();
+      break;
+    }
+    case 'download-remove': {
+      const entry = downloads.get(value);
+      if (!entry) break;
+      entry.cancel?.();
+      downloads.delete(value);
+      sendDownloads();
+      break;
+    }
+    case 'download-copy-link': {
+      const row = downloads.get(value)?.row;
+      if (row?.url) clipboard.writeText(row.url);
+      break;
+    }
+    case 'download-open': {
+      const row = downloads.get(value)?.row;
+      if (row?.state !== 'completed' || !row.path) break;
+      if (!fs.existsSync(row.path)) {
+        row.missing = true;
+        sendDownloads();
+        break;
+      }
+      void shell.openPath(row.path);
+      break;
+    }
     case 'reveal': {
       const row = downloads.get(value)?.row;
-      if (row?.state === 'completed') shell.showItemInFolder(row.path);
+      if (row?.state !== 'completed' || !row.path) break;
+      if (!fs.existsSync(row.path)) {
+        row.missing = true;
+        sendDownloads();
+        break;
+      }
+      shell.showItemInFolder(row.path);
       break;
     }
   }
@@ -1476,6 +1605,7 @@ app.whenReady().then(() => {
   iconLoader = createIconLoader(profile, httpUrl);
   profile.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, '../preload/icon.js'), matches: ['http://*/*', 'https://*/*'] });
   profile.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, '../preload/translation.js'), matches: ['http://*/*', 'https://*/*'] });
+  profile.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, '../preload/reader.js'), matches: ['http://*/*', 'https://*/*'] });
   profile.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   profile.setPermissionCheckHandler(() => false);
   window = new BrowserWindow({
@@ -1509,22 +1639,48 @@ app.whenReady().then(() => {
     },
     publish,
   });
+  toolsMenu = createToolsMenu({
+    owner: window,
+    rendererUrl: devServer ? new URL('/tools-menu.html', devServer).href
+      : pathToFileURL(path.join(__dirname, '../../dist/renderer/tools-menu.html')).href,
+    getState: () => ({
+      ...pageControls.state(),
+      canFind: Boolean(!panel && tabs.get(active) && !tabs.get(active).home && !tabs.get(active).error),
+      dark: nativeTheme.shouldUseDarkColors,
+    }),
+    onAction: runToolsAction,
+    onOpenChange: open => {
+      toolsOpen = open;
+      publish();
+    },
+  });
+  fullscreenExit = createFullscreenExit({
+    owner: window,
+    rendererUrl: devServer ? new URL('/fullscreen-exit.html', devServer).href
+      : pathToFileURL(path.join(__dirname, '../../dist/renderer/fullscreen-exit.html')).href,
+  });
   nativeTheme.on('updated', applyTheme);
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.webContents.on('before-input-event', shortcuts);
   window.on('enter-full-screen', () => {
     addressSuggestions.close('dismiss');
     layout();
+    startFullscreenWatch();
     const tab = tabs.get(active);
     if (tab && !panel && !tab.home && !tab.error) tab.view.webContents.focus();
   });
-  window.on('leave-full-screen', layout);
+  window.on('leave-full-screen', () => {
+    stopFullscreenWatch();
+    fullscreenExit?.hide();
+    layout();
+  });
   window.on('resize', () => {
     layout();
     if (!window.isDestroyed()) window.webContents.send('browser:resize', window.getContentSize()[0]);
   });
   window.on('focus', syncDefaultBrowser);
   window.on('closed', () => {
+    stopFullscreenWatch();
     nativeTheme.off('updated', applyTheme);
     for (const tab of tabs.values()) disposeTab(tab);
     tabs.clear();
@@ -1534,6 +1690,7 @@ app.whenReady().then(() => {
     publish: rows => send('browser:downloads', rows),
   });
   ipcMain.on('browser:action', handle);
+  ipcMain.on('page:reader', handleReaderEvent);
   ipcMain.on('password:offer', offerPassword);
   ipcMain.handle('password:manage', passwordAction);
   ipcMain.handle('browser:clear-data', deleteBrowserData);
@@ -1576,4 +1733,4 @@ app.whenReady().then(() => {
 });
 app.on('window-all-closed', () => app.quit());
 
-module.exports = { buildPageMenu, buildToolsMenu, buildTabMenu, buildBookmarkMenu, buildBookmarkFolderMenu, buildThemeMenu };
+module.exports = { buildPageMenu, buildTabMenu, buildBookmarkMenu, buildBookmarkFolderMenu, buildThemeMenu };

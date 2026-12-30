@@ -28,6 +28,11 @@ function changeEngine(): void {
 const bookmarked = computed(() => state.bookmarks.some(item => item.url === url.value));
 const starDisabled = computed(() => Boolean(tab.value?.error) || !/^https?:\/\//i.test(url.value));
 const starLabel = computed(() => bookmarked.value ? '移除当前网页的书签' : '收藏当前网页');
+const readerActive = computed(() => Boolean(tab.value?.readerActive));
+const readerDisabled = computed(() => starDisabled.value || Boolean(state.panel) || tab.value?.readerAvailable === false);
+const readerLabel = computed(() => readerActive.value ? '退出阅读模式' : '阅读模式');
+const readerTitle = computed(() => readerActive.value ? '退出阅读模式 (Esc)'
+  : tab.value?.readerAvailable === false ? '当前页面没有可阅读的正文' : '阅读模式 (F9)');
 
 function syncAddress(): void {
   const input = inputRef.value;
@@ -220,7 +225,24 @@ function restore(): void {
       @click="act('site-data')"
     >
       <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M3 6h18M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M5 6l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7"/>
+        <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/>
+        <path d="M22 21H7"/>
+        <path d="m5 11 9 9"/>
+      </svg>
+    </button>
+    <button
+      type="button"
+      class="icon reader-toggle"
+      id="reader-toggle"
+      :aria-label="readerLabel"
+      :title="readerTitle"
+      :aria-pressed="readerActive"
+      :disabled="readerDisabled"
+      @click="act('reader-toggle')"
+    >
+      <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 7v14"/>
+        <path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>
       </svg>
     </button>
     <button
@@ -243,6 +265,10 @@ function restore(): void {
 .site-data { width: 28px; height: 26px; margin-right: -6px; }
 .site-data .lucide-icon { width: 16px; height: 16px; }
 .site-data:hover { background: var(--danger-bg); color: var(--danger); }
+.reader-toggle { width: 28px; height: 26px; margin-right: -6px; color: var(--muted); }
+.reader-toggle .lucide-icon { width: 16px; height: 16px; }
+.reader-toggle:not(:disabled):hover { background: var(--hover); color: var(--green); }
+.reader-toggle[aria-pressed="true"] { color: var(--green); background: var(--subtle); }
 .engine-picker {
   position: relative;
   display: grid;
