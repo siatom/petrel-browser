@@ -5,6 +5,7 @@ import { bridge, type AddressSuggestion } from '../api/bridge';
 import { act, activeTab, state } from '../store/browser';
 import { onAddressInput, onFocus } from '../store/browser';
 import { shortcutLabel } from '../utils/platform';
+import petrelIcon from '../../../assets/branding/petrel-icon.png';
 
 const inputRef = ref<HTMLInputElement>();
 const suggestions = ref<AddressSuggestion[]>([]);
@@ -193,6 +194,7 @@ function restore(): void {
         </optgroup>
       </select>
     </label>
+    <img v-else-if="state.panel" class="brand-icon" :src="petrelIcon" width="16" height="16" alt="" draggable="false">
     <svg v-else class="lucide-icon search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
     <input
       id="address"
@@ -265,6 +267,7 @@ function restore(): void {
 </template>
 
 <style scoped>
+.brand-icon { width: 16px; height: 16px; flex: none; object-fit: contain; }
 .site-data { width: 28px; height: 26px; margin-right: -6px; }
 .site-data .lucide-icon { width: 16px; height: 16px; }
 .site-data:hover { background: var(--danger-bg); color: var(--danger); }
