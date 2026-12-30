@@ -120,6 +120,18 @@ pnpm package:linux
 
 Linux 下密码、AI 配置和翻译设置依赖系统密钥环（GNOME Keyring 或 KWallet）；未配置密钥环时这些功能不可用。macOS 未签名安装包首次打开时需在“系统设置 → 隐私与安全性”中允许运行。
 
+### 通过 GitHub Actions 发布
+
+`.github/workflows/release.yml` 会在推送 `v*` 标签时，自动在 Windows、macOS、Linux 上构建安装包并发布到 GitHub Release：
+
+```bash
+# 先将 package.json 中的 version 更新为对应版本并提交
+git tag v1.0.4
+git push origin v1.0.4
+```
+
+工作流会校验标签名与 `package.json` 版本一致，生成 5 个安装包（Windows、macOS x64/arm64、Linux AppImage/deb）并附带自动生成的变更说明。也可以在 Actions 页面手动触发 `Release` 工作流，仅构建各平台安装包并保存为构建产物，不发布 Release。
+
 ## 项目结构
 
 ```text
