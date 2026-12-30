@@ -43,10 +43,11 @@ const barModes: { value: BookmarkBarMode; label: string }[] = [
     </div>
     <div class="settings-card">
       <h2>默认浏览器</h2>
-      <p v-if="!state.defaultBrowser.supported">当前系统不支持在应用内设置默认浏览器。</p>
+      <p v-if="!state.defaultBrowser.ready">正在检查默认浏览器状态。</p>
+      <p v-else-if="!state.defaultBrowser.supported">当前系统不支持在应用内设置默认浏览器。</p>
       <p v-else-if="state.defaultBrowser.isDefault">Petrel 当前是系统默认浏览器。</p>
       <p v-else>在 Windows“默认应用”设置中将 Petrel 设为默认浏览器。</p>
-      <button v-if="state.defaultBrowser.supported && !state.defaultBrowser.isDefault" class="settings-link" @click="act('default-browser-set')">设为默认浏览器</button>
+      <button v-if="state.defaultBrowser.ready && state.defaultBrowser.supported && !state.defaultBrowser.isDefault" class="settings-link" @click="act('default-browser-set')">设为默认浏览器</button>
       <p v-if="state.defaultBrowser.message" class="settings-meta" role="status">{{ state.defaultBrowser.message }}</p>
     </div>
     <div class="settings-card">

@@ -5,6 +5,8 @@ const recentSiteWindow = 30 * 24 * 60 * 60 * 1000;
 function openHistory(filename) {
   const database = new DatabaseSync(filename);
   database.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
     PRAGMA secure_delete = ON;
     CREATE TABLE IF NOT EXISTS site_icons (
       origin TEXT PRIMARY KEY,
@@ -65,6 +67,44 @@ function openHistory(filename) {
   `);
   const prune = database.prepare('DELETE FROM site_icons WHERE rowid IN (SELECT rowid FROM site_icons ORDER BY rowid DESC LIMIT -1 OFFSET 512)');
 
+  const pendingTitles = new Map();
+  const writtenTitles = new Map();
+  let titleTimer;
+
+  function flushTitles() {
+    if (titleTimer) {
+      clearTimeout(titleTimer);
+      titleTimer = undefined;
+    }
+    if (!pendingTitles.size) return;
+    const entries = [...pendingTitles];
+    pendingTitles.clear();
+    database.exec('BEGIN');
+    try {
+      for (const [id, title] of entries) {
+        rename.run(title, id, title);
+        writtenTitles.set(id, title);
+      }
+      database.exec('COMMIT');
+    } catch {
+      database.exec('ROLLBACK');
+    }
+    if (writtenTitles.size > 1024) {
+      for (const id of writtenTitles.keys()) {
+        if (writtenTitles.size <= 1024) break;
+        writtenTitles.delete(id);
+      }
+    }
+  }
+
+  function queueTitle(id, title) {
+    const previous = pendingTitles.has(id) ? pendingTitles.get(id) : writtenTitles.get(id);
+    if (previous === title) return false;
+    pendingTitles.set(id, title);
+    if (!titleTimer) titleTimer = setTimeout(flushTitles, 250);
+    return true;
+  }
+
   return {
     icon: (origin, dark) => icon.get(Number(dark), origin)?.favicon,
     saveIcon(origin, favicon, visitId, dark) {
@@ -72,7 +112,7 @@ function openHistory(filename) {
       if (result.changes) prune.run();
     },
     visit: (url, time) => record.get(url, url, time, time - recentSiteWindow).id,
-    title: (id, title) => rename.run(title, id, title).changes > 0,
+    title: queueTitle,
     topSites(limit, dark, now = Date.now()) {
       const sites = new Map();
       for (const row of recentSites.all(now - recentSiteWindow)) {
@@ -128,7 +168,10 @@ function openHistory(filename) {
     },
     clearRange: (origin, since) => clearRange.run(since, origin ? origin + '/' : ''),
     clear: () => clear.run(),
-    close: () => database.close(),
+    close: () => {
+      flushTitles();
+      database.close();
+    },
   };
 }
 

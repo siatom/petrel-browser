@@ -13,6 +13,7 @@ export interface DefaultBrowserState {
   supported: boolean;
   isDefault: boolean;
   registered: boolean;
+  ready: boolean;
   message: string;
 }
 

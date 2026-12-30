@@ -5,7 +5,7 @@ import { bridge, type AddressSuggestion } from '../api/bridge';
 import { act, activeTab, state } from '../store/browser';
 import { onAddressInput, onFocus } from '../store/browser';
 import { shortcutLabel } from '../utils/platform';
-import petrelIcon from '../../../assets/branding/petrel-icon.png';
+import petrelIcon from '../../../assets/branding/petrel-icon-32.png';
 
 const inputRef = ref<HTMLInputElement>();
 const suggestions = ref<AddressSuggestion[]>([]);

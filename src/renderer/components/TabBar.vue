@@ -4,7 +4,7 @@ import { act, state } from '../store/browser';
 import type { TabState } from '../api/bridge';
 import defaultTabIcon from '../../../assets/icons/default-bookmark.svg';
 import privateTabIcon from '../../../assets/icons/private-ghost.svg';
-import petrelIcon from '../../../assets/branding/petrel-icon.png';
+import petrelIcon from '../../../assets/branding/petrel-icon-32.png';
 import { shortcutLabel } from '../utils/platform';
 
 const tabsRef = ref<HTMLElement>();

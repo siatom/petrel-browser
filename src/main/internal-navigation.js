@@ -5,15 +5,17 @@ function registerInternalProtocol(profile, resolvePage) {
   }));
 }
 
-async function loadInternalPage(page, url) {
-  if (!page.getURL()) await page.loadURL('about:blank');
-  if (!page.isDestroyed()) await page.loadURL(url);
-}
-
 function updateTabLocation(tab, target, resolvePage) {
-  tab.panel = resolvePage(target);
-  tab.home = target === 'about:blank';
+  const page = resolvePage(target);
+  if (target === 'about:blank') {
+    tab.panel = null;
+    tab.home = true;
+  } else if (page) {
+    tab.panel = page;
+  } else {
+    tab.home = false;
+  }
   tab.error = '';
 }
 
-module.exports = { registerInternalProtocol, loadInternalPage, updateTabLocation };
+module.exports = { registerInternalProtocol, updateTabLocation };

@@ -77,5 +77,27 @@ const toolsLabel = computed(() => ongoing.value ? '浏览器菜单，' + ongoing
       <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
       <b id="count" aria-hidden="true" :hidden="!ongoing">{{ ongoing }}</b>
     </button>
+    <span class="load-progress" :class="{ active: loading }" aria-hidden="true"></span>
   </div>
 </template>
+
+<style scoped>
+.toolbar { position: relative; }
+.load-progress {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 2px; overflow: hidden;
+  pointer-events: none; opacity: 0; transition: opacity .15s ease;
+}
+.load-progress.active { opacity: 1; }
+.load-progress::before {
+  content: ""; position: absolute; inset: 0; background: var(--green);
+  animation: load-progress 1.1s ease-in-out infinite;
+}
+@keyframes load-progress {
+  0% { transform: translateX(-100%) scaleX(.35); }
+  50% { transform: translateX(25%) scaleX(.55); }
+  100% { transform: translateX(100%) scaleX(.35); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .load-progress::before { animation: none; transform: scaleX(.4); }
+}
+</style>

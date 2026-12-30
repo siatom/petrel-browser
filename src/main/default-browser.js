@@ -1,5 +1,8 @@
-const { execFileSync } = require('node:child_process');
+const { execFile, execFileSync } = require('node:child_process');
+const { promisify } = require('node:util');
 const { httpUrl } = require('./address');
+
+const execFileAsync = promisify(execFile);
 
 const APP_NAME = 'Petrel';
 const PROG_ID = 'PetrelHTML';
@@ -27,6 +30,12 @@ function defaultExec(file, args) {
   });
 }
 
+function defaultExecAsync(file, args) {
+  return execFileAsync(file, args, {
+    encoding: 'utf8', windowsHide: true, timeout: 15000,
+  }).then(result => result.stdout);
+}
+
 function parseRegistryValue(output, name) {
   for (const line of output.split(/\r?\n/)) {
     const match = /^\s*(.+?)\s+(REG_[A-Z_]+)(?:\s+(.*))?$/.exec(line);
@@ -37,31 +46,45 @@ function parseRegistryValue(output, name) {
   return null;
 }
 
-function createWindowsRegistry(exec = defaultExec) {
+function createWindowsRegistry(exec = defaultExec, execAsync = defaultExecAsync) {
+  function queryArgs(key, name) {
+    const args = ['query', key];
+    if (name === undefined) args.push('/ve');
+    else args.push('/v', name);
+    return args;
+  }
+  function addArgs(key, name, data) {
+    const args = ['add', key];
+    if (name === undefined) args.push('/ve');
+    else args.push('/v', name);
+    args.push('/t', 'REG_SZ', '/d', data, '/f');
+    return args;
+  }
   return {
     get(key, name) {
-      const args = ['query', key];
-      if (name === undefined) args.push('/ve');
-      else args.push('/v', name);
-      let output;
       try {
-        output = exec('reg.exe', args);
+        return parseRegistryValue(exec('reg.exe', queryArgs(key, name)), name);
       } catch {
         return null;
       }
-      return parseRegistryValue(output, name);
+    },
+    async getAsync(key, name) {
+      try {
+        return parseRegistryValue(await execAsync('reg.exe', queryArgs(key, name)), name);
+      } catch {
+        return null;
+      }
     },
     set(key, name, data) {
-      const args = ['add', key];
-      if (name === undefined) args.push('/ve');
-      else args.push('/v', name);
-      args.push('/t', 'REG_SZ', '/d', data, '/f');
-      exec('reg.exe', args);
+      exec('reg.exe', addArgs(key, name, data));
+    },
+    async setAsync(key, name, data) {
+      await execAsync('reg.exe', addArgs(key, name, data));
     },
   };
 }
 
-function registerWindowsDefaultBrowser(registry, options) {
+async function registerWindowsDefaultBrowser(registry, options) {
   const command = buildOpenCommand(options);
   const icon = quote(options.execPath) + ',0';
   const entries = [
@@ -80,15 +103,21 @@ function registerWindowsDefaultBrowser(registry, options) {
     [PROG_ID_KEY + '\\shell\\open\\command', undefined, command],
     [REGISTERED_APPLICATIONS_KEY, APP_NAME, CAPABILITIES_REGISTRY_PATH],
   ];
-  for (const [key, name, data] of entries) registry.set(key, name, data);
+  for (const [key, name, data] of entries) {
+    if (registry.setAsync) await registry.setAsync(key, name, data);
+    else registry.set(key, name, data);
+  }
   return command;
 }
 
-function defaultBrowserStatus(registry, command) {
-  const http = registry.get(URL_ASSOCIATIONS_KEY + '\\http\\UserChoice', 'ProgId');
-  const https = registry.get(URL_ASSOCIATIONS_KEY + '\\https\\UserChoice', 'ProgId');
+async function defaultBrowserStatus(registry, command) {
+  const read = (key, name) => registry.getAsync ? registry.getAsync(key, name) : Promise.resolve(registry.get(key, name));
+  const [http, https, registeredCommand] = await Promise.all([
+    read(URL_ASSOCIATIONS_KEY + '\\http\\UserChoice', 'ProgId'),
+    read(URL_ASSOCIATIONS_KEY + '\\https\\UserChoice', 'ProgId'),
+    read(PROG_ID_KEY + '\\shell\\open\\command'),
+  ]);
   const isDefault = http?.toLowerCase() === PROG_ID.toLowerCase() && https?.toLowerCase() === PROG_ID.toLowerCase();
-  const registeredCommand = registry.get(PROG_ID_KEY + '\\shell\\open\\command');
   const registered = typeof registeredCommand === 'string' &&
     registeredCommand.trim().toLowerCase() === command.trim().toLowerCase();
   return { isDefault, registered };
@@ -101,7 +130,7 @@ function createDefaultBrowser({
     const unsupported = () => { throw Object.assign(new Error('当前系统不支持设置默认浏览器。'), { code: 'UNSUPPORTED' }); };
     return {
       supported: false,
-      status: () => ({ supported: false, isDefault: false, registered: false }),
+      status: async () => ({ supported: false, isDefault: false, registered: false }),
       register: unsupported,
       openSettings: async () => unsupported(),
     };
@@ -111,7 +140,7 @@ function createDefaultBrowser({
   const command = buildOpenCommand(options);
   return {
     supported: true,
-    status: () => ({ supported: true, ...defaultBrowserStatus(windowsRegistry, command) }),
+    status: () => defaultBrowserStatus(windowsRegistry, command).then(status => ({ supported: true, ...status })),
     register: () => registerWindowsDefaultBrowser(windowsRegistry, options),
     openSettings: async () => {
       if (!openSettings) throw new Error('缺少打开系统设置的接口。');

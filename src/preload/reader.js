@@ -57,7 +57,8 @@ if (process.isMainFrame && ['http:', 'https:'].includes(location.protocol)) {
   const POSITIVE_HINT = /article|content|post|entry|main|story|prose|markdown|rich_media|text|blog|news|detail|body/i;
   const BLOCK_TAGS = /^(?:p|h[1-6]|ul|ol|blockquote|pre|table|figure|div|section|article|main|img|hr)$/;
 
-  const STYLE = `
+  function readerStyle() {
+    return `
 html[data-petrel-reader],
 html[data-petrel-reader] body { overflow: hidden !important; background: #fbfaf6 !important; }
 html[data-petrel-reader] body {
@@ -239,6 +240,7 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
   #petrel-reader-root .petrel-reader-article { width: min(var(--reader-width), calc(100% - 32px)); padding-top: 34px; }
 }
 `;
+  }
 
   function normalize(value) {
     return (value || '').replace(/\s+/g, ' ').trim();
@@ -495,17 +497,13 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
     return fragment;
   }
 
-  function extract(probeOnly) {
+  function extract() {
     if (!document.body) return null;
     const title = extractTitle();
     const clone = document.body.cloneNode(true);
     for (const node of Array.from(clone.querySelectorAll(NOISE_SELECTOR))) node.remove();
     const candidate = chooseCandidate(clone);
     if (!candidate) return null;
-    if (probeOnly) {
-      const length = textLength(candidate);
-      return length >= 20 ? { title, textLength: length, minutes: Math.max(1, Math.round(length / 400)) } : null;
-    }
     const fragment = buildContent(candidate, title);
     const length = normalize(fragment.textContent).length;
     if (length < 20 && !fragment.querySelector('img')) return null;
@@ -519,7 +517,7 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
 
   function installStyles() {
     const sheet = new CSSStyleSheet();
-    sheet.replaceSync(STYLE);
+    sheet.replaceSync(readerStyle());
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
     return sheet;
   }
@@ -731,7 +729,7 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
     if (active) return { action: 'opened', active: true };
     let extracted;
     try {
-      extracted = extract(false);
+      extracted = extract();
     } catch {
       extracted = null;
     }
@@ -791,15 +789,6 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
     return { action: 'closed', active: false };
   }
 
-  function probeAvailability() {
-    if (active) return;
-    let available = false;
-    try {
-      available = Boolean(extract(true));
-    } catch {}
-    ipcRenderer.send('page:reader', { action: 'available', available });
-  }
-
   ipcRenderer.on('reader:command', (_event, command) => {
     if (!command || typeof command !== 'object') return;
     if (command.action === 'open') {
@@ -813,12 +802,41 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
     }
   });
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', probeAvailability, { once: true });
-  } else {
-    probeAvailability();
+  function quickProbe() {
+    if (!document.body) return false;
+    for (const candidate of document.body.querySelectorAll('article, main, [role="main"]')) {
+      if (textLength(candidate) >= 40) return true;
+    }
+    let total = 0;
+    for (const paragraph of document.body.querySelectorAll('p')) {
+      if (paragraph.closest(NOISE_SELECTOR)) continue;
+      total += textLength(paragraph);
+      if (total >= 40) return true;
+    }
+    return (document.body.innerText || '').trim().length >= 20;
   }
-  window.addEventListener('load', () => {
-    if (!active) probeAvailability();
-  }, { once: true });
+
+  function probeAvailability() {
+    if (active) return;
+    let available = false;
+    try {
+      available = quickProbe();
+    } catch {}
+    ipcRenderer.send('page:reader', { action: 'available', available });
+  }
+
+  let probeScheduled = false;
+  function scheduleProbe() {
+    if (probeScheduled || active) return;
+    probeScheduled = true;
+    const run = () => { if (!active) probeAvailability(); };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 1500 });
+    else setTimeout(run, 400);
+  }
+
+  if (document.readyState === 'complete') scheduleProbe();
+  else {
+    window.addEventListener('load', scheduleProbe, { once: true });
+    document.addEventListener('DOMContentLoaded', () => setTimeout(scheduleProbe, 900), { once: true });
+  }
 }

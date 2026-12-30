@@ -3,13 +3,13 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { activeEngine, defaultGoogleTemplate, engineSpecOf, placeholder } from '../store/engine';
 import { act, activeTab, focusAddressInput, state, tabUrl } from '../store/browser';
 import type { TopSite } from '../api/bridge';
-import petrelIcon from '../../../assets/branding/petrel-icon.png';
+import petrelIcon from '../../../assets/branding/petrel-icon-160.png';
 import { shortcutLabel } from '../utils/platform';
 
 const queryRef = ref<HTMLInputElement>();
 let composing = false;
 const tab = computed(() => activeTab());
-const homeHidden = computed(() => Boolean(state.panel) || Boolean(tabUrl(tab.value) || tab.value?.loading));
+const homeHidden = computed(() => Boolean(state.panel) || Boolean(tab.value?.error) || Boolean(tab.value && !tab.value.home && (tabUrl(tab.value) || tab.value.loading)));
 
 function siteBadge(site: TopSite): string {
   try {

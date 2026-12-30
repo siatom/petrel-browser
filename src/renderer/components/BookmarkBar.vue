@@ -50,10 +50,6 @@ function isHidden(index: number): boolean {
 function fit(): void {
   const strip = stripRef.value;
   const row = rowRef.value;
-  (window as unknown as { __fitLog?: unknown[] }).__fitLog?.push([
-    'fit', strip?.clientWidth ?? -1, strip ? Math.round(strip.getBoundingClientRect().right) : 0,
-    row?.children.length ?? -1, row ? Math.round(row.getBoundingClientRect().right) : 0, window.innerWidth,
-  ]);
   if (!strip || !row || !strip.clientWidth) return;
   const edges = Array.from(row.children, child => child.getBoundingClientRect().right);
   moreHidden.value = !edges.length || (edges[edges.length - 1] ?? 0) <= strip.getBoundingClientRect().right;
@@ -155,7 +151,6 @@ watch(
     await nextTick();
     fit();
   },
-  { deep: true },
 );
 
 function fitForResize(attempt = 0): void {
@@ -167,14 +162,12 @@ function fitForResize(attempt = 0): void {
 }
 
 function onShellResize(width: number): void {
-  (window as unknown as { __fitLog?: unknown[] }).__fitLog?.push(['signal', width, window.innerWidth]);
   resizeTarget = width;
   window.clearTimeout(resizeTimer);
   fitForResize();
 }
 
 onMounted(() => {
-  (window as unknown as { __fitLog?: unknown[] }).__fitLog = [];
   fit();
   onResize(onShellResize);
   window.addEventListener('resize', fit);
