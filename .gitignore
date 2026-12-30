@@ -1,16 +1,29 @@
+# 依赖
 node_modules/
-out/
+
+# 构建产物
 dist/
+out/
+*.tsbuildinfo
+
+# 本地工具与配置
 .agents/
 .workbuddy/
+.homegraph/
 .env
 .env.*
 !.env.example
 *.local
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 日志与临时数据
 *.log
 *.tmp
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
-.DS_Store
-Thumbs.db
