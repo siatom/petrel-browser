@@ -23,6 +23,7 @@ export default defineConfig({
     browser: fileURLToPath(new URL('./src/renderer/index.html', import.meta.url)),
     addressSuggestions: fileURLToPath(new URL('./src/renderer/address-suggestions.html', import.meta.url)),
     toolsMenu: fileURLToPath(new URL('./src/renderer/tools-menu.html', import.meta.url)),
+    siteControls: fileURLToPath(new URL('./src/renderer/site-controls.html', import.meta.url)),
     fullscreenExit: fileURLToPath(new URL('./src/renderer/fullscreen-exit.html', import.meta.url)),
   },
   plugins: [vue(), devCsp()],

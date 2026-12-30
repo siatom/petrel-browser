@@ -17,6 +17,7 @@ const { menuItem, menuIconDataUrl } = require('./menu-icons');
 const { createPageControls } = require('./page-controls');
 const { createAddressSuggestions } = require('./address-suggestions');
 const { createToolsMenu } = require('./tools-menu');
+const { createSiteControls } = require('./site-controls');
 const { createFullscreenExit } = require('./fullscreen-exit');
 const { readerState, canReadPage } = require('./reader');
 const { ancestors, updateBookmarks, mergeBookmarks, syncBookmarkIcons, bookmarkIconOrigins, associateBookmarkIcons } = require('./bookmarks');
@@ -88,6 +89,7 @@ let bookmarkRenaming = false;
 let toolsOpen = false;
 let pageControls;
 let toolsMenu;
+let siteControls;
 let fullscreenExit;
 let fullscreenWatcher;
 let addressSuggestions;
@@ -338,6 +340,7 @@ function publish() {
     } : null,
   });
   toolsMenu?.update();
+  siteControls?.update();
 }
 
 function recordVisit(tab, rawUrl) {
@@ -1127,6 +1130,14 @@ function openToolsMenu() {
   toolsMenu.open({ x: width - 13 - 300, y: chromeHeight - 2 });
 }
 
+function openSiteControls(value) {
+  const x = Number(value?.x);
+  const y = Number(value?.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !currentSite()) return;
+  addressSuggestions.close('dismiss');
+  siteControls.open({ x, y });
+}
+
 function updateFullscreenExit() {
   if (!window || window.isDestroyed() || !window.isFullScreen()) {
     fullscreenExit?.hide();
@@ -1528,6 +1539,7 @@ function handle(event, action, value) {
     case 'find-close': closeFind(); break;
     case 'tab-context-menu': popupMenu(buildTabMenu(value?.id), value); break;
     case 'bookmark-context-menu': showBookmarkContextMenu(value); break;
+    case 'site-controls': openSiteControls(value); break;
     case 'bookmark-rename-end': bookmarkRenaming = false; break;
     case 'bookmark-rename': bookmarkRenaming = false; renameBookmark(value); break;
     case 'bookmark-open-new':
@@ -1769,6 +1781,27 @@ app.whenReady().then(() => {
     onOpenChange: open => {
       toolsOpen = open;
       publish();
+    },
+  });
+  siteControls = createSiteControls({
+    owner: window,
+    rendererUrl: devServer ? new URL('/site-controls.html', devServer).href
+      : pathToFileURL(path.join(__dirname, '../../dist/renderer/site-controls.html')).href,
+    getState: () => {
+      const origin = currentSite();
+      const dark = nativeTheme.shouldUseDarkColors;
+      if (!origin) return { origin: '', host: '', secure: true, dark };
+      try {
+        const parsed = new URL(origin);
+        return { origin, host: parsed.host, secure: parsed.protocol === 'https:', dark };
+      } catch {
+        return { origin, host: origin, secure: false, dark };
+      }
+    },
+    onAction: action => {
+      if (action !== 'site-data') return;
+      const origin = currentSite();
+      if (origin) openDataDialog(origin);
     },
   });
   fullscreenExit = createFullscreenExit({

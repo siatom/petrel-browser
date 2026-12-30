@@ -237,7 +237,7 @@ function openRow(id: number): void {
       </div>
       <div class="history-actions">
         <button id="history-clear" ref="clearRef" type="button" class="icon history-delete" title="清空浏览历史" aria-label="清空浏览历史" @click="showClearConfirm">
-          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
         </button>
         <button id="dismiss-history" type="button" class="icon" title="关闭历史记录面板" aria-label="关闭历史记录面板" @click="act('history')">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
@@ -247,7 +247,7 @@ function openRow(id: number): void {
     <div id="history-confirm" class="history-confirm" :hidden="!confirmOpen">
       <span>清空所有浏览历史？</span>
       <button id="history-confirm-clear" type="button" class="icon history-delete" title="确认清空" aria-label="确认清空" @click="acceptClear">
-        <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
+        <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
       </button>
       <button id="history-cancel-clear" ref="cancelClearRef" type="button" class="icon" title="取消清空" aria-label="取消清空" @click="cancelClear">
         <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>

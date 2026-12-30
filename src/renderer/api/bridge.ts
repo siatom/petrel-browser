@@ -195,6 +195,13 @@ export interface ToolsMenuState {
   dark: boolean;
 }
 
+export interface SiteControlsState {
+  origin: string;
+  host: string;
+  secure: boolean;
+  dark: boolean;
+}
+
 export interface Aria2State {
   command: string;
   resolved: string;
@@ -234,6 +241,10 @@ declare global {
     };
     toolsMenu: {
       onState(callback: (state: ToolsMenuState) => void): void;
+      act(action: string, value?: unknown): void;
+    };
+    siteControls: {
+      onState(callback: (state: SiteControlsState) => void): void;
       act(action: string, value?: unknown): void;
     };
   }

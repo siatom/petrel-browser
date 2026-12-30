@@ -19,6 +19,24 @@ let previousAddress = '';
 
 const tab = computed(() => activeTab());
 const url = computed(() => tab.value?.error || (tab.value?.url === 'about:blank' ? '' : tab.value?.url) || '');
+function prettyUrl(value: string): string {
+  if (!/^https?:\/\//i.test(value)) return value;
+  return value.replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/$/, '');
+}
+const displayUrl = computed(() => prettyUrl(url.value));
+const site = computed(() => {
+  if (!/^https?:\/\//i.test(url.value)) return null;
+  try {
+    const parsed = new URL(url.value);
+    return { origin: parsed.origin, host: parsed.host, secure: parsed.protocol === 'https:' };
+  } catch {
+    return null;
+  }
+});
+function openSiteControls(event: MouseEvent): void {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  act('site-controls', { x: rect.left, y: rect.bottom + 4 });
+}
 const blank = computed(() => Boolean(tab.value && !state.panel && !url.value && !tab.value.loading));
 const suggestionEngine = computed(() => blank.value ? engineSpec.value : 'Google');
 function changeEngine(): void {
@@ -39,14 +57,14 @@ const readerTitle = computed(() => readerActive.value ? '退出阅读模式 (Esc
 function syncAddress(): void {
   const input = inputRef.value;
   if (!input) return;
-  const value = url.value;
+  const value = document.activeElement === input ? url.value : displayUrl.value;
   if (previousTab !== state.active || previousPanel !== state.panel) closeSuggestions();
   if (previousTab !== state.active || previousPanel !== state.panel || document.activeElement !== input) {
     input.value = value;
   }
   previousTab = state.active;
   previousPanel = state.panel;
-  previousAddress = value;
+  previousAddress = url.value;
 }
 
 watch(() => [state.active, state.panel, state.tabs] as const, syncAddress);
@@ -116,6 +134,8 @@ function onInput(event: Event): void {
 
 function onInputFocus(): void {
   focused.value = true;
+  const input = inputRef.value;
+  if (input && input.value === displayUrl.value) input.value = url.value;
   void suggest('');
 }
 
@@ -124,6 +144,7 @@ function onInputBlur(event: FocusEvent): void {
   closeSuggestions();
   if (event.relatedTarget instanceof HTMLSelectElement && event.relatedTarget.id === 'engine') return;
   restore();
+  if (inputRef.value) inputRef.value.value = displayUrl.value;
 }
 
 function startComposition(): void {
@@ -195,6 +216,21 @@ function restore(): void {
       </select>
     </label>
     <img v-else-if="state.panel" class="brand-icon" :src="petrelIcon" width="16" height="16" alt="" draggable="false">
+    <button
+      v-else-if="site"
+      type="button"
+      id="site-controls"
+      class="icon site-controls"
+      title="查看网站信息"
+      aria-label="查看网站信息"
+      aria-haspopup="dialog"
+      @click="openSiteControls"
+    >
+      <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 7h8M16 7h4M4 17h4M12 17h8"/>
+        <circle cx="14" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>
+      </svg>
+    </button>
     <svg v-else class="lucide-icon search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
     <input
       id="address"
@@ -219,22 +255,6 @@ function restore(): void {
     <div id="address-options" class="sr-only" role="listbox" aria-label="地址建议" :hidden="!suggestions.length">
       <div v-for="(row, index) in suggestions" :id="'address-option-' + index" :key="row.url" role="option" :aria-selected="selected === index">{{ row.title }}，{{ row.url }}</div>
     </div>
-    <button
-      type="button"
-      v-if="!starDisabled && !state.panel"
-      id="clear-site-data"
-      class="icon site-data"
-      title="删除当前网站的浏览数据"
-      aria-label="删除当前网站的浏览数据"
-      aria-haspopup="dialog"
-      @click="act('site-data')"
-    >
-      <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
-        <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/>
-        <path d="M22 21H7"/>
-        <path d="m5 11 9 9"/>
-      </svg>
-    </button>
     <button
       type="button"
       class="icon reader-toggle"
@@ -268,9 +288,9 @@ function restore(): void {
 
 <style scoped>
 .brand-icon { width: 16px; height: 16px; flex: none; object-fit: contain; }
-.site-data { width: 28px; height: 26px; margin-right: -6px; }
-.site-data .lucide-icon { width: 16px; height: 16px; }
-.site-data:hover { background: var(--danger-bg); color: var(--danger); }
+.site-controls { display: grid; place-items: center; width: 26px; height: 26px; margin: 0 -4px 0 -8px; border-radius: 6px; color: var(--search-icon); }
+.site-controls .lucide-icon { width: 16px; height: 16px; }
+.site-controls:hover { background: var(--hover); color: var(--text); }
 .reader-toggle { width: 28px; height: 26px; margin-right: -6px; color: var(--muted); }
 .reader-toggle .lucide-icon { width: 16px; height: 16px; }
 .reader-toggle:not(:disabled):hover { background: var(--hover); color: var(--green); }
