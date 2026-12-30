@@ -355,6 +355,10 @@ kbd { border: 1px solid var(--kbd); padding: 2px 4px; border-radius: 4px; }
 #password-form input, .password-row input { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
 #password-status, #password-empty { color: var(--muted); font-size: 13px; }
 .password-row strong { display: block; overflow-wrap: anywhere; font-size: 14px; }
+#password-panel .icon { display: inline-flex; align-items: center; justify-content: center; padding: 0; background: transparent; color: var(--muted); }
+#password-panel .icon .lucide-icon { width: 17px; height: 17px; stroke-width: 1.8; }
+#password-panel .icon:not(:disabled):hover { background: var(--hover); color: var(--text); }
+#password-panel .icon.password-delete:not(:disabled):hover { background: var(--danger-bg); color: var(--danger); }
 #history-panel {
   --history-accent-soft: light-dark(rgba(46, 85, 65, .08), rgba(162, 201, 174, .13));
 }

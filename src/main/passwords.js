@@ -1,6 +1,7 @@
 const fs = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
 const { safeStorage } = require('electron');
+const { getDomain } = require('tldts');
 
 function passwordOrigin(value) {
   try {
@@ -11,6 +12,16 @@ function passwordOrigin(value) {
   } catch {
     return null;
   }
+}
+
+function siteKey(origin) {
+  const url = new URL(origin);
+  const host = getDomain(url.hostname, { allowPrivateDomains: true }) ?? url.hostname;
+  return url.protocol + '//' + host + (url.port ? ':' + url.port : '');
+}
+
+function sameSite(origin, other) {
+  return siteKey(origin) === siteKey(other);
 }
 
 async function openPasswords(file) {
@@ -62,7 +73,7 @@ async function openPasswords(file) {
     list: () => entries.map(({ id, origin, username }) => ({ id, origin, username })),
     read: id => entries.find(item => item.id === id)?.password,
     matches: ({ origin, username, password }) => entries.some(item =>
-      item.origin === origin && item.username === username && item.password === password),
+      item.username === username && item.password === password && sameSite(item.origin, origin)),
     save: ({ id, origin: value, username, password }) => {
       const origin = passwordOrigin(value);
       if (!origin || typeof username !== 'string' || username.length > 512 ||
@@ -72,14 +83,15 @@ async function openPasswords(file) {
       return change(() => {
         const original = entries.find(item => item.id === id);
         if (id && !original) throw new Error('该密码已被移除。');
-        const existing = entries.find(item => item.origin === origin && item.username === username);
+        const existing = entries.find(item => item.origin === origin && item.username === username) ??
+          entries.find(item => item.username === username && sameSite(item.origin, origin));
         if (original && existing && original.id !== existing.id) throw new Error('该网站和用户名已有保存的密码。');
         const key = (original ?? existing)?.id ?? randomUUID();
         return [{ id: key, origin, username, password, updatedAt: Date.now() }, ...entries.filter(item => item.id !== key)];
       });
     },
     clearRange: (origin, since) => change(() => entries.filter(item =>
-      (origin && item.origin !== origin) || (since && !(item.updatedAt >= since)))),
+      (origin && !sameSite(item.origin, origin)) || (since && !(item.updatedAt >= since)))),
     remove: id => change(() => entries.filter(item => item.id !== id)),
   };
 }

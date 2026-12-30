@@ -146,8 +146,10 @@ onBeforeUnmount(() => window.removeEventListener('blur', onWindowBlur));
     <div class="downloads-heading">
       <h1>密码</h1>
       <div class="bookmark-actions">
-        <button id="password-add" :disabled="!state.passwordReady" @click="openAdd">新增</button>
-        <button id="dismiss-passwords" class="icon" aria-label="关闭密码面板" @click="act('passwords')">
+        <button id="password-add" class="icon" title="新增密码" aria-label="新增密码" :disabled="!state.passwordReady" @click="openAdd">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button id="dismiss-passwords" class="icon" title="关闭密码面板" aria-label="关闭密码面板" @click="act('passwords')">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>
       </div>
@@ -171,8 +173,12 @@ onBeforeUnmount(() => window.removeEventListener('blur', onWindowBlur));
       <label>用户名<input id="password-account" ref="accountRef" type="text" maxlength="512" autocomplete="off"></label>
       <label>密码<input id="password-value" ref="valueRef" type="password" maxlength="4096" required autocomplete="new-password"></label>
       <div class="bookmark-actions">
-        <button id="password-save" :disabled="saving">保存</button>
-        <button type="button" id="password-cancel" @click="resetForm">取消</button>
+        <button id="password-save" class="icon" title="保存密码" aria-label="保存密码" :disabled="saving">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+        </button>
+        <button type="button" id="password-cancel" class="icon" title="取消编辑" aria-label="取消编辑" @click="resetForm">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
       </div>
     </form>
     <p id="password-empty" :hidden="filtered.length > 0">{{ emptyText }}</p>
@@ -183,9 +189,21 @@ onBeforeUnmount(() => window.removeEventListener('blur', onWindowBlur));
           <p>{{ entry.username || '未填写用户名' }}</p>
           <input v-if="secretId === entry.id" :value="secretValue" aria-label="已保存的密码" readonly>
         </div>
-        <button type="button" @click="viewSecret(entry)">查看</button>
-        <button type="button" @click="edit(entry)">编辑</button>
-        <button type="button" @click="remove(entry)">删除</button>
+        <button
+          type="button" class="icon"
+          :title="secretId === entry.id ? '隐藏密码' : '查看密码'"
+          :aria-label="(secretId === entry.id ? '隐藏密码：' : '查看密码：') + entry.origin"
+          @click="viewSecret(entry)"
+        >
+          <svg v-if="secretId === entry.id" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.7 5.1A10.8 10.8 0 0 1 12 5c5 0 8.5 4.5 9 7-.2 1-1 2.4-2.3 3.6M6.2 6.2C4.1 7.6 2.9 9.6 2.5 12c.5 2.5 4 7 9.5 7 1.6 0 3-.4 4.3-1M3 3l18 18M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+          <svg v-else class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12c.5-2.5 4-7 9.5-7s9 4.5 9.5 7c-.5 2.5-4 7-9.5 7s-9-4.5-9.5-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+        <button type="button" class="icon" title="编辑" :aria-label="'编辑：' + entry.origin" @click="edit(entry)">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 3 5 5M4 20l4-1L21 6a2.8 2.8 0 0 0-4-4L4 15l-1 6Z"/></svg>
+        </button>
+        <button type="button" class="icon password-delete" title="删除" :aria-label="'删除：' + entry.origin" @click="remove(entry)">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
+        </button>
       </article>
     </div>
     </div>
