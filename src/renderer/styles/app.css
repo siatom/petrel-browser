@@ -18,8 +18,6 @@
 .translation-card input:focus-visible, .translation-card select:focus-visible { outline: 2px solid var(--focus-strong); outline-offset: 1px; }
 .translation-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
 .translation-actions { display: flex; align-items: center; gap: 10px; flex: none; }
-#ai-test { padding: 10px 16px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); font-size: 13px; white-space: nowrap; }
-#ai-test:not(:disabled):hover { background: var(--hover); }
 #ai-status { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
 #ai-status[data-state="success"] { color: var(--green); }
 #ai-status[data-state="error"] { color: var(--danger); }

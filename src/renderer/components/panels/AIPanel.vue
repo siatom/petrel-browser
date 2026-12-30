@@ -1,22 +1,74 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { act, state } from '../../store/browser';
-import { bridge, type AISettings } from '../../api/bridge';
-import providers from '../../../shared/ai-providers.json';
+import {
+  bridge,
+  type AIModelSelection,
+  type AIProtocol,
+  type AIProvider,
+  type AISettings,
+} from '../../api/bridge';
+import providerPresets from '../../../shared/ai-providers.json';
 import { shortcutLabel } from '../../utils/platform';
 
+interface ProviderForm {
+  id: string;
+  preset: string;
+  name: string;
+  protocol: AIProtocol;
+  endpoint: string;
+  key: string;
+  models: string[];
+  enabled: boolean;
+}
+
+const protocolOptions: { value: AIProtocol; label: string }[] = [
+  { value: 'openai', label: 'OpenAI 兼容' },
+  { value: 'anthropic', label: 'Anthropic Messages' },
+  { value: 'gemini', label: 'Google Gemini' },
+  { value: 'ollama', label: 'Ollama' },
+];
+const protocolLabels = Object.fromEntries(protocolOptions.map(item => [item.value, item.label])) as Record<string, string>;
+
 const panelOpen = computed(() => state.panel === 'ai');
-const form = reactive<AISettings>({ provider: providers[0].id, protocol: providers[0].protocol, endpoint: providers[0].endpoint, model: providers[0].model, key: '' });
+const providersList = ref<AIProvider[]>([]);
+const translation = ref<AIModelSelection | null>(null);
+const editor = ref<ProviderForm | null>(null);
+const modelInput = ref('');
+const nameRef = ref<HTMLInputElement>();
 const formRef = ref<HTMLFormElement>();
 const keyVisible = ref(false);
 const busy = ref('');
 const ready = ref(false);
 const status = ref('');
 const statusKind = ref('');
-const endpointHint = computed(() => form.protocol === 'gemini'
+let originalEndpoint = '';
+let revision = 0;
+
+const endpointHint = computed(() => editor.value?.protocol === 'gemini'
   ? '填写 API 基础地址，例如 https://generativelanguage.googleapis.com/v1beta。请求时自动追加模型路径。'
   : '填写完整请求地址，包含 /chat/completions、/messages 或 /api/chat。');
-let revision = 0;
+
+const translationNotice = computed(() => {
+  const selection = translation.value;
+  if (!selection) return '';
+  const provider = providersList.value.find(item => item.id === selection.providerId);
+  if (!provider) return '翻译当前选择的模型不可用：所选提供商已删除，请前往翻译设置重新选择。';
+  if (!provider.enabled) return '翻译当前选择的提供商“' + provider.name + '”已停用，请启用该提供商或前往翻译设置重新选择。';
+  if (!provider.models.includes(selection.model)) {
+    return '翻译当前选择的模型“' + selection.model + '”已从“' + provider.name + '”的可用列表中移除，请前往翻译设置重新选择。';
+  }
+  return '';
+});
+
+function applySettings(settings: AISettings): void {
+  providersList.value = Array.isArray(settings.providers) ? settings.providers : [];
+  translation.value = settings.translation ?? null;
+}
+
+function protocolLabel(value: string): string {
+  return protocolLabels[value] ?? value;
+}
 
 function clearStatus(): void {
   if (busy.value) return;
@@ -24,30 +76,119 @@ function clearStatus(): void {
   statusKind.value = '';
 }
 
-function chooseProvider(): void {
-  const preset = providers.find(item => item.id === form.provider)!;
-  Object.assign(form, { protocol: preset.protocol, endpoint: preset.endpoint, model: preset.model, key: '' });
+function openAdd(): void {
+  if (busy.value || !ready.value) return;
+  const preset = providerPresets[0];
+  editor.value = {
+    id: '',
+    preset: preset.id,
+    name: preset.name,
+    protocol: preset.protocol as AIProtocol,
+    endpoint: preset.endpoint,
+    key: '',
+    models: preset.model ? [preset.model] : [],
+    enabled: true,
+  };
+  originalEndpoint = editor.value.endpoint;
+  modelInput.value = '';
   keyVisible.value = false;
-  status.value = '';
-  statusKind.value = '';
+  clearStatus();
+  void nextTick(() => nameRef.value?.focus());
+}
+
+function openEdit(provider: AIProvider): void {
+  if (busy.value || !ready.value) return;
+  editor.value = {
+    id: provider.id,
+    preset: provider.preset ?? 'custom',
+    name: provider.name,
+    protocol: provider.protocol,
+    endpoint: provider.endpoint,
+    key: provider.key,
+    models: [...provider.models],
+    enabled: provider.enabled,
+  };
+  originalEndpoint = provider.endpoint;
+  modelInput.value = '';
+  keyVisible.value = false;
+  clearStatus();
+  void nextTick(() => nameRef.value?.focus());
+}
+
+function cancelEdit(): void {
+  if (busy.value) return;
+  editor.value = null;
+  modelInput.value = '';
+  keyVisible.value = false;
+  clearStatus();
+}
+
+function choosePreset(): void {
+  const value = editor.value;
+  if (!value) return;
+  const preset = providerPresets.find(item => item.id === value.preset) ?? providerPresets[providerPresets.length - 1];
+  value.name = preset.name;
+  value.protocol = preset.protocol as AIProtocol;
+  value.endpoint = preset.endpoint;
+  value.models = preset.model ? [preset.model] : [];
+  value.key = '';
+  originalEndpoint = preset.endpoint;
+  modelInput.value = '';
+  keyVisible.value = false;
+  clearStatus();
 }
 
 function editEndpoint(): void {
-  if (form.key) {
-    form.key = '';
-    status.value = '地址已修改，请重新填写对应的 API Key。';
-    statusKind.value = '';
+  const value = editor.value;
+  if (!value || !value.key) return;
+  if (value.endpoint === originalEndpoint) return;
+  value.key = '';
+  status.value = '地址已修改，请重新填写对应的 API Key。';
+  statusKind.value = '';
+}
+
+function addModel(): void {
+  const value = editor.value;
+  if (!value) return;
+  const model = modelInput.value.trim();
+  if (!model) return;
+  if (model.length > 256 || /[\r\n]/.test(model)) {
+    status.value = '请填写有效的模型名称。';
+    statusKind.value = 'error';
+    return;
   }
+  if (value.models.includes(model)) {
+    modelInput.value = '';
+    return;
+  }
+  if (value.models.length >= 100) {
+    status.value = '每个提供商最多维护 100 个模型。';
+    statusKind.value = 'error';
+    return;
+  }
+  value.models.push(model);
+  modelInput.value = '';
+  clearStatus();
+}
+
+function removeModel(model: string): void {
+  const value = editor.value;
+  if (!value) return;
+  value.models = value.models.filter(item => item !== model);
+  clearStatus();
 }
 
 watch(() => [state.panel, state.translationStatus] as const, async () => {
   const request = ++revision;
+  editor.value = null;
+  modelInput.value = '';
   keyVisible.value = false;
   status.value = '';
   statusKind.value = '';
   ready.value = false;
-  Object.assign(form, { provider: providers[0].id, protocol: providers[0].protocol, endpoint: providers[0].endpoint, model: providers[0].model, key: '' });
   busy.value = '';
+  providersList.value = [];
+  translation.value = null;
   if (!panelOpen.value) return;
   busy.value = 'read';
   try {
@@ -58,7 +199,7 @@ watch(() => [state.panel, state.translationStatus] as const, async () => {
       statusKind.value = 'error';
       return;
     }
-    if (result.settings) Object.assign(form, result.settings);
+    if (result.settings) applySettings(result.settings);
     ready.value = true;
   } catch {
     if (request === revision) {
@@ -71,16 +212,37 @@ watch(() => [state.panel, state.translationStatus] as const, async () => {
 }, { immediate: true });
 
 async function perform(action: 'save' | 'test'): Promise<void> {
-  if (busy.value || !ready.value || !formRef.value?.reportValidity()) return;
+  const value = editor.value;
+  if (!value || busy.value || !ready.value || !formRef.value?.reportValidity()) return;
+  if (!value.models.length) {
+    status.value = '请至少添加一个可用模型。';
+    statusKind.value = 'error';
+    return;
+  }
   const request = revision;
   busy.value = action;
-  status.value = action === 'test' ? '正在验证 API Key 与模型访问权限…' : '正在保存设置…';
+  status.value = action === 'test' ? '正在验证连接与模型访问权限…' : '正在保存提供商设置…';
   statusKind.value = 'pending';
   try {
-    const result = await bridge.manageAI(action, { ...form });
+    const payload = { ...value, models: [...value.models] };
+    const result = action === 'test'
+      ? await bridge.manageAI('test', payload)
+      : await bridge.manageAI('save-provider', payload);
     if (request !== revision) return;
-    statusKind.value = result.error ? 'error' : 'success';
-    status.value = result.error || (action === 'test' ? '连接成功，API Key 和模型可用。测试配置尚未保存。' : 'AI 设置已保存，翻译将使用此模型。');
+    if (result.error) {
+      status.value = result.error;
+      statusKind.value = 'error';
+      return;
+    }
+    if (action === 'test') {
+      status.value = '连接成功，API Key 和模型可用。测试配置尚未保存。';
+      statusKind.value = 'success';
+      return;
+    }
+    if (result.settings) applySettings(result.settings);
+    editor.value = null;
+    status.value = '提供商设置已保存。';
+    statusKind.value = 'success';
   } catch {
     if (request === revision) {
       status.value = '操作失败，请重试。';
@@ -90,58 +252,253 @@ async function perform(action: 'save' | 'test'): Promise<void> {
     if (request === revision) busy.value = '';
   }
 }
+
+async function toggleProvider(provider: AIProvider): Promise<void> {
+  if (busy.value || !ready.value) return;
+  const nextEnabled = !provider.enabled;
+  status.value = '';
+  statusKind.value = '';
+  busy.value = 'toggle';
+  try {
+    const result = await bridge.manageAI('toggle-provider', { id: provider.id, enabled: nextEnabled });
+    if (result.error) {
+      status.value = result.error;
+      statusKind.value = 'error';
+      return;
+    }
+    if (result.settings) applySettings(result.settings);
+    status.value = (nextEnabled ? '已启用提供商“' : '已停用提供商“') + provider.name + '”。';
+    statusKind.value = 'success';
+  } catch {
+    status.value = '操作失败，请重试。';
+    statusKind.value = 'error';
+  } finally {
+    if (busy.value === 'toggle') busy.value = '';
+  }
+}
+
+async function removeProvider(provider: AIProvider): Promise<void> {
+  if (busy.value || !ready.value) return;
+  if (!window.confirm('确定删除提供商“' + provider.name + '”吗？其连接参数和 API Key 将被移除。')) return;
+  status.value = '';
+  statusKind.value = '';
+  busy.value = 'remove';
+  try {
+    const result = await bridge.manageAI('remove-provider', { id: provider.id });
+    if (result.error) {
+      status.value = result.error;
+      statusKind.value = 'error';
+      return;
+    }
+    if (result.settings) applySettings(result.settings);
+    if (editor.value?.id === provider.id) editor.value = null;
+    status.value = '已删除提供商“' + provider.name + '”。';
+    statusKind.value = 'success';
+  } catch {
+    status.value = '操作失败，请重试。';
+    statusKind.value = 'error';
+  } finally {
+    if (busy.value === 'remove') busy.value = '';
+  }
+}
 </script>
 
 <template>
   <section id="ai-panel" :hidden="!panelOpen">
     <div class="page-shell">
-    <div class="downloads-heading">
-      <h1>AI</h1>
-      <button id="dismiss-ai" class="icon" :title="'关闭 AI 设置 (' + shortcutLabel('Ctrl+Shift+A') + ')'" aria-label="关闭 AI 设置" aria-keyshortcuts="Control+Shift+A Meta+Shift+A" @click="act('ai')">
-        <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
-      </button>
-    </div>
-    <p class="translation-intro">统一管理模型接入，供浏览器的 AI 功能使用。</p>
-    <form id="ai-form" ref="formRef" @submit.prevent="perform('save')" @input.capture="clearStatus" @change.capture="clearStatus">
-      <fieldset class="translation-card ai-connection" :disabled="!ready || Boolean(busy)">
-        <div class="ai-card-heading">
-          <span class="ai-symbol" aria-hidden="true"><svg class="lucide-icon" viewBox="0 0 24 24"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M6 6l2 2m8 8 2 2M6 18l2-2M16 8l2-2"/><rect x="8" y="8" width="8" height="8" rx="2"/></svg></span>
-          <div><h2>模型接入</h2><p>选择提供商，填写接口和访问凭据</p></div>
-        </div>
-        <div class="translation-fields">
-          <label>模型提供商<select id="ai-provider" v-model="form.provider" name="provider" @change="chooseProvider">
-            <option v-for="provider in providers" :key="provider.id" :value="provider.id">{{ provider.name }}</option>
-          </select></label>
-          <label>接口协议<select id="ai-protocol" v-model="form.protocol" name="protocol">
-            <option value="openai">OpenAI 兼容</option><option value="anthropic">Anthropic Messages</option>
-            <option value="gemini">Google Gemini</option><option value="ollama">Ollama</option>
-          </select></label>
-        </div>
-        <label>API 地址<input id="ai-endpoint" v-model="form.endpoint" name="endpoint" type="url" required maxlength="4096" spellcheck="false" aria-describedby="ai-endpoint-hint" @input="editEndpoint"></label>
-        <p id="ai-endpoint-hint" class="ai-field-hint">{{ endpointHint }}</p>
-        <label>模型名称<input id="ai-model" v-model="form.model" name="model" required maxlength="256" spellcheck="false" placeholder="填写提供商支持的模型 ID"></label>
-        <div class="translation-key-field">
-          <label for="ai-key">API Key</label>
-          <div class="translation-key-input">
-            <input id="ai-key" v-model="form.key" name="key" :type="keyVisible ? 'text' : 'password'" maxlength="8192" autocomplete="off" spellcheck="false" placeholder="本机服务可留空">
-            <button id="ai-key-visibility" type="button" :aria-label="keyVisible ? '隐藏 API Key' : '显示 API Key'" :aria-pressed="keyVisible" aria-controls="ai-key" @click="keyVisible = !keyVisible">{{ keyVisible ? '隐藏' : '显示' }}</button>
-          </div>
-        </div>
-        <p class="ai-field-hint">模型名称与地址均可修改。切换提供商将清空密钥。</p>
-      </fieldset>
-      <div class="translation-footer">
-        <p>API Key 经系统加密保存在本机。测试会发送少量文本请求，可能产生调用费用。</p>
-        <div class="translation-actions">
-          <button id="ai-test" type="button" :disabled="!ready || Boolean(busy)" @click="perform('test')">{{ busy === 'test' ? '测试中…' : '测试 API Key' }}</button>
-          <button id="ai-save" :disabled="!ready || Boolean(busy)">{{ busy === 'save' ? '保存中…' : '保存设置' }}</button>
-        </div>
+      <div class="downloads-heading">
+        <h1>AI</h1>
+        <button id="dismiss-ai" class="icon" :title="'关闭 AI 设置 (' + shortcutLabel('Ctrl+Shift+A') + ')'" aria-label="关闭 AI 设置" aria-keyshortcuts="Control+Shift+A Meta+Shift+A" @click="act('ai')">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
       </div>
-      <p v-if="status" id="ai-status" role="status" :data-state="statusKind">{{ status }}</p>
-    </form>
-    <div class="settings-card ai-features">
-      <div><h2>翻译</h2><p>使用已保存的模型翻译网页文字，设置目标语言与译文配色。</p></div>
-      <button class="settings-link" @click="act('translation')">翻译设置 <span aria-hidden="true">→</span></button>
-    </div>
+      <p class="translation-intro">统一管理模型接入，供浏览器的 AI 功能使用。可配置多个提供商，并分别在翻译等功能中选择模型。</p>
+      <form id="ai-form" ref="formRef" @submit.prevent="perform('save')" @input.capture="clearStatus" @change.capture="clearStatus">
+        <section class="translation-card ai-providers" aria-label="模型提供商">
+          <div class="ai-list-heading">
+            <div>
+              <h2>模型提供商</h2>
+              <p>新增、编辑、启用或停用提供商，并维护各提供商的可用模型列表。</p>
+            </div>
+            <button id="ai-add" type="button" class="icon" :disabled="!ready || Boolean(busy)" title="添加模型提供商" aria-label="添加模型提供商" @click="openAdd">
+              <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </div>
+          <p v-if="!providersList.length" class="ai-empty">尚未添加模型提供商。点击右上角按钮添加第一个提供商。</p>
+          <ul v-else class="ai-provider-list">
+            <li v-for="provider in providersList" :key="provider.id" class="ai-provider-row" :class="{ 'is-disabled': !provider.enabled }">
+              <div class="ai-provider-main">
+                <div class="ai-provider-title">
+                  <span class="ai-provider-name">{{ provider.name }}</span>
+                  <span class="ai-badge" :data-enabled="provider.enabled">{{ provider.enabled ? '已启用' : '已停用' }}</span>
+                  <span v-if="translation?.providerId === provider.id" class="ai-badge is-used">翻译使用中</span>
+                </div>
+                <p class="ai-provider-meta" :title="provider.endpoint">{{ protocolLabel(provider.protocol) }} · {{ provider.endpoint }}</p>
+                <p class="ai-provider-models" :title="provider.models.join('\n')">模型：{{ provider.models.join('、') }}</p>
+              </div>
+              <div class="ai-provider-actions">
+                <button
+                  type="button"
+                  class="icon option"
+                  :disabled="Boolean(busy)"
+                  :title="'编辑 ' + provider.name"
+                  :aria-label="'编辑 ' + provider.name"
+                  @click="openEdit(provider)"
+                >
+                  <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 3 5 5M4 20l4-1L21 6a2.8 2.8 0 0 0-4-4L4 15l-1 6Z"/></svg>
+                </button>
+                <button
+                  type="button"
+                  class="icon option power"
+                  :class="{ 'is-off': !provider.enabled }"
+                  :disabled="Boolean(busy)"
+                  :title="provider.enabled ? '停用 ' + provider.name : '启用 ' + provider.name"
+                  :aria-label="provider.enabled ? '停用 ' + provider.name : '启用 ' + provider.name"
+                  :aria-pressed="provider.enabled"
+                  @click="toggleProvider(provider)"
+                >
+                  <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>
+                </button>
+                <button
+                  type="button"
+                  class="icon option remove"
+                  :disabled="Boolean(busy)"
+                  :title="'删除 ' + provider.name"
+                  :aria-label="'删除 ' + provider.name"
+                  @click="removeProvider(provider)"
+                >
+                  <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/></svg>
+                </button>
+              </div>
+            </li>
+          </ul>
+          <p v-if="translationNotice" id="ai-translation-notice" class="ai-warning" role="status">{{ translationNotice }}</p>
+        </section>
+
+        <fieldset v-if="editor" class="translation-card ai-connection ai-editor" :disabled="!ready || Boolean(busy)">
+          <div class="ai-card-heading">
+            <span class="ai-symbol" aria-hidden="true"><svg class="lucide-icon" viewBox="0 0 24 24"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M6 6l2 2m8 8 2 2M6 18l2-2M16 8l2-2"/><rect x="8" y="8" width="8" height="8" rx="2"/></svg></span>
+            <div>
+              <h2>{{ editor.id ? '编辑提供商' : '添加提供商' }}</h2>
+              <p>填写接口地址、访问凭据，并维护该提供商可用的模型列表</p>
+            </div>
+          </div>
+          <div class="translation-fields">
+            <label v-if="!editor.id">提供商预设
+              <select id="ai-provider" v-model="editor.preset" name="preset" @change="choosePreset">
+                <option v-for="preset in providerPresets" :key="preset.id" :value="preset.id">{{ preset.name }}</option>
+              </select>
+            </label>
+            <label>显示名称
+              <input id="ai-name" ref="nameRef" v-model="editor.name" name="name" type="text" required maxlength="128" autocomplete="off" spellcheck="false" placeholder="例如：公司网关">
+            </label>
+            <label v-if="editor.id">接口协议
+              <select id="ai-protocol" v-model="editor.protocol" name="protocol">
+                <option v-for="option in protocolOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+              </select>
+            </label>
+          </div>
+          <label v-if="!editor.id">接口协议
+            <select id="ai-protocol" v-model="editor.protocol" name="protocol">
+              <option v-for="option in protocolOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+            </select>
+          </label>
+          <label>API 地址
+            <input id="ai-endpoint" v-model="editor.endpoint" name="endpoint" type="url" required maxlength="4096" spellcheck="false" aria-describedby="ai-endpoint-hint" @input="editEndpoint">
+          </label>
+          <p id="ai-endpoint-hint" class="ai-field-hint">{{ endpointHint }}</p>
+          <div class="translation-key-field">
+            <label for="ai-key">API Key</label>
+            <div class="translation-key-input">
+              <input id="ai-key" v-model="editor.key" name="key" :type="keyVisible ? 'text' : 'password'" maxlength="8192" autocomplete="off" spellcheck="false" placeholder="本机服务可留空">
+              <button id="ai-key-visibility" type="button" :aria-label="keyVisible ? '隐藏 API Key' : '显示 API Key'" :aria-pressed="keyVisible" aria-controls="ai-key" @click="keyVisible = !keyVisible">{{ keyVisible ? '隐藏' : '显示' }}</button>
+            </div>
+          </div>
+          <div class="ai-models-field">
+            <label for="ai-model">可用模型</label>
+            <div class="ai-model-add">
+              <input id="ai-model" v-model="modelInput" name="model" type="text" maxlength="256" autocomplete="off" spellcheck="false" placeholder="输入模型 ID，回车添加" @keydown.enter.prevent="addModel">
+              <button id="ai-model-add" type="button" class="icon" title="添加模型" aria-label="添加模型" @click="addModel">
+                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+            </div>
+            <ul v-if="editor.models.length" class="ai-model-chips">
+              <li v-for="model in editor.models" :key="model">
+                <span>{{ model }}</span>
+                <button type="button" class="icon" :title="'移除模型 ' + model" :aria-label="'移除模型 ' + model" @click="removeModel(model)">
+                  <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+                </button>
+              </li>
+            </ul>
+            <p v-else class="ai-field-hint">尚未添加模型，请至少添加一个可用模型。</p>
+          </div>
+          <p class="ai-field-hint">模型名称与地址均可修改。修改地址后将清空已填写的 API Key。</p>
+          <div class="ai-editor-actions">
+            <p>测试连接会使用列表中的第一个模型发送少量文本，可能产生调用费用。</p>
+            <div class="translation-actions">
+              <button id="ai-test" type="button" class="icon" :disabled="!ready || Boolean(busy)" title="测试连接" aria-label="测试连接" @click="perform('test')">
+                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/></svg>
+              </button>
+              <button id="ai-save" type="submit" class="icon" :disabled="!ready || Boolean(busy)" :title="editor.id ? '保存提供商' : '添加提供商'" :aria-label="editor.id ? '保存提供商' : '添加提供商'">
+                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+              </button>
+              <button id="ai-cancel" type="button" class="icon" :disabled="!ready || Boolean(busy)" title="取消编辑" aria-label="取消编辑" @click="cancelEdit">
+                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+              </button>
+            </div>
+          </div>
+        </fieldset>
+        <p v-if="status" id="ai-status" role="status" :data-state="statusKind">{{ status }}</p>
+      </form>
+      <div class="settings-card ai-features">
+        <div><h2>翻译</h2><p>从已启用的提供商中选择翻译模型，并设置目标语言与译文配色。</p></div>
+        <button class="settings-link" @click="act('translation')">翻译设置 <span aria-hidden="true">→</span></button>
+      </div>
     </div>
   </section>
 </template>
+
+<style scoped>
+.ai-list-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.ai-list-heading h2 { margin: 0; }
+.ai-list-heading p { margin: 6px 0 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
+.ai-empty { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.8; }
+.ai-provider-list { list-style: none; margin: 0; padding: 0; }
+.ai-provider-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 13px 0; border-top: 1px solid var(--line); }
+.ai-provider-row:first-child { border-top: 0; }
+.ai-provider-row.is-disabled .ai-provider-main { opacity: .62; }
+.ai-provider-main { min-width: 0; flex: 1; }
+.ai-provider-title { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.ai-provider-name { font-size: 14px; font-weight: 600; }
+.ai-badge { padding: 2px 7px; border-radius: 999px; font-size: 11px; line-height: 1.5; background: var(--subtle); color: var(--muted); }
+.ai-badge[data-enabled="true"] { color: var(--green); }
+.ai-badge.is-used { background: var(--warning); color: var(--text); }
+.ai-provider-meta, .ai-provider-models { margin: 5px 0 0; font-size: 12px; color: var(--muted); line-height: 1.6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-provider-actions { display: flex; align-items: center; flex: none; gap: 2px; }
+.icon { display: grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 0; border-radius: 7px; color: var(--muted); transition: background .15s ease, color .15s ease; }
+.icon .lucide-icon { width: 17px; height: 17px; stroke-width: 1.8; }
+.icon:not(:disabled):hover { background: var(--hover); color: var(--text); }
+.option.power.is-off { color: var(--danger); }
+.option.remove:not(:disabled):hover { background: var(--danger-bg); color: var(--danger); }
+#ai-add:not(:disabled):hover, #ai-save:not(:disabled):hover { color: var(--green); }
+#ai-add, #ai-save { width: 34px; height: 34px; }
+.ai-editor { display: grid; gap: 14px; }
+.ai-editor .ai-card-heading { margin-bottom: 0; }
+.ai-models-field { display: grid; gap: 8px; font-size: 13px; font-weight: 500; }
+.ai-model-add { display: flex; align-items: center; gap: 6px; }
+.ai-model-add input { flex: 1; width: auto; min-width: 0; }
+.ai-model-chips { display: flex; flex-wrap: wrap; gap: 7px; list-style: none; margin: 0; padding: 0; }
+.ai-model-chips li { display: flex; align-items: center; gap: 4px; max-width: 100%; padding: 4px 4px 4px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--input); font-size: 12px; font-weight: 400; }
+.ai-model-chips li span { overflow-wrap: anywhere; }
+.ai-model-chips .icon { width: 22px; height: 22px; border-radius: 5px; }
+.ai-model-chips .lucide-icon { width: 13px; height: 13px; }
+.ai-editor-actions { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding-top: 4px; }
+.ai-editor-actions p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
+.ai-warning { margin: 12px 0 0; padding: 9px 11px; border-radius: 7px; background: var(--warning); color: var(--text); font-size: 12px; line-height: 1.7; }
+@media (max-width: 640px) {
+  .ai-provider-row, .ai-editor-actions { flex-direction: column; align-items: stretch; gap: 10px; }
+  .ai-provider-actions { justify-content: flex-end; }
+  .ai-editor-actions .translation-actions { justify-content: flex-end; }
+}
+@media (prefers-reduced-motion: reduce) { .icon { transition: none; } }
+</style>

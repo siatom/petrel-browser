@@ -164,21 +164,46 @@ export interface HistoryPage {
   error?: string;
 }
 
-export interface AISettings {
-  provider: string;
-  protocol: string;
+export type AIProtocol = 'openai' | 'anthropic' | 'gemini' | 'ollama';
+
+export interface AIProvider {
+  id: string;
+  name: string;
+  preset: string;
+  protocol: AIProtocol;
   endpoint: string;
   key: string;
+  models: string[];
+  enabled: boolean;
+}
+
+export interface AIProviderSummary {
+  id: string;
+  name: string;
+  protocol: AIProtocol;
+  enabled: boolean;
+  models: string[];
+}
+
+export interface AIModelSelection {
+  providerId: string;
   model: string;
+}
+
+export interface AISettings {
+  providers: AIProvider[];
+  translation: AIModelSelection | null;
 }
 
 export interface TranslationSettings {
   language: string;
   palette: number;
+  model?: AIModelSelection | null;
 }
 
 export interface TranslationResult {
   settings?: TranslationSettings | null;
+  providers?: AIProviderSummary[];
   error?: string;
 }
 

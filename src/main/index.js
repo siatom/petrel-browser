@@ -142,6 +142,9 @@ async function aiSettings(event, action, value) {
   try {
     if (action === 'read') return { settings: ai.read() };
     if (action === 'save') return { settings: await ai.save(value) };
+    if (action === 'save-provider') return { settings: await ai.saveProvider(value) };
+    if (action === 'toggle-provider') return { settings: await ai.setProviderEnabled(value) };
+    if (action === 'remove-provider') return { settings: await ai.removeProvider(value) };
     if (action !== 'test') return { error: '无效的 AI 设置操作。' };
     if (aiTesting) return { error: '正在测试连接，请稍候。' };
     aiTesting = true;
@@ -158,15 +161,34 @@ function translationPage(event) {
     httpUrl(page.getURL()) && !panel;
 }
 
+function aiProviderSummaries() {
+  return (ai?.read()?.providers ?? []).map(({ id, name, protocol, enabled, models }) => ({
+    id, name, protocol, enabled, models: [...models],
+  }));
+}
+
 async function translationSettings(event, action, value) {
   if (!trustShell(event) || panel !== 'translation') return { error: '翻译设置面板未打开。' };
   if (!translation) return { error: translationStatus };
   try {
-    if (action === 'read') return { settings: translation.read() };
+    if (action === 'read') {
+      const settings = translation.read() ?? { language: '简体中文', palette: 0 };
+      return {
+        settings: { ...settings, model: ai?.read()?.translation ?? null },
+        providers: aiProviderSummaries(),
+      };
+    }
     if (action !== 'save') return { error: '无效的翻译设置操作。' };
+    if (value && typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, 'model')) {
+      if (!ai) throw new Error('AI 设置尚未就绪，请稍后重试。');
+      await ai.setTranslation(value.model);
+    }
     const settings = await translation.save(value);
     for (const { view } of tabs.values()) view?.webContents.send('translation:palette', settings.palette);
-    return { settings };
+    return {
+      settings: { ...settings, model: ai?.read()?.translation ?? null },
+      providers: aiProviderSummaries(),
+    };
   } catch (error) {
     return { error: error.code ? '无法保存翻译设置。' : error.message };
   }
@@ -376,6 +398,7 @@ function tabState(tab) {
   const { id, view, error } = tab;
   const page = view?.webContents;
   const pageUrl = page?.getURL() ?? '';
+  const panelOpen = Boolean(tab.panel);
   return {
     id, incognito: tab.incognito, home: tab.home,
     title: internalPages.get(tab.panel) || page?.getTitle() || (pageUrl && pageUrl !== 'about:blank' ? pageUrl : tab.incognito ? '无痕标签页' : '新标签页'),
@@ -384,8 +407,8 @@ function tabState(tab) {
     url: tabAddress(tab) || pageUrl,
     loading: !tab.panel && Boolean(page?.isLoading()),
     error: tab.panel ? '' : error,
-    back: page ? page.navigationHistory.canGoBack() : false,
-    forward: page ? page.navigationHistory.canGoForward() : false,
+    back: panelOpen ? true : page ? page.navigationHistory.canGoBack() : false,
+    forward: panelOpen ? tab.panelForward.length > 0 : page ? page.navigationHistory.canGoForward() : false,
     ...readerState(tab),
     adblockCount: tab.adblockCount,
   };
@@ -834,6 +857,13 @@ function navigate(tab, url) {
   if (/^petrel:/i.test(url)) {
     const name = internalPage(url);
     if (name) {
+      if (tab.panel && tab.panel !== name) {
+        tab.panelHistory.push(tab.panel);
+        tab.panelForward = [];
+      } else if (!tab.panel) {
+        tab.panelHistory = [];
+        tab.panelForward = [];
+      }
       tab.panel = name;
       if (tab.id === active) {
         panel = name;
@@ -844,6 +874,8 @@ function navigate(tab, url) {
       return;
     }
     tab.panel = null;
+    tab.panelHistory = [];
+    tab.panelForward = [];
     tab.home = false;
     tab.error = url;
     if (tab.id === active) panel = null;
@@ -854,6 +886,10 @@ function navigate(tab, url) {
   const wasPanel = Boolean(tab.panel);
   const wasError = Boolean(tab.error);
   tab.panel = null;
+  if (wasPanel) {
+    tab.panelHistory = [];
+    tab.panelForward = [];
+  }
   tab.error = '';
   tab.pendingUrl = url;
   if (tab.id === active) panel = null;
@@ -1316,19 +1352,24 @@ function togglePanel(name, open = panel !== name) {
   if (open) {
     if (!internalPages.has(name)) return;
     if (name === 'settings') void refreshDefaultBrowser();
-    if (tab.panel !== name) {
-      tab.panel = name;
-      if (tab.id === active) {
-        panel = name;
-        window.webContents.focus();
-      }
-      layout();
-      publish();
+    if (tab.panel === name) return;
+    if (tab.panel) {
+      tab.panelHistory.push(tab.panel);
+      tab.panelForward = [];
     }
+    tab.panel = name;
+    if (tab.id === active) {
+      panel = name;
+      window.webContents.focus();
+    }
+    layout();
+    publish();
     return;
   }
   if (!tab.panel) return;
   tab.panel = null;
+  tab.panelHistory = [];
+  tab.panelForward = [];
   if (tab.id === active) {
     panel = null;
     if (!tab.home && !tab.error && tab.view) tab.view.webContents.focus();
@@ -1336,6 +1377,40 @@ function togglePanel(name, open = panel !== name) {
   }
   layout();
   publish();
+}
+
+function panelBack(tab) {
+  if (!tab?.panel) return false;
+  if (tab.panelHistory.length) {
+    tab.panelForward.push(tab.panel);
+    tab.panel = tab.panelHistory.pop();
+  } else {
+    tab.panel = null;
+    tab.panelHistory = [];
+    tab.panelForward = [];
+  }
+  if (tab.id === active) {
+    panel = tab.panel;
+    if (panel) window.webContents.focus();
+    else if (!tab.home && !tab.error && tab.view) tab.view.webContents.focus();
+    else window.webContents.focus();
+  }
+  layout();
+  publish();
+  return true;
+}
+
+function panelForward(tab) {
+  if (!tab?.panel || !tab.panelForward.length) return false;
+  tab.panelHistory.push(tab.panel);
+  tab.panel = tab.panelForward.pop();
+  if (tab.id === active) {
+    panel = tab.panel;
+    window.webContents.focus();
+  }
+  layout();
+  publish();
+  return true;
 }
 
 function toggleTranslation() {
@@ -1550,11 +1625,14 @@ function shortcuts(event, input) {
     else return;
   } else if (((!isMac && input.alt && !control && !input.shift && key === 'arrowleft') ||
       (isMac && input.meta && !input.alt && !input.shift && key === '[')) && (panel || page?.navigationHistory.canGoBack())) {
-    if (panel) togglePanel(panel, false);
+    const tab = tabs.get(active);
+    if (tab?.panel) panelBack(tab);
     else page.navigationHistory.goBack();
   } else if (((!isMac && input.alt && !control && !input.shift && key === 'arrowright') ||
-      (isMac && input.meta && !input.alt && !input.shift && key === ']')) && !panel && page?.navigationHistory.canGoForward()) {
-    page.navigationHistory.goForward();
+      (isMac && input.meta && !input.alt && !input.shift && key === ']')) && (panel ? Boolean(tabs.get(active)?.panelForward.length) : page?.navigationHistory.canGoForward())) {
+    const tab = tabs.get(active);
+    if (tab?.panel) panelForward(tab);
+    else page.navigationHistory.goForward();
   } else return;
   event.preventDefault();
 }
@@ -1823,6 +1901,7 @@ function createTab(url, foreground = true, incognito = Boolean(url && tabs.get(a
   const tab = {
     id, view: null, incognito, session: incognito ? privateSessions.acquire() : profile, home: !url, hasContent: false,
     error: '', pendingUrl: httpUrl(url) || '', findOpen: false, findQuery: '',
+    panelHistory: [], panelForward: [],
     findResult: { activeMatchOrdinal: 0, matches: 0 }, readerActive: false, readerAvailable: undefined,
     adblockCount: 0, adblockItems: new Map(),
   };
@@ -1925,11 +2004,18 @@ function handle(event, action, value) {
       }
       break;
     }
-    case 'back':
-      if (panel) togglePanel(panel, false);
+    case 'back': {
+      const tab = tabs.get(active);
+      if (tab?.panel) panelBack(tab);
       else if (page?.navigationHistory.canGoBack()) page.navigationHistory.goBack();
       break;
-    case 'forward': if (!panel && page?.navigationHistory.canGoForward()) page.navigationHistory.goForward(); break;
+    }
+    case 'forward': {
+      const tab = tabs.get(active);
+      if (tab?.panel) panelForward(tab);
+      else if (page?.navigationHistory.canGoForward()) page.navigationHistory.goForward();
+      break;
+    }
     case 'reload':
       if (page?.isLoading()) page.stop();
       else if (tab?.error) navigate(tab, httpUrl(tab.error));
