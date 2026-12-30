@@ -111,7 +111,7 @@ pnpm package:mac
 pnpm package:linux
 ```
 
-输出目录为 `out/`。Windows 产物为 `Petrel-Setup-<版本>-x64.exe`，macOS 产物为 `Petrel-<版本>-x64.dmg` 和 `Petrel-<版本>-arm64.dmg`（需在 macOS 上构建），Linux 产物为 `Petrel-<版本>-x86_64.AppImage` 和 `Petrel-<版本>-amd64.deb`（x64 宿主机）。执行 `pnpm install:local` 可安装当前平台刚构建的安装包。
+输出目录为 `out/`。Windows 产物为 `Petrel-Setup-<版本>-win-x64.exe`，macOS 产物为 `Petrel-<版本>-mac-x64.dmg` 和 `Petrel-<版本>-mac-arm64.dmg`（需在 macOS 上构建），Linux 产物为 `Petrel-<版本>-linux-x86_64.AppImage` 和 `Petrel-<版本>-linux-amd64.deb`（x64 宿主机）。执行 `pnpm install:local` 可安装当前平台刚构建的安装包。
 
 Linux 下密码、AI 配置和翻译设置依赖系统密钥环（GNOME Keyring 或 KWallet）；未配置密钥环时这些功能不可用。macOS 未签名安装包首次打开时需在“系统设置 → 隐私与安全性”中允许运行。
 

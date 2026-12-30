@@ -19,17 +19,17 @@
   "win": {
     "icon": "assets/branding/petrel.ico",
     "target": "nsis",
-    "artifactName": "${productName}-Setup-${version}-${arch}.${ext}"
+    "artifactName": "${productName}-Setup-${version}-win-${arch}.${ext}"
   },
   "mac": {
     "icon": "assets/branding/petrel-icon.png",
     "category": "public.app-category.productivity",
-    "artifactName": "${productName}-${version}-${arch}.${ext}"
+    "artifactName": "${productName}-${version}-mac-${arch}.${ext}"
   },
   "linux": {
     "icon": "assets/branding/petrel-icon.png",
     "category": "Network",
-    "artifactName": "${productName}-${version}-${arch}.${ext}"
+    "artifactName": "${productName}-${version}-linux-${arch}.${ext}"
   },
   "nsis": {
     "oneClick": false,
