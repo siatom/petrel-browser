@@ -186,6 +186,8 @@ kbd { border: 1px solid var(--kbd); padding: 2px 4px; border-radius: 4px; }
   --dl-missing-border: light-dark(#e3e3e3, #334038);
   --dl-missing-shadow: 0 1px 2px light-dark(rgba(24, 32, 26, .03), rgba(0, 0, 0, .18));
   --dl-track: light-dark(#e6e9f0, #38463d);
+  --dl-tag-bg: light-dark(#eef1f6, #313b34);
+  --dl-tag-color: light-dark(#4a5568, #a7b5ac);
   color: var(--text);
 }
 .downloads-shell { padding: 28px 40px 64px; }
@@ -236,6 +238,53 @@ kbd { border: 1px solid var(--kbd); padding: 2px 4px; border-radius: 4px; }
 .download-close { display: grid; place-items: center; color: var(--muted); }
 .download-close:not(:disabled):hover { background: var(--hover); color: var(--text); }
 .download-groups { width: min(780px, 100%); margin: 0 auto; }
+.aria2-card {
+  width: min(780px, 100%);
+  margin: 0 auto 20px;
+  padding: 14px 18px;
+  border: 1px solid var(--dl-card-border);
+  border-radius: 13px;
+  background: var(--dl-card-bg);
+  box-shadow: var(--dl-card-shadow);
+}
+.aria2-row { display: flex; align-items: center; gap: 12px; }
+.aria2-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.aria2-dot.is-ok { background: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 18%, transparent); }
+.aria2-dot.is-busy { animation: aria2-pulse 1s ease-in-out infinite; }
+@keyframes aria2-pulse { 50% { opacity: .35; } }
+.aria2-info { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.aria2-info strong { font-size: 13px; font-weight: 600; color: var(--text); }
+.aria2-card.is-unavailable .aria2-info strong { color: var(--muted); }
+.aria2-detail { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.aria2-actions { display: flex; gap: 4px; }
+.aria2-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 9px;
+  color: var(--muted);
+  transition: background .15s ease, color .15s ease;
+}
+.aria2-icon .lucide-icon { width: 17px; height: 17px; stroke-width: 1.8; }
+.aria2-icon:not(:disabled):hover { background: var(--hover); color: var(--text); }
+.aria2-form { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.aria2-field {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--dl-card-border);
+  border-radius: 10px;
+  background: var(--dl-card-bg);
+  transition: border-color .16s ease, box-shadow .16s ease;
+}
+.aria2-field:focus-within { border-color: var(--dl-accent); box-shadow: 0 0 0 3px var(--dl-accent-soft); }
+.aria2-field input { flex: 1; min-width: 0; font-size: 13px; color: var(--text); }
+.aria2-message { margin: 10px 0 0; font-size: 12px; color: var(--danger); }
 .download-group + .download-group { margin-top: 30px; }
 .download-group-title { margin: 0 2px 12px; font-size: 14px; font-weight: 600; color: var(--text); letter-spacing: .01em; }
 .download-group-list { display: grid; gap: 12px; }
@@ -270,6 +319,22 @@ kbd { border: 1px solid var(--kbd); padding: 2px 4px; border-radius: 4px; }
 .download-name-button strong.download-name { color: var(--dl-accent); font-weight: 560; transition: color .15s ease; }
 .download-name-button:hover strong.download-name { color: var(--dl-accent-hover); text-decoration: underline; text-underline-offset: 3px; }
 .download-state-label { flex: none; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.download-engine-tag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--dl-tag-bg);
+  color: var(--dl-tag-color);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  line-height: 1;
+  white-space: nowrap;
+}
+.download-engine-tag[data-engine="aria2c"] { background: var(--dl-accent-soft); color: var(--dl-accent); }
 .download-meta { margin: 1px 0 0; font-size: 12px; color: var(--muted); }
 .download-metrics { display: flex; justify-content: space-between; gap: 12px; margin-top: 6px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .download-speed { color: var(--dl-accent); font-weight: 650; white-space: nowrap; }
@@ -319,7 +384,7 @@ kbd { border: 1px solid var(--kbd); padding: 2px 4px; border-radius: 4px; }
   .downloads-toolbar { grid-column: 2; grid-row: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .download-row, #downloads-clear, .download-action, .download-name-button strong.download-name, #download-panel progress::-webkit-progress-value { transition: none; }
+  .download-row, #downloads-clear, .download-action, .aria2-icon, .download-name-button strong.download-name, #download-panel progress::-webkit-progress-value { transition: none; }
 }
 .downloads-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; }
 .downloads-heading h1, .error h1 { font-size: 27px; font-weight: 620; }

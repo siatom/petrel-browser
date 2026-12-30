@@ -1,18 +1,24 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { act, downloads, state } from '../../store/browser';
-import type { DownloadRow } from '../../api/bridge';
+import { bridge } from '../../api/bridge';
+import type { Aria2State, DownloadRow } from '../../api/bridge';
 import DownloadFileIcon from './DownloadFileIcon.vue';
 import petrelIcon from '../../../../assets/branding/petrel-icon.png';
 
 const statusLabels: Record<string, string> = {
-  active: '下载中', completed: '已完成', cancelled: '已取消', interrupted: '下载中断',
+  active: '下载中', paused: '已暂停', completed: '已完成', cancelled: '已取消', interrupted: '下载中断',
 };
 const numberFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });
 const panelOpen = computed(() => state.panel === 'downloads');
 const query = ref('');
 const copiedId = ref('');
 const toast = ref('');
+const aria2 = ref<Aria2State | null>(null);
+const aria2Path = ref('');
+const aria2Open = ref(false);
+const aria2Message = ref('');
+const aria2Busy = ref(false);
 let toastTimer: number | undefined;
 let copiedTimer: number | undefined;
 
@@ -62,7 +68,7 @@ const groups = computed<DownloadGroup[]>(() => {
 const hasRows = computed(() => downloads.rows.length > 0);
 const hasMatches = computed(() => groups.value.length > 0);
 const emptyText = computed(() => hasRows.value ? '没有匹配的下载记录' : '暂无下载记录');
-const hasClearable = computed(() => downloads.rows.some(row => row.state !== 'active'));
+const hasClearable = computed(() => downloads.rows.some(row => row.state !== 'active' && row.state !== 'paused'));
 
 function size(bytes: number): string {
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
@@ -76,7 +82,7 @@ function size(bytes: number): string {
 }
 
 function metadata(row: DownloadRow): string {
-  const labels: (string | undefined)[] = [statusLabels[row.state] ?? '下载失败', row.engine];
+  const labels: (string | undefined)[] = [statusLabels[row.state] ?? '下载失败'];
   if (row.state === 'active') labels.push((row.connections ?? 0) + ' 个连接');
   else if (row.total) labels.push(size(row.total));
   return labels.filter(Boolean).join(' · ');
@@ -127,6 +133,14 @@ function removeRow(row: DownloadRow): void {
   act('download-remove', row.id);
 }
 
+function pauseRow(row: DownloadRow): void {
+  act('download-pause', row.id);
+}
+
+function resumeRow(row: DownloadRow): void {
+  act('download-resume', row.id);
+}
+
 function clearAll(): void {
   act('downloads-clear');
 }
@@ -135,12 +149,41 @@ function onSearch(event: Event): void {
   query.value = (event.target as HTMLInputElement).value;
 }
 
+async function aria2Request(action: 'read' | 'check' | 'save', value?: string): Promise<void> {
+  aria2Busy.value = true;
+  try {
+    const result = await bridge.manageAria2(action, value);
+    if (result.state) {
+      aria2.value = result.state;
+      if (action === 'read' || (action === 'save' && !result.error)) aria2Path.value = result.state.custom;
+    }
+    aria2Message.value = result.error ?? '';
+  } finally {
+    aria2Busy.value = false;
+  }
+}
+
+function checkAria2(): void {
+  void aria2Request('check', aria2Path.value);
+}
+
+function saveAria2(): void {
+  void aria2Request('save', aria2Path.value);
+}
+
+function resetAria2(): void {
+  aria2Path.value = '';
+  void aria2Request('save', '');
+}
+
 watch(panelOpen, open => {
   if (!open) {
     copiedId.value = '';
     return;
   }
   act('downloads-sync');
+  aria2Message.value = '';
+  void aria2Request('read');
 }, { immediate: true });
 
 onBeforeUnmount(() => {
@@ -178,6 +221,60 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
+    <div class="aria2-card" :class="{ 'is-unavailable': aria2 && !aria2.available }">
+      <div class="aria2-row">
+        <span class="aria2-dot" :class="{ 'is-ok': aria2?.available, 'is-busy': aria2Busy }" aria-hidden="true"></span>
+        <div class="aria2-info">
+          <strong>aria2c</strong>
+          <span class="aria2-detail">
+            <template v-if="!aria2">正在检查…</template>
+            <template v-else-if="aria2.available">{{ aria2.version ? '版本 ' + aria2.version : '可用' }} · {{ aria2.resolved || aria2.command }}</template>
+            <template v-else>{{ aria2.error || '不可用' }} · {{ aria2.command }}</template>
+          </span>
+        </div>
+        <div class="aria2-actions">
+          <button
+            type="button"
+            class="aria2-icon"
+            title="检查 aria2c"
+            aria-label="检查 aria2c 是否可用"
+            :disabled="aria2Busy"
+            @click="checkAria2"
+          >
+            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          </button>
+          <button
+            type="button"
+            class="aria2-icon"
+            :title="aria2Open ? '收起 aria2c 路径设置' : '设置 aria2c 路径'"
+            aria-label="设置 aria2c 路径"
+            @click="aria2Open = !aria2Open"
+          >
+            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg>
+          </button>
+        </div>
+      </div>
+      <form v-if="aria2Open" class="aria2-form" @submit.prevent="saveAria2">
+        <label class="aria2-field">
+          <input
+            v-model="aria2Path"
+            type="text"
+            aria-label="aria2c 可执行文件路径"
+            placeholder="aria2c 可执行文件路径，留空使用 PATH 中的 aria2c"
+            autocomplete="off"
+            spellcheck="false"
+          >
+        </label>
+        <button type="submit" class="aria2-icon" title="保存路径" aria-label="保存 aria2c 路径" :disabled="aria2Busy">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+        </button>
+        <button type="button" class="aria2-icon" title="恢复默认" aria-label="恢复默认 aria2c 路径" :disabled="aria2Busy" @click="resetAria2">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+        </button>
+      </form>
+      <p v-if="aria2Message" class="aria2-message" role="alert">{{ aria2Message }}</p>
+    </div>
+
     <div id="empty" class="download-empty" :hidden="hasMatches">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
       <p>{{ emptyText }}</p>
@@ -193,10 +290,11 @@ onBeforeUnmount(() => {
             class="download-row"
             :class="{
               'is-active': row.state === 'active',
+              'is-paused': row.state === 'paused',
               'is-completed': row.state === 'completed' && !row.missing,
               'is-missing': row.state === 'completed' && row.missing,
               'is-cancelled': row.state === 'cancelled',
-              'is-interrupted': row.state === 'interrupted' || (row.state !== 'active' && row.state !== 'completed' && row.state !== 'cancelled' && row.state !== 'interrupted'),
+              'is-interrupted': row.state === 'interrupted' || (row.state !== 'active' && row.state !== 'paused' && row.state !== 'completed' && row.state !== 'cancelled' && row.state !== 'interrupted'),
             }"
           >
             <DownloadFileIcon :name="row.name" />
@@ -214,18 +312,19 @@ onBeforeUnmount(() => {
                 </button>
                 <strong v-else class="download-name">{{ row.name }}</strong>
                 <span v-if="stateLabel(row)" class="download-state-label">{{ stateLabel(row) }}</span>
-                <span v-if="row.state !== 'active'" class="sr-only">{{ metadata(row) }}</span>
+                <span v-if="row.engine" class="download-engine-tag" :data-engine="row.engine">{{ row.engine }}</span>
               </div>
 
-              <template v-if="row.state === 'active'">
-                <p class="download-meta">{{ metadata(row) }}</p>
+              <template v-if="row.state === 'active' || row.state === 'paused'">
+                <p v-if="row.state === 'active'" class="download-meta">{{ metadata(row) }}</p>
                 <div class="download-metrics">
                   <span>{{ amount(row) }}</span>
-                  <span class="download-speed">{{ size(row.speed ?? 0) }}/s</span>
+                  <span v-if="row.state === 'active'" class="download-speed">{{ size(row.speed ?? 0) }}/s</span>
                 </div>
                 <progress v-if="percent(row) !== null" max="100" :value="percent(row) ?? undefined" :aria-label="row.name + '下载进度'"></progress>
                 <progress v-else max="100" :aria-label="row.name + '下载进度'"></progress>
               </template>
+              <p v-else class="download-meta">{{ metadata(row) }}</p>
             </div>
 
             <div class="download-actions">
@@ -252,11 +351,31 @@ onBeforeUnmount(() => {
                 <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
               </button>
               <button
+                v-if="row.state === 'active'"
+                type="button"
+                class="download-action"
+                title="暂停下载"
+                :aria-label="'暂停下载：' + row.name"
+                @click="pauseRow(row)"
+              >
+                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg>
+              </button>
+              <button
+                v-else-if="row.state === 'paused'"
+                type="button"
+                class="download-action"
+                title="继续下载"
+                :aria-label="'继续下载：' + row.name"
+                @click="resumeRow(row)"
+              >
+                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3l14 9-14 9z"/></svg>
+              </button>
+              <button
                 type="button"
                 class="download-action download-remove"
-                :class="{ 'is-cancel': row.state === 'active' }"
-                :title="row.state === 'active' ? '取消下载' : '移除记录'"
-                :aria-label="(row.state === 'active' ? '取消下载：' : '移除记录：') + row.name"
+                :class="{ 'is-cancel': row.state === 'active' || row.state === 'paused' }"
+                :title="row.state === 'active' || row.state === 'paused' ? '取消下载' : '移除记录'"
+                :aria-label="(row.state === 'active' || row.state === 'paused' ? '取消下载：' : '移除记录：') + row.name"
                 :data-download="row.id"
                 @click="removeRow(row)"
               >

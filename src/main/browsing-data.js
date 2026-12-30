@@ -54,7 +54,7 @@ async function clearBrowsingData(selection, profile, history, downloads, closedT
   }
   if (selection.includes('downloads')) {
     for (const [id, entry] of downloads) {
-      if (entry.row.state !== 'active' && (!since || entry.row.startedAt >= since)) downloads.delete(id);
+      if (entry.row.state !== 'active' && entry.row.state !== 'paused' && (!since || entry.row.startedAt >= since)) downloads.delete(id);
     }
   }
 }

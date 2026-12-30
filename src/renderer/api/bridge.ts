@@ -108,7 +108,7 @@ export interface DownloadRow {
   name: string;
   url?: string;
   startedAt: number;
-  state: 'active' | 'completed' | 'cancelled' | 'interrupted' | string;
+  state: 'active' | 'paused' | 'completed' | 'cancelled' | 'interrupted' | string;
   engine: string;
   connections?: number;
   received?: number;
@@ -195,9 +195,20 @@ export interface ToolsMenuState {
   dark: boolean;
 }
 
+export interface Aria2State {
+  command: string;
+  resolved: string;
+  custom: string;
+  fromEnv: boolean;
+  available: boolean;
+  version: string;
+  error: string;
+}
+
 export interface BrowserBridge {
   platform: string;
   manageAI(action: string, value?: unknown): Promise<{ settings?: AISettings | null; result?: string; error?: string }>;
+  manageAria2(action: string, value?: unknown): Promise<{ state?: Aria2State; error?: string }>;
   act(action: string, value?: unknown): void;
   onState(callback: (state: BrowserState) => void): void;
   onDownloads(callback: (rows: DownloadRow[]) => void): void;

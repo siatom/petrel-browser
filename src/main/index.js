@@ -3,7 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
 const { createPrivateSessions } = require('./private-sessions');
-const { createDownloads } = require('./downloads');
+const { createDownloads, checkAria2, normalizeAria2Command, resolveAria2Command } = require('./downloads');
 const { exportBookmarks, importBookmarks, bookmarkIcon } = require('./bookmark-html');
 const { openPasswords, passwordOrigin } = require('./passwords');
 const { createIconLoader, trackIconRedirects } = require('./page-icons');
@@ -168,6 +168,71 @@ function clearOffer() {
 
 function trustShell(event) {
   return window && !window.isDestroyed() && event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame;
+}
+
+let aria2Path = '';
+let aria2PathFile = '';
+
+function aria2Command() {
+  return aria2Path || process.env.PETREL_ARIA2C || 'aria2c';
+}
+
+function loadAria2Path() {
+  aria2PathFile = path.join(app.getPath('userData'), 'aria2c-path');
+  try {
+    aria2Path = normalizeAria2Command(fs.readFileSync(aria2PathFile, 'utf8'));
+  } catch {
+    aria2Path = '';
+  }
+}
+
+function saveAria2Path(value) {
+  if (!aria2PathFile) return;
+  if (value) {
+    fs.mkdirSync(path.dirname(aria2PathFile), { recursive: true });
+    fs.writeFileSync(aria2PathFile + '.tmp', value, 'utf8');
+    fs.renameSync(aria2PathFile + '.tmp', aria2PathFile);
+  } else {
+    fs.rmSync(aria2PathFile, { force: true });
+  }
+  aria2Path = value;
+}
+
+async function aria2State(command = aria2Command()) {
+  const result = await checkAria2(command);
+  return {
+    command,
+    resolved: result.available ? resolveAria2Command(command) : '',
+    custom: aria2Path,
+    fromEnv: !aria2Path && !!process.env.PETREL_ARIA2C,
+    ...result,
+  };
+}
+
+async function aria2Settings(event, action, value) {
+  if (!trustShell(event) || panel !== 'downloads') return { error: '下载面板未打开。' };
+  try {
+    if (action === 'read') return { state: await aria2State() };
+    if (action === 'check') {
+      const command = normalizeAria2Command(value) || aria2Command();
+      return { state: await aria2State(command) };
+    }
+    if (action === 'save') {
+      if (typeof value === 'string' && (value.length > 4096 || /[\r\n]/.test(value))) {
+        return { error: 'aria2c 路径无效。', state: await aria2State() };
+      }
+      const next = normalizeAria2Command(value);
+      if (next) {
+        const check = await checkAria2(next);
+        if (!check.available) return { error: check.error, state: await aria2State() };
+      }
+      saveAria2Path(next);
+      return { state: await aria2State() };
+    }
+    return { error: '无效的 aria2c 设置操作。' };
+  } catch {
+    return { error: '无法保存 aria2c 设置。' };
+  }
 }
 
 function offerPassword(event, value) {
@@ -768,7 +833,7 @@ function buildBookmarkMenu(key, onRename) {
     menuItem('pencil', { id: 'bookmark-rename', label: '重命名', click: () => onRename?.(item) }),
     ...(item.url ? [menuItem('file-pen-line', { id: 'bookmark-edit', label: '编辑书签', click: () => bookmarkCommand('edit', item) })] : []),
     menuItem('folder-input', { id: 'bookmark-move', label: '移动', click: () => bookmarkCommand('move', item) }),
-    menuItem('trash-2', { id: 'bookmark-delete', label: '删除', click: () => bookmarkCommand('delete', item) }),
+    menuItem('trash-2', { id: 'bookmark-delete', label: '删除', click: () => deleteBookmark(item) }),
   );
   if (entries.length) entries.push({ type: 'separator' });
   entries.push(
@@ -798,6 +863,15 @@ function popupMenu(menu, value, callback) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return;
   const [width, height] = window.getContentSize();
   menu.popup({ window, callback, x: Math.round(Math.max(0, Math.min(x, width))), y: Math.round(Math.max(0, Math.min(y, height))) });
+}
+
+function deleteBookmark(item) {
+  try {
+    saveBookmarks(updateBookmarks(bookmarks, 'bookmark-delete-many', { keys: [item.id ?? item.url] }, httpUrl));
+  } catch (error) {
+    bookmarkMessage = error.message;
+    publish();
+  }
 }
 
 function renameBookmark(value) {
@@ -984,7 +1058,10 @@ async function deleteBrowserData(event, selection, minutes) {
       if (selection.includes('history')) tab.skipVisitUrl = tab.view.webContents.getURL();
       reloadTab(tab, selection.includes('cache'));
     }
-    if (selection.includes('downloads')) sendDownloads();
+    if (selection.includes('downloads')) {
+      downloads.save();
+      sendDownloads();
+    }
     publish();
     return {};
   } catch {
@@ -1545,11 +1622,14 @@ function handle(event, action, value) {
       break;
     }
     case 'cancel': downloads.get(value)?.cancel?.(); break;
+    case 'download-pause': downloads.get(value)?.pause?.(); break;
+    case 'download-resume': downloads.get(value)?.resume?.(); break;
     case 'downloads-sync': sendDownloads(); break;
     case 'downloads-clear': {
       for (const [id, entry] of downloads) {
-        if (entry.row.state !== 'active') downloads.delete(id);
+        if (entry.row.state !== 'active' && entry.row.state !== 'paused') downloads.delete(id);
       }
+      downloads.save();
       sendDownloads();
       break;
     }
@@ -1558,6 +1638,7 @@ function handle(event, action, value) {
       if (!entry) break;
       entry.cancel?.();
       downloads.delete(value);
+      downloads.save();
       sendDownloads();
       break;
     }
@@ -1618,6 +1699,7 @@ app.whenReady().then(() => {
   });
   refreshDefaultBrowser();
   loadBookmarks();
+  loadAria2Path();
   try {
     fs.mkdirSync(app.getPath('userData'), { recursive: true });
     browsingHistory = openHistory(path.join(app.getPath('userData'), 'history.sqlite'));
@@ -1722,8 +1804,11 @@ app.whenReady().then(() => {
   });
   downloads = createDownloads({
     dialog, window, session: profile, downloadsPath: app.getPath('downloads'),
+    file: path.join(app.getPath('userData'), 'downloads.json'),
+    aria2Command,
     publish: rows => send('browser:downloads', rows),
   });
+  ipcMain.handle('aria2:settings', aria2Settings);
   ipcMain.on('browser:action', handle);
   ipcMain.on('page:reader', handleReaderEvent);
   ipcMain.on('password:offer', offerPassword);

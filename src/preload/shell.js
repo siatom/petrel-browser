@@ -17,4 +17,5 @@ contextBridge.exposeInMainWorld('browser', {
   onAddressClosed: callback => ipcRenderer.on('address:closed', (_event, reason) => callback(reason)),
   manageTranslation: (action, value) => ipcRenderer.invoke('translation:settings', action, value),
   manageAI: (action, value) => ipcRenderer.invoke('ai:settings', action, value),
+  manageAria2: (action, value) => ipcRenderer.invoke('aria2:settings', action, value),
 });

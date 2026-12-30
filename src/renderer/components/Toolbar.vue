@@ -15,7 +15,7 @@ const reloadTitle = computed(() => loading.value ? '停止加载 (Esc)' : '刷�
 const backTitle = computed(() => '后退 (' + (isMac ? '⌘[' : 'Alt+←') + ')');
 const forwardTitle = computed(() => '前进 (' + (isMac ? '⌘]' : 'Alt+→') + ')');
 const toolsTitle = computed(() => '浏览器菜单 (' + (isMac ? 'F10' : 'Alt+F') + ')');
-const ongoing = computed(() => downloads.rows.filter(row => row.state === 'active').length);
+const ongoing = computed(() => downloads.rows.filter(row => row.state === 'active' || row.state === 'paused').length);
 const toolsLabel = computed(() => ongoing.value ? '浏览器菜单，' + ongoing.value + ' 个下载进行中' : '浏览器菜单');
 </script>
 
