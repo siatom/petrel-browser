@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { app, net, shell } = require('electron');
+const { checkAria2, transfer } = require('./downloads');
 
 const githubUrl = 'https://github.com/siatom/petrel-browser';
 const releasesApi = 'https://api.github.com/repos/siatom/petrel-browser/releases/latest';
@@ -44,7 +45,7 @@ function pickAsset(assets) {
     ?? null;
 }
 
-function createUpdater({ onChange }) {
+function createUpdater({ onChange, aria2Command }) {
   const settingsFile = path.join(app.getPath('userData'), 'auto-check-updates');
   let state = {
     version: app.getVersion(),
@@ -151,6 +152,50 @@ function createUpdater({ onChange }) {
     emit();
   }
 
+  async function downloadViaAria2(asset, target, userAgent) {
+    const command = aria2Command?.() || process.env.PETREL_ARIA2C || 'aria2c';
+    const availability = await checkAria2(command);
+    if (!availability.available) return false;
+    fs.rmSync(target, { force: true });
+    state = { ...state, message: `正在通过 aria2c 下载 v${state.latestVersion}…` };
+    emit();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10 * 60 * 1000);
+    const control = {
+      signal: controller.signal,
+      paused: false,
+      waitIfPaused: async () => {},
+      onPause: () => () => {},
+    };
+    let reported = 0;
+    try {
+      await transfer({
+        url: asset.browser_download_url,
+        destination: target,
+        expectedSize: asset.size || 0,
+        mimeType: 'application/octet-stream',
+        cookies: [],
+        userAgent,
+        command,
+        control,
+        progress: ({ received, total }) => {
+          const now = Date.now();
+          if (now - reported < 200) return;
+          reported = now;
+          const size = asset.size || total || 0;
+          const progress = size ? Math.min(99, Math.round(received / size * 100)) : 0;
+          state = { ...state, progress };
+          emit();
+        },
+      });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   async function download() {
     if (state.status === 'downloading') return;
     if (state.status === 'ready' && installPath) return;
@@ -163,6 +208,7 @@ function createUpdater({ onChange }) {
     const directory = path.join(app.getPath('temp'), 'petrel-update');
     const target = path.join(directory, path.basename(asset.name));
     const temporary = target + '.download';
+    const userAgent = 'Petrel/' + state.version;
     state = { ...state, status: 'downloading', progress: 0, message: `正在下载 v${state.latestVersion}…` };
     emit();
     try {
@@ -173,34 +219,39 @@ function createUpdater({ onChange }) {
       if (existing && asset.size && existing.size === asset.size) {
         received = existing.size;
       } else {
-        const response = await net.fetch(asset.browser_download_url, {
-          headers: { 'User-Agent': 'Petrel/' + state.version },
-          signal: AbortSignal.timeout(10 * 60 * 1000),
-        });
-        if (!response.ok || !response.body) throw new Error('download failed: ' + response.status);
-        const reader = response.body.getReader();
-        const stream = fs.createWriteStream(temporary);
-        try {
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            received += value.byteLength;
-            if (!stream.write(Buffer.from(value))) await new Promise(resolve => stream.once('drain', resolve));
-            if (Date.now() - reported > 200) {
-              reported = Date.now();
-              const total = asset.size || Number(response.headers.get('content-length')) || 0;
-              const progress = total ? Math.min(99, Math.round(received / total * 100)) : 0;
-              state = { ...state, progress };
-              emit();
+        const downloaded = await downloadViaAria2(asset, target, userAgent);
+        if (!downloaded) {
+          state = { ...state, message: `正在下载 v${state.latestVersion}…` };
+          emit();
+          const response = await net.fetch(asset.browser_download_url, {
+            headers: { 'User-Agent': userAgent },
+            signal: AbortSignal.timeout(10 * 60 * 1000),
+          });
+          if (!response.ok || !response.body) throw new Error('download failed: ' + response.status);
+          const reader = response.body.getReader();
+          const stream = fs.createWriteStream(temporary);
+          try {
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              received += value.byteLength;
+              if (!stream.write(Buffer.from(value))) await new Promise(resolve => stream.once('drain', resolve));
+              if (Date.now() - reported > 200) {
+                reported = Date.now();
+                const total = asset.size || Number(response.headers.get('content-length')) || 0;
+                const progress = total ? Math.min(99, Math.round(received / total * 100)) : 0;
+                state = { ...state, progress };
+                emit();
+              }
             }
+            await new Promise((resolve, reject) => stream.end(error => (error ? reject(error) : resolve())));
+          } catch (error) {
+            stream.destroy();
+            throw error;
           }
-          await new Promise((resolve, reject) => stream.end(error => (error ? reject(error) : resolve())));
-        } catch (error) {
-          stream.destroy();
-          throw error;
+          fs.rmSync(target, { force: true });
+          fs.renameSync(temporary, target);
         }
-        fs.rmSync(target, { force: true });
-        fs.renameSync(temporary, target);
       }
       installPath = target;
       state = { ...state, status: 'ready', progress: 100, canInstall: true, assetName: asset.name, message: '更新安装包已下载，点击“安装更新”完成升级。' };
@@ -218,17 +269,27 @@ function createUpdater({ onChange }) {
       return;
     }
     if (process.platform === 'win32') {
-      state = { ...state, status: 'installing', message: '正在启动安装程序，请按提示完成安装…' };
+      state = { ...state, status: 'installing', message: '正在静默安装更新，安装完成后将自动重启…' };
       emit();
       try {
-        const child = spawn(installPath, [], { detached: true, stdio: 'ignore' });
+        const child = spawn(installPath, ['--updated', '/S', '--force-run'], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        child.once('error', () => {
+          state = { ...state, status: 'error', message: '无法启动安装程序。' };
+          emit();
+        });
+        child.once('spawn', () => {
+          setTimeout(() => app.quit(), 400);
+        });
         child.unref();
       } catch {
         state = { ...state, status: 'error', message: '无法启动安装程序。' };
         emit();
         return;
       }
-      setTimeout(() => app.quit(), 400);
       return;
     }
     const target = installPath;

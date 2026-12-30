@@ -2359,7 +2359,7 @@ app.whenReady().then(() => {
       publish();
     },
   });
-  aboutUpdater = createUpdater({ onChange: () => publish() });
+  aboutUpdater = createUpdater({ onChange: () => publish(), aria2Command });
   aboutUpdater.start();
   siteControls = createSiteControls({
     owner: window,
