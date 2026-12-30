@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { act, state } from '../../store/browser';
 import type { BookmarkBarMode, ThemeMode } from '../../api/bridge';
 
@@ -42,6 +42,30 @@ const previewFamilies = computed<Record<FontFamilyKey, string>>(() => ({
   monospace: state.font.monospace || 'monospace',
   math: state.font.math || 'math',
 }));
+const customDraft = ref(state.adblock.customUrls.join('\n'));
+const savedCustomText = computed(() => state.adblock.customUrls.join('\n'));
+const normalizedCustomDraft = computed(() => customDraft.value.split(/\r?\n/).map(item => item.trim()).filter(Boolean).join('\n'));
+const adblockStatus = computed(() => {
+  if (!state.adblock.enabled) return '广告过滤已关闭。';
+  if (state.adblock.updating) return '正在更新规则…';
+  if (!state.adblock.updatedAt) return '尚未更新规则。';
+  const date = new Date(state.adblock.updatedAt);
+  return '规则更新于 ' + date.toLocaleString('zh-CN', {
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+  });
+});
+watch(() => state.adblock.customUrls.join('\n'), value => {
+  customDraft.value = value;
+});
+function toggleAdblock(event: Event): void {
+  act('adblock-toggle', (event.target as HTMLInputElement).checked);
+}
+function toggleAdblockRule(id: string, event: Event): void {
+  act('adblock-rule-toggle', { id, enabled: (event.target as HTMLInputElement).checked });
+}
+function applyCustomUrls(): void {
+  act('adblock-custom-urls', customDraft.value);
+}
 </script>
 
 <template>
@@ -107,6 +131,80 @@ const previewFamilies = computed<Record<FontFamilyKey, string>>(() => ({
         <option v-for="name in fontOptions" :key="name" :value="name"></option>
       </datalist>
       <p v-if="state.font.message" class="settings-meta" role="status">{{ state.font.message }}</p>
+    </div>
+    <div class="settings-card">
+      <h2>广告过滤</h2>
+      <p>拦截网页中的广告请求并隐藏广告元素。规则缓存保存在本地，每 7 天自动更新。</p>
+      <label class="adblock-enable">
+        <input type="checkbox" :checked="state.adblock.enabled" @change="toggleAdblock">
+        <span class="adblock-enable-text">
+          <strong>启用广告过滤</strong>
+          <span>关闭后所有网页不再拦截广告请求</span>
+        </span>
+      </label>
+      <div class="adblock-rules" :class="{ 'is-disabled': !state.adblock.enabled }">
+        <div class="adblock-section-head">
+          <div>
+            <h3>过滤规则</h3>
+            <span class="adblock-updated">{{ adblockStatus }}</span>
+          </div>
+          <button
+            type="button"
+            class="icon adblock-refresh"
+            :class="{ updating: state.adblock.updating }"
+            title="立即更新过滤规则"
+            aria-label="立即更新过滤规则"
+            :disabled="!state.adblock.enabled || state.adblock.updating"
+            @click="act('adblock-update')"
+          >
+            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+              <path d="M3 3v5h5"/>
+              <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
+              <path d="M16 16h5v5"/>
+            </svg>
+          </button>
+        </div>
+        <div class="settings-options" role="group" aria-label="内置过滤规则">
+          <label v-for="rule in state.adblock.rules" :key="rule.id" class="settings-option" :title="rule.description">
+            <input
+              type="checkbox"
+              :checked="rule.enabled"
+              :disabled="!state.adblock.enabled"
+              @change="toggleAdblockRule(rule.id, $event)"
+            >
+            {{ rule.name }}
+          </label>
+        </div>
+        <div class="adblock-custom">
+          <label for="adblock-custom-urls">自定义规则列表</label>
+          <div class="adblock-custom-row">
+            <textarea
+              id="adblock-custom-urls"
+              v-model="customDraft"
+              rows="3"
+              placeholder="每行一个规则列表地址（http:// 或 https://）"
+              spellcheck="false"
+              :disabled="!state.adblock.enabled"
+            ></textarea>
+            <button
+              type="button"
+              class="icon adblock-apply"
+              title="应用自定义规则"
+              aria-label="应用自定义规则"
+              :disabled="!state.adblock.enabled || normalizedCustomDraft === savedCustomText"
+              @click="applyCustomUrls"
+            >
+              <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"/>
+                <path d="m9 12 2 2 4-4"/>
+              </svg>
+            </button>
+          </div>
+          <p class="adblock-hint">每行一个地址，最多 20 个；保存后立即按所选规则重新生成过滤引擎。</p>
+        </div>
+      </div>
+      <p v-if="state.adblock.message" class="settings-meta adblock-message" role="status">{{ state.adblock.message }}</p>
     </div>
     <div class="settings-card">
       <h2>书签栏</h2>

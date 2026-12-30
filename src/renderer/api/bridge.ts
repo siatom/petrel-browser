@@ -107,6 +107,7 @@ export interface BrowserState {
   font: FontState;
   defaultBrowser: DefaultBrowserState;
   about: AboutState;
+  adblock: AdblockSettingsState;
   tabs: TabState[];
   active: number;
   panel: string | null;
@@ -221,12 +222,29 @@ export interface ToolsMenuState {
   dark: boolean;
 }
 
+export interface AdblockRuleState {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+}
+
+export interface AdblockSettingsState {
+  enabled: boolean;
+  updating: boolean;
+  updatedAt: number;
+  message: string;
+  rules: AdblockRuleState[];
+  customUrls: string[];
+}
+
 export interface AdblockPopupState {
   host: string;
   url: string;
   count: number;
   domainCount: number;
   items: { url: string; host: string; path: string; count: number }[];
+  rulesLabel: string;
   dark: boolean;
 }
 

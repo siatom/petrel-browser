@@ -2,7 +2,7 @@
 import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import type { AdblockPopupState } from '../api/bridge';
 
-const state = reactive<AdblockPopupState>({ host: '', url: '', count: 0, domainCount: 0, items: [], dark: false });
+const state = reactive<AdblockPopupState>({ host: '', url: '', count: 0, domainCount: 0, items: [], rulesLabel: '', dark: false });
 const panelRef = ref<HTMLElement>();
 let resizeObserver: ResizeObserver | undefined;
 let focused = false;
@@ -86,7 +86,7 @@ onBeforeUnmount(() => {
           </li>
         </ul>
       </section>
-      <footer class="panel-footer">过滤规则：EasyList、EasyList China</footer>
+      <footer class="panel-footer">过滤规则：{{ state.rulesLabel || '未启用' }}</footer>
     </div>
   </div>
 </template>

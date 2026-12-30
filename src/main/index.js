@@ -415,6 +415,7 @@ function aboutSnapshot() {
     passwordStatus, passwordReady: Boolean(passwords),
     translationStatus,
     about: aboutSnapshot(),
+    adblock: adBlocker ? adBlocker.state() : { enabled: true, updating: false, updatedAt: 0, message: '', rules: [], customUrls: [] },
   };
   const order = state.map(tab => tab.id).join(',');
   if (full) {
@@ -1421,12 +1422,18 @@ function adblockPopupState() {
   if (!url || !tab.adblockCount) return null;
   const items = [...tab.adblockItems.values()].sort((left, right) =>
     right.count - left.count || left.host.localeCompare(right.host) || left.path.localeCompare(right.path));
+  const adblock = adBlocker?.state();
+  const ruleNames = adblock ? [
+    ...adblock.rules.filter(rule => rule.enabled).map(rule => rule.name),
+    ...(adblock.customUrls.length ? [adblock.customUrls.length + ' 个自定义规则'] : []),
+  ] : [];
   return {
     host: URL.parse(url)?.host ?? url,
     url,
     count: tab.adblockCount,
     domainCount: new Set(items.map(item => item.host)).size,
     items: items.slice(0, 120),
+    rulesLabel: ruleNames.join('、'),
     dark: nativeTheme.shouldUseDarkColors,
   };
 }
@@ -1881,6 +1888,27 @@ function handle(event, action, value) {
     case 'bookmark-context-menu': showBookmarkContextMenu(value); break;
     case 'site-controls': openSiteControls(value); break;
     case 'adblock-popup': openAdblockPopup(value); break;
+    case 'adblock-toggle': {
+      const enabled = value === true;
+      if (!enabled) {
+        for (const item of tabs.values()) {
+          item.adblockCount = 0;
+          item.adblockItems.clear();
+        }
+      }
+      adBlocker?.setEnabled(enabled);
+      publish();
+      break;
+    }
+    case 'adblock-rule-toggle':
+      if (value && typeof value.id === 'string') adBlocker?.setRule(value.id, value.enabled === true);
+      break;
+    case 'adblock-custom-urls':
+      adBlocker?.setCustomUrls(value);
+      break;
+    case 'adblock-update':
+      adBlocker?.updateNow();
+      break;
     case 'bookmark-rename-end': bookmarkRenaming = false; break;
     case 'bookmark-rename': bookmarkRenaming = false; renameBookmark(value); break;
     case 'bookmark-open-new':
@@ -2122,7 +2150,9 @@ app.whenReady().then(() => {
   profile.setPermissionCheckHandler(() => false);
   adBlocker = createAdBlock({
     cacheFile: path.join(app.getPath('userData'), 'adblock-engine.bin'),
+    settingsFile: path.join(app.getPath('userData'), 'adblock-settings.json'),
     onRequest: recordAdblockRequest,
+    onChange: () => publish(),
   });
   adBlocker.init(profile);
   window = new BrowserWindow({

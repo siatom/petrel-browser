@@ -17,6 +17,7 @@ export const state = reactive<BrowserState>({
     version: '', githubUrl: 'https://github.com/siatom/petrel-browser', autoCheck: true, status: 'idle',
     latestVersion: '', releaseUrl: '', assetName: '', canInstall: false, progress: 0, message: '',
   },
+  adblock: { enabled: true, updating: false, updatedAt: 0, message: '', rules: [], customUrls: [] },
   tabs: [],
   active: 0,
   panel: null,

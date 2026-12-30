@@ -24,3 +24,52 @@
 .font-field input::placeholder { color: var(--placeholder); }
 .font-field input:focus-visible { outline: 2px solid var(--focus-strong); outline-offset: 1px; }
 @media (max-width: 640px) { .font-field-grid { grid-template-columns: 1fr; } }
+
+.adblock-enable {
+  display: flex; align-items: center; gap: 12px; padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: 9px; cursor: pointer;
+  transition: border-color .15s ease, background .15s ease;
+}
+.adblock-enable:hover { background: var(--canvas); }
+.adblock-enable input {
+  appearance: none; flex: none; position: relative; width: 36px; height: 20px; margin: 0; padding: 0;
+  border: 0; border-radius: 999px; background: var(--line); cursor: pointer; transition: background .15s ease;
+}
+.adblock-enable input::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--surface); box-shadow: 0 1px 2px #00000033; transition: transform .15s ease;
+}
+.adblock-enable input:checked { background: var(--green); }
+.adblock-enable input:checked::after { transform: translateX(16px); }
+.adblock-enable input:focus-visible { outline: 2px solid var(--focus-strong); outline-offset: 2px; }
+.adblock-enable-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.adblock-enable-text strong { font-size: 13px; font-weight: 600; }
+.adblock-enable-text span { color: var(--muted); font-size: 12px; }
+.adblock-rules { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); transition: opacity .15s ease; }
+.adblock-rules.is-disabled { opacity: .52; }
+.adblock-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.adblock-section-head > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.adblock-section-head h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.adblock-updated { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.adblock-refresh, .adblock-apply {
+  display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 7px;
+  color: var(--muted); background: var(--subtle);
+}
+.adblock-refresh:not(:disabled):hover, .adblock-apply:not(:disabled):hover { background: var(--hover); color: var(--green); }
+.adblock-refresh .lucide-icon, .adblock-apply .lucide-icon { width: 16px; height: 16px; }
+.adblock-refresh.updating .lucide-icon { animation: adblock-spin 1s linear infinite; }
+@keyframes adblock-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .adblock-refresh.updating .lucide-icon { animation: none; } }
+.adblock-custom { margin-top: 16px; }
+.adblock-custom > label { display: block; margin-bottom: 7px; color: var(--muted); font-size: 12px; }
+.adblock-custom-row { display: flex; align-items: flex-start; gap: 8px; }
+.adblock-custom textarea {
+  flex: 1; min-width: 0; resize: vertical; padding: 9px 11px; border: 1px solid var(--line); border-radius: 7px;
+  background: var(--input); color: var(--text); font: 12px/1.6 Consolas, "Courier New", monospace;
+}
+.adblock-custom textarea::placeholder { color: var(--placeholder); }
+.adblock-custom textarea:focus-visible { outline: 2px solid var(--focus-strong); outline-offset: 1px; }
+.adblock-custom textarea:disabled { cursor: default; }
+.adblock-custom .adblock-apply { margin-top: 3px; }
+.adblock-hint { margin: 7px 0 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
+.adblock-message { margin-top: 12px; color: var(--danger); }
