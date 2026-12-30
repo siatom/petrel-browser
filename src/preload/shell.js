@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('browser', {
+  platform: process.platform,
   act: (action, value) => ipcRenderer.send('browser:action', action, value),
   onState: callback => ipcRenderer.on('browser:state', (_, state) => callback(state)),
   onDownloads: callback => ipcRenderer.on('browser:downloads', (_, rows) => callback(rows)),

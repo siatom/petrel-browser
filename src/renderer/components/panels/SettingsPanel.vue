@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { act, state } from '../../store/browser';
 import type { BookmarkBarMode, ThemeMode } from '../../api/bridge';
+import { shortcutLabel } from '../../utils/platform';
 
 const panelOpen = computed(() => state.panel === 'settings');
 const themeModes: { value: ThemeMode; label: string }[] = [
@@ -56,7 +57,7 @@ const barModes: { value: BookmarkBarMode; label: string }[] = [
     <div class="settings-card">
       <h2>AI</h2>
       <p>管理模型提供商、接口与 API Key，供翻译等 AI 功能使用。</p>
-      <button class="settings-link" title="打开 AI 设置 (Ctrl+Shift+A)" aria-keyshortcuts="Control+Shift+A Meta+Shift+A" @click="act('ai')">打开 AI 设置</button>
+      <button class="settings-link" :title="'打开 AI 设置 (' + shortcutLabel('Ctrl+Shift+A') + ')'" aria-keyshortcuts="Control+Shift+A Meta+Shift+A" @click="act('ai')">打开 AI 设置</button>
     </div>
     </div>
   </section>

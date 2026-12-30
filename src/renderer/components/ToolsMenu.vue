@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'v
 import type { ToolsMenuState } from '../api/bridge';
 import iconsAtlas from '../../../assets/menu/icons.png';
 import bookmarkIconsAtlas from '../../../assets/menu/bookmarks.png';
+import { isMac, shortcutLabel } from '../utils/platform';
 
 interface MenuEntry {
   id: string;
@@ -18,7 +19,7 @@ const entries: MenuEntry[] = [
   { id: 'passwords', label: '密码', icon: 'key-round', shortcut: 'Ctrl+Shift+P' },
   { id: 'bookmarks', label: '书签', icon: 'bookmark', shortcut: 'Ctrl+Shift+O' },
   { id: 'downloads', label: '下载', icon: 'download', shortcut: 'Ctrl+J' },
-  { id: 'history', label: '历史记录', icon: 'history', shortcut: 'Ctrl+H' },
+  { id: 'history', label: '历史记录', icon: 'history', shortcut: isMac ? 'Ctrl+Y' : 'Ctrl+H' },
   { id: 'clear-browsing-data', label: '删除浏览数据…', icon: 'trash-2', shortcut: 'Ctrl+Shift+Delete' },
   { id: 'ai', label: 'AI', icon: 'sparkles', shortcut: 'Ctrl+Shift+A' },
   { id: 'translation', label: '翻译', icon: 'languages', shortcut: 'Ctrl+Shift+Y' },
@@ -41,7 +42,8 @@ const menuRef = ref<HTMLElement>();
 
 const percent = computed(() => Math.round(state.zoomFactor * 100) + '%');
 const fullscreenLabel = computed(() => state.fullScreen ? '退出全屏' : '全屏');
-const fullscreenTitle = computed(() => fullscreenLabel.value + ' (F11)');
+const fullscreenTitle = computed(() => fullscreenLabel.value + ' (' + (isMac ? '⌃⌘F' : 'F11') + ')');
+const devToolsShortcut = isMac ? '⌥⌘I' : 'F12';
 
 function act(action: string, value?: unknown): void {
   window.toolsMenu.act(action, value);
@@ -118,7 +120,7 @@ onBeforeUnmount(() => {
       >
         <span class="menu-icon" aria-hidden="true" :style="iconStyle(entry.icon)"></span>
         <span class="menu-label">{{ entry.label }}</span>
-        <span class="menu-shortcut">{{ entry.shortcut }}</span>
+        <span class="menu-shortcut">{{ shortcutLabel(entry.shortcut) }}</span>
       </button>
       <div class="menu-separator" role="separator"></div>
 
@@ -133,7 +135,7 @@ onBeforeUnmount(() => {
         <button
           class="zoom-button"
           type="button"
-          title="缩小 (Ctrl+-)"
+          :title="'缩小 (' + shortcutLabel('Ctrl+-') + ')'"
           aria-label="缩小"
           :disabled="!state.canZoomOut"
           @click="act('zoom-out')"
@@ -143,7 +145,7 @@ onBeforeUnmount(() => {
         <button
           class="zoom-value"
           type="button"
-          title="恢复 100% (Ctrl+0)"
+          :title="'恢复 100% (' + shortcutLabel('Ctrl+0') + ')'"
           aria-label="恢复 100%"
           :disabled="!state.canResetZoom"
           @click="act('zoom-reset')"
@@ -151,7 +153,7 @@ onBeforeUnmount(() => {
         <button
           class="zoom-button"
           type="button"
-          title="放大 (Ctrl++)"
+          :title="'放大 (' + shortcutLabel('Ctrl++') + ')'"
           aria-label="放大"
           :disabled="!state.canZoomIn"
           @click="act('zoom-in')"
@@ -184,13 +186,13 @@ onBeforeUnmount(() => {
       <button class="menu-item" type="button" role="menuitem" @click="run('devtools')">
         <span class="menu-icon" aria-hidden="true" :style="iconStyle('code-xml')"></span>
         <span class="menu-label">{{ state.devToolsOpen ? '关闭开发者工具' : '开发者工具' }}</span>
-        <span class="menu-shortcut">F12</span>
+        <span class="menu-shortcut">{{ devToolsShortcut }}</span>
       </button>
       <div class="menu-separator" role="separator"></div>
       <button class="menu-item" type="button" role="menuitem" :disabled="!state.canFind" @click="run('find')">
         <span class="menu-icon" aria-hidden="true" :style="iconStyle('search')"></span>
         <span class="menu-label">在网页中查找</span>
-        <span class="menu-shortcut">Ctrl+F</span>
+        <span class="menu-shortcut">{{ shortcutLabel('Ctrl+F') }}</span>
       </button>
     </div>
   </div>

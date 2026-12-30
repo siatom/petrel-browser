@@ -4,6 +4,7 @@ import { activeEngine, defaultGoogleTemplate, engine, engineSpec, engineSpecOf, 
 import { bridge, type AddressSuggestion } from '../api/bridge';
 import { act, activeTab, state } from '../store/browser';
 import { onAddressInput, onFocus } from '../store/browser';
+import { shortcutLabel } from '../utils/platform';
 
 const inputRef = ref<HTMLInputElement>();
 const suggestions = ref<AddressSuggestion[]>([]);
@@ -254,7 +255,7 @@ function restore(): void {
       id="bookmark-toggle"
       :aria-label="starLabel"
       :aria-pressed="bookmarked"
-      :title="starLabel + ' (Ctrl+D)'"
+      :title="starLabel + ' (' + shortcutLabel('Ctrl+D') + ')'"
       :disabled="starDisabled"
       @click="act('bookmark-toggle')"
     >

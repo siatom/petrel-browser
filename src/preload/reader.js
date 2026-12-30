@@ -74,7 +74,7 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
   display: block !important; width: 100% !important; height: 100% !important;
   overflow-y: auto !important; overflow-x: hidden !important;
   background: var(--reader-bg) !important; color: var(--reader-text) !important;
-  font-family: "Segoe UI", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif;
+  font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif;
   font-size: 16px; line-height: 1.6; text-align: start; text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased; overscroll-behavior: contain; scroll-behavior: smooth;
 }
@@ -131,7 +131,7 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
 #petrel-reader-root .petrel-reader-btn {
   display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0;
   border: 0; border-radius: 8px; background: transparent; color: var(--reader-muted);
-  font: 600 13px/1 "Segoe UI", "Microsoft YaHei UI", sans-serif; cursor: pointer;
+  font: 600 13px/1 "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", sans-serif; cursor: pointer;
   transition: background-color .15s, color .15s;
 }
 #petrel-reader-root .petrel-reader-btn:hover { background: var(--reader-hover); color: var(--reader-text); }
@@ -174,7 +174,7 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
   overflow-wrap: break-word; word-break: break-word;
 }
 #petrel-reader-root .petrel-reader-article .petrel-reader-title {
-  margin: 0 0 .62em; font-family: "Segoe UI", "Microsoft YaHei UI", "Noto Sans SC", sans-serif;
+  margin: 0 0 .62em; font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", sans-serif;
   font-size: 2.1em; line-height: 1.28; font-weight: 700; letter-spacing: -.02em;
 }
 #petrel-reader-root .petrel-reader-article p { margin: 0 0 1.15em; }
@@ -184,7 +184,7 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
 #petrel-reader-root .petrel-reader-article h4,
 #petrel-reader-root .petrel-reader-article h5,
 #petrel-reader-root .petrel-reader-article h6 {
-  margin: 1.75em 0 .65em; font-family: var(--reader-font, "Segoe UI", "Microsoft YaHei UI", "Noto Sans SC", sans-serif);
+  margin: 1.75em 0 .65em; font-family: var(--reader-font, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", sans-serif);
   line-height: 1.35; font-weight: 700; letter-spacing: -.01em;
 }
 #petrel-reader-root .petrel-reader-article h1.petrel-reader-title + h1,
@@ -223,12 +223,12 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
 }
 #petrel-reader-root .petrel-reader-article figcaption {
   margin-top: .65em; color: var(--reader-muted); text-align: center;
-  font: 13px/1.6 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  font: 13px/1.6 "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", sans-serif;
 }
 #petrel-reader-root .petrel-reader-article hr { height: 1px; margin: 2.2em 0; border: 0; background: var(--reader-line); }
 #petrel-reader-root .petrel-reader-article table {
   width: 100%; margin: 1.5em 0; border-collapse: collapse; font-size: .9em;
-  font-family: var(--reader-font, "Segoe UI", "Microsoft YaHei UI", sans-serif);
+  font-family: var(--reader-font, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", sans-serif);
 }
 #petrel-reader-root .petrel-reader-article th,
 #petrel-reader-root .petrel-reader-article td { padding: .55em .75em; border: 1px solid var(--reader-line); text-align: start; }

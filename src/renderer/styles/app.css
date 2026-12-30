@@ -60,6 +60,7 @@ body { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
   height: 35px; padding: 3px 152px 0 15px; background: var(--rail); display: flex;
   align-items: flex-end; gap: 7px; -webkit-app-region: drag;
 }
+html[data-platform="darwin"] .top { padding: 3px 15px 0 82px; }
 .top button { -webkit-app-region: no-drag; }
 .mark { display: block; width: 21px; aspect-ratio: 1; background: currentColor; clip-path: polygon(3% 39%, 39% 47%, 96% 14%, 72% 66%, 48% 84%, 30% 62%); }
 #tabs { display: flex; flex: 0 1 auto; gap: 3px; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-app-region: no-drag; }

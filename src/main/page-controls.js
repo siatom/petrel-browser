@@ -48,6 +48,7 @@ function createPageControls({ window, getPage, publish }) {
     if (control && !input.alt && ['+', '=', 'add', '-', 'subtract', '0'].includes(key)) {
       action = key === '0' ? 'zoom-reset' : ['-', 'subtract'].includes(key) ? 'zoom-out' : 'zoom-in';
     } else if (!control && !input.shift && key === 'f11') action = 'fullscreen';
+    else if (input.control && input.meta && !input.alt && !input.shift && key === 'f') action = 'fullscreen';
     else if ((!control && !input.shift && key === 'f12') ||
       (input.control && input.shift && !input.alt && key === 'i') ||
       (input.meta && input.alt && !input.shift && key === 'i')) action = 'devtools';

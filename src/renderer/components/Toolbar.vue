@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { act, activeTab, downloads, state, tabUrl } from '../store/browser';
 import AddressBar from './AddressBar.vue';
+import { isMac, shortcutLabel } from '../utils/platform';
 
 const tab = computed(() => activeTab());
 const url = computed(() => tabUrl(tab.value));
@@ -10,7 +11,10 @@ const forwardDisabled = computed(() => !tab.value?.forward);
 const loading = computed(() => Boolean(tab.value?.loading));
 const reloadDisabled = computed(() => Boolean(state.panel) || !(url.value || loading.value));
 const reloadLabel = computed(() => loading.value ? '停止加载' : '刷新');
-const reloadTitle = computed(() => loading.value ? '停止加载 (Esc)' : '刷新 (Ctrl+R)');
+const reloadTitle = computed(() => loading.value ? '停止加载 (Esc)' : '刷新 (' + shortcutLabel('Ctrl+R') + ')');
+const backTitle = computed(() => '后退 (' + (isMac ? '⌘[' : 'Alt+←') + ')');
+const forwardTitle = computed(() => '前进 (' + (isMac ? '⌘]' : 'Alt+→') + ')');
+const toolsTitle = computed(() => '浏览器菜单 (' + (isMac ? 'F10' : 'Alt+F') + ')');
 const ongoing = computed(() => downloads.rows.filter(row => row.state === 'active').length);
 const toolsLabel = computed(() => ongoing.value ? '浏览器菜单，' + ongoing.value + ' 个下载进行中' : '浏览器菜单');
 </script>
@@ -21,9 +25,9 @@ const toolsLabel = computed(() => ongoing.value ? '浏览器菜单，' + ongoing
       <button
         id="back"
         class="icon navigation-button"
-        title="后退 (Alt+←)"
+        :title="backTitle"
         aria-label="后退"
-        aria-keyshortcuts="Alt+ArrowLeft"
+        :aria-keyshortcuts="isMac ? 'Meta+BracketLeft' : 'Alt+ArrowLeft'"
         :disabled="backDisabled"
         @click="act('back')"
       >
@@ -33,9 +37,9 @@ const toolsLabel = computed(() => ongoing.value ? '浏览器菜单，' + ongoing
       <button
         id="forward"
         class="icon navigation-button"
-        title="前进 (Alt+→)"
+        :title="forwardTitle"
         aria-label="前进"
-        aria-keyshortcuts="Alt+ArrowRight"
+        :aria-keyshortcuts="isMac ? 'Meta+BracketRight' : 'Alt+ArrowRight'"
         :disabled="forwardDisabled"
         @click="act('forward')"
       >
@@ -64,7 +68,7 @@ const toolsLabel = computed(() => ongoing.value ? '浏览器菜单，' + ongoing
     <button
       id="tools"
       class="icon"
-      title="浏览器菜单 (Alt+F)"
+      :title="toolsTitle"
       :aria-label="toolsLabel"
       aria-haspopup="menu"
       :aria-expanded="state.toolsOpen"

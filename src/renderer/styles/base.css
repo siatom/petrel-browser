@@ -1,6 +1,6 @@
 :root {
   color-scheme: light dark;
-  font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif;
   color: var(--text);
   background: var(--canvas);
   --text: light-dark(#252e25, #e4ebe4);

@@ -5,6 +5,7 @@ import type { TabState } from '../api/bridge';
 import defaultTabIcon from '../../../assets/icons/default-bookmark.svg';
 import privateTabIcon from '../../../assets/icons/private-ghost.svg';
 import petrelIcon from '../../../assets/branding/petrel-icon.png';
+import { shortcutLabel } from '../utils/platform';
 
 const tabsRef = ref<HTMLElement>();
 const themeLabels = { system: '跟随系统', light: '浅色', dark: '深色' } as const;
@@ -87,7 +88,7 @@ watch(() => [state.active, state.tabs.length] as const, async () => {
         </button>
       </div>
     </div>
-    <button id="new" class="icon" title="新标签页 (Ctrl+T)" aria-label="新标签页" @click="act('new')" @contextmenu="onStripContext">
+    <button id="new" class="icon" :title="'新标签页 (' + shortcutLabel('Ctrl+T') + ')'" aria-label="新标签页" @click="act('new')" @contextmenu="onStripContext">
       <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
     </button>
     <button

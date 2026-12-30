@@ -196,6 +196,7 @@ export interface ToolsMenuState {
 }
 
 export interface BrowserBridge {
+  platform: string;
   manageAI(action: string, value?: unknown): Promise<{ settings?: AISettings | null; result?: string; error?: string }>;
   act(action: string, value?: unknown): void;
   onState(callback: (state: BrowserState) => void): void;

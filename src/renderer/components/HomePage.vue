@@ -4,6 +4,7 @@ import { activeEngine, defaultGoogleTemplate, engineSpecOf, placeholder } from '
 import { act, activeTab, focusAddressInput, state, tabUrl } from '../store/browser';
 import type { TopSite } from '../api/bridge';
 import petrelIcon from '../../../assets/branding/petrel-icon.png';
+import { shortcutLabel } from '../utils/platform';
 
 const queryRef = ref<HTMLInputElement>();
 let composing = false;
@@ -88,6 +89,6 @@ function submit(): void {
         </button>
       </div>
     </div>
-    <div class="home-footer"><kbd>Ctrl</kbd> <kbd>L</kbd> <span>聚焦地址栏</span></div>
+    <div class="home-footer"><kbd>{{ shortcutLabel('Ctrl') }}</kbd> <kbd>L</kbd> <span>聚焦地址栏</span></div>
   </section>
 </template>

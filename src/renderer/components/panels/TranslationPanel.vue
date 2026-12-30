@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { act, state } from '../../store/browser';
 import { bridge, type TranslationSettings } from '../../api/bridge';
+import { shortcutLabel } from '../../utils/platform';
 
 const languages = ['简体中文', '繁體中文', 'English', '日本語', '한국어', 'Français', 'Deutsch', 'Español'];
 const paletteOptions = [
@@ -82,7 +83,7 @@ async function submit(): Promise<void> {
       <button
         id="dismiss-translation"
         class="icon"
-        title="关闭翻译设置 (Ctrl+Shift+Y)"
+        :title="'关闭翻译设置 (' + shortcutLabel('Ctrl+Shift+Y') + ')'"
         aria-label="关闭翻译设置"
         aria-keyshortcuts="Control+Shift+Y"
         @click="act('translation')"

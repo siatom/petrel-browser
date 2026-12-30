@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch } from 'vue';
 import { act, state } from '../../store/browser';
 import { bridge, type AISettings } from '../../api/bridge';
 import providers from '../../../shared/ai-providers.json';
+import { shortcutLabel } from '../../utils/platform';
 
 const panelOpen = computed(() => state.panel === 'ai');
 const form = reactive<AISettings>({ provider: providers[0].id, protocol: providers[0].protocol, endpoint: providers[0].endpoint, model: providers[0].model, key: '' });
@@ -96,7 +97,7 @@ async function perform(action: 'save' | 'test'): Promise<void> {
     <div class="page-shell">
     <div class="downloads-heading">
       <h1>AI</h1>
-      <button id="dismiss-ai" class="icon" title="关闭 AI 设置 (Ctrl+Shift+A)" aria-label="关闭 AI 设置" aria-keyshortcuts="Control+Shift+A Meta+Shift+A" @click="act('ai')">
+      <button id="dismiss-ai" class="icon" :title="'关闭 AI 设置 (' + shortcutLabel('Ctrl+Shift+A') + ')'" aria-label="关闭 AI 设置" aria-keyshortcuts="Control+Shift+A Meta+Shift+A" @click="act('ai')">
         <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
       </button>
     </div>

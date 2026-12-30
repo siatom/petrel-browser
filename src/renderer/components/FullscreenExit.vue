@@ -12,7 +12,7 @@ function exit(): void {
 
 <template>
   <div class="overlay">
-    <button class="exit-button" type="button" title="退出全屏 (Esc / F11)" aria-label="退出全屏" @click="exit">
+    <button class="exit-button" type="button" title="退出全屏 (Esc)" aria-label="退出全屏" @click="exit">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M8 3v3a2 2 0 0 1-2 2H3"/>
         <path d="M21 8h-3a2 2 0 0 1-2-2V3"/>

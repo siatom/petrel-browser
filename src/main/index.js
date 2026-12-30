@@ -29,6 +29,7 @@ const { createDefaultBrowser, urlsFromCommandLine } = require('./default-browser
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'petrel', privileges: { standard: true, secure: true } }]);
 
+const isMac = process.platform === 'darwin';
 const pendingExternalUrls = [];
 const primaryInstance = initializeRuntime({
   app,
@@ -867,7 +868,7 @@ function applyTheme() {
     if (synced !== bookmarks) saveBookmarks(synced, bookmarkMessage);
   }
   window.setBackgroundColor(dark ? '#1d2320' : '#f5f4ee');
-  window.setTitleBarOverlay({ color: dark ? '#171d1a' : '#eae9e1', symbolColor: dark ? '#e4ebe4' : '#353c32' });
+  if (!isMac) window.setTitleBarOverlay({ color: dark ? '#171d1a' : '#eae9e1', symbolColor: dark ? '#e4ebe4' : '#353c32' });
   publish();
 }
 
@@ -1054,13 +1055,17 @@ function updateFullscreenExit() {
     fullscreenExit?.hide();
     return;
   }
-  const bounds = window.getBounds();
-  const cursor = screen.getCursorScreenPoint();
-  const insideX = cursor.x >= bounds.x && cursor.x <= bounds.x + bounds.width;
-  const atTop = insideX && cursor.y <= bounds.y + 4;
-  const nearTop = insideX && cursor.y >= bounds.y && cursor.y <= bounds.y + 72;
-  if (atTop || (nearTop && fullscreenExit.isVisible())) fullscreenExit.show(bounds);
-  else fullscreenExit.hide();
+  try {
+    const bounds = window.getBounds();
+    const cursor = screen.getCursorScreenPoint();
+    const insideX = cursor.x >= bounds.x && cursor.x <= bounds.x + bounds.width;
+    const atTop = insideX && cursor.y <= bounds.y + 4;
+    const nearTop = insideX && cursor.y >= bounds.y && cursor.y <= bounds.y + 72;
+    if (atTop || (nearTop && fullscreenExit.isVisible())) fullscreenExit.show(bounds);
+    else fullscreenExit.hide();
+  } catch {
+    fullscreenExit?.hide();
+  }
 }
 
 function startFullscreenWatch() {
@@ -1077,7 +1082,7 @@ function shortcuts(event, input) {
   if (input.type !== 'keyDown') return;
   const key = input.key.toLowerCase();
   if (dataWindow) return;
-  if ((input.control || input.meta) && input.shift && !input.alt && key === 'delete') {
+  if ((input.control || input.meta) && input.shift && !input.alt && (key === 'delete' || (isMac && key === 'backspace'))) {
     event.preventDefault();
     openDataDialog(null);
     return;
@@ -1109,7 +1114,7 @@ function shortcuts(event, input) {
     select(key === '9' ? ids.at(-1) : ids[Number(key) - 1]);
   } else if (!control && !input.alt && !input.shift && key === 'f9') {
     toggleReader();
-  } else if ((plainControl && key === 'l') || (input.alt && !control && !input.shift && key === 'd') || (!control && !input.alt && !input.shift && key === 'f6')) {
+  } else if ((plainControl && key === 'l') || (!isMac && input.alt && !control && !input.shift && key === 'd') || (!control && !input.alt && !input.shift && key === 'f6')) {
     window.webContents.focus();
     send('browser:focus');
   } else if (plainControl && key === 't') {
@@ -1118,7 +1123,7 @@ function shortcuts(event, input) {
     close(active);
   } else if (plainControl && key === 'j') {
     togglePanel('downloads');
-  } else if (plainControl && key === 'h') {
+  } else if (plainControl && (isMac ? key === 'y' : key === 'h')) {
     togglePanel('history');
   } else if (plainControl && key === 'd') {
     toggleBookmark(tabs.get(active));
@@ -1130,9 +1135,11 @@ function shortcuts(event, input) {
     togglePanel('ai');
   } else if (control && !input.alt && input.shift && key === 'y') {
     toggleTranslation();
+  } else if (control && !input.alt && input.shift && key === 'e') {
+    togglePanel('engines');
   } else if (control && !input.alt && input.shift && key === 'b') {
     setBookmarkBarMode(bookmarkBarMode === 'always' ? 'home' : 'always');
-  } else if (input.alt && !control && !input.shift && key === 'f') {
+  } else if (isMac ? (!control && !input.alt && !input.shift && key === 'f10') : (input.alt && !control && !input.shift && key === 'f')) {
     openToolsMenu();
   } else if ((control && !input.alt && key === 'r') || (!input.alt && key === 'f5')) {
     reloadTab(tabs.get(active), Boolean(input.shift || (control && key === 'f5')));
@@ -1145,9 +1152,11 @@ function shortcuts(event, input) {
       publish();
     } else if (page?.isLoading()) page.stop();
     else return;
-  } else if (input.alt && !control && !input.shift && key === 'arrowleft' && page?.navigationHistory.canGoBack()) {
+  } else if (((!isMac && input.alt && !control && !input.shift && key === 'arrowleft') ||
+      (isMac && input.meta && !input.alt && !input.shift && key === '[')) && page?.navigationHistory.canGoBack()) {
     page.navigationHistory.goBack();
-  } else if (input.alt && !control && !input.shift && key === 'arrowright' && page?.navigationHistory.canGoForward()) {
+  } else if (((!isMac && input.alt && !control && !input.shift && key === 'arrowright') ||
+      (isMac && input.meta && !input.alt && !input.shift && key === ']')) && page?.navigationHistory.canGoForward()) {
     page.navigationHistory.goForward();
   } else return;
   event.preventDefault();
@@ -1223,8 +1232,8 @@ function buildPageMenu(page, params) {
       menuItem('search', { label: '在新标签页中搜索选中文字', click: () => createTab('https://www.google.com/search?q=' + encodeURIComponent(selected), false, incognito) }),
     ],
     !isEditable && !selected && !link && !mediaLabel && [
-      menuItem('arrow-left', { label: '后退', accelerator: 'Alt+Left', enabled: history.canGoBack(), click: () => history.goBack() }),
-      menuItem('arrow-right', { label: '前进', accelerator: 'Alt+Right', enabled: history.canGoForward(), click: () => history.goForward() }),
+      menuItem('arrow-left', { label: '后退', accelerator: isMac ? 'Command+[' : 'Alt+Left', enabled: history.canGoBack(), click: () => history.goBack() }),
+      menuItem('arrow-right', { label: '前进', accelerator: isMac ? 'Command+]' : 'Alt+Right', enabled: history.canGoForward(), click: () => history.goForward() }),
       menuItem('rotate-cw', { label: '重新加载', accelerator: 'CommandOrControl+R', click: () => page.reload() }),
     ],
   ].filter(Boolean);
@@ -1582,9 +1591,18 @@ function handle(event, action, value) {
   }
 }
 
+function buildApplicationMenu() {
+  return Menu.buildFromTemplate([
+    { role: 'appMenu' },
+    { role: 'editMenu' },
+    { role: 'windowMenu' },
+  ]);
+}
+
 app.whenReady().then(() => {
   if (!primaryInstance) return;
   if (process.platform === 'win32') app.setAppUserModelId('com.petrel.browser');
+  if (isMac) Menu.setApplicationMenu(buildApplicationMenu());
   try {
     const saved = fs.readFileSync(path.join(app.getPath('userData'), 'theme-mode'), 'utf8');
     nativeTheme.themeSource = ['system', 'light', 'dark'].includes(saved) ? saved : 'system';
@@ -1627,7 +1645,9 @@ app.whenReady().then(() => {
     title: 'Petrel', width: 1200, height: 800, minWidth: 680, minHeight: 470, show: false,
     icon: windowIcon,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1d2320' : '#f5f4ee', titleBarStyle: 'hidden',
-    titleBarOverlay: { color: nativeTheme.shouldUseDarkColors ? '#171d1a' : '#eae9e1', symbolColor: nativeTheme.shouldUseDarkColors ? '#e4ebe4' : '#353c32', height: tabBarHeight },
+    ...(isMac
+      ? { trafficLightPosition: { x: 14, y: 11 } }
+      : { titleBarOverlay: { color: nativeTheme.shouldUseDarkColors ? '#171d1a' : '#eae9e1', symbolColor: nativeTheme.shouldUseDarkColors ? '#e4ebe4' : '#353c32', height: tabBarHeight } }),
     webPreferences: { preload: path.join(__dirname, '../preload/shell.js'), sandbox: true },
   });
   window.once('ready-to-show', () => {
