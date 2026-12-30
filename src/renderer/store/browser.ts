@@ -43,6 +43,14 @@ export const state = reactive<BrowserState>({
 
 export const downloads = reactive<{ rows: DownloadRow[] }>({ rows: [] });
 
+export type SettingsSection = 'appearance' | 'font' | 'adblock' | 'downloads' | 'defaultBrowser';
+export const settingsView = reactive<{ section: SettingsSection }>({ section: 'appearance' });
+
+export function openSettings(section: SettingsSection = 'appearance'): void {
+  settingsView.section = section;
+  act('open-settings');
+}
+
 type Callback<T> = (value: T) => void;
 export interface AddressInput {
   value: string;

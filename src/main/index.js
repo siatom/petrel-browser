@@ -23,6 +23,7 @@ const { createAdBlock } = require('./adblock');
 const { createFullscreenExit } = require('./fullscreen-exit');
 const { readerState, canReadPage } = require('./reader');
 const { defaultFontSettings, normalizeFontSettings, loadFontSettings, saveFontSettings, fontWebPreferences, cdpFontSizes, cdpFontFamilies } = require('./font-settings');
+const { defaultDownloadSettings, normalizeDownloadSettings, loadDownloadSettings, saveDownloadSettings, isDirectory } = require('./download-settings');
 const { ancestors, updateBookmarks, mergeBookmarks, syncBookmarkIcons, bookmarkIconOrigins, associateBookmarkIcons } = require('./bookmarks');
 const { bookmarkItems, openBookmarkPopup } = require('./bookmark-popup');
 const { httpUrl, address } = require('./address');
@@ -104,6 +105,8 @@ let addressSuggestions;
 let themeMessage = '';
 let fontSettings = defaultFontSettings();
 let fontSettingsMessage = '';
+let downloadSettings = defaultDownloadSettings();
+let downloadSettingsMessage = '';
 const fontApplyQueues = new WeakMap();
 let defaultBrowserService;
 let defaultBrowserState = { supported: false, isDefault: false, registered: false, ready: false };
@@ -264,7 +267,7 @@ async function aria2State(command = aria2Command()) {
 }
 
 async function aria2Settings(event, action, value) {
-  if (!trustShell(event) || panel !== 'downloads') return { error: '下载面板未打开。' };
+  if (!trustShell(event) || (panel !== 'downloads' && panel !== 'settings')) return { error: '下载设置未打开。' };
   try {
     if (action === 'read') return { state: await aria2State() };
     if (action === 'check') {
@@ -287,6 +290,69 @@ async function aria2Settings(event, action, value) {
   } catch {
     return { error: '无法保存 aria2c 设置。' };
   }
+}
+
+function downloadSettingsPayload(extra = {}) {
+  const systemDirectory = app.getPath('downloads');
+  return {
+    settings: {
+      ...downloadSettings,
+      systemDirectory,
+      effectiveDirectory: downloadSettings.directory || systemDirectory,
+      message: downloadSettingsMessage,
+    },
+    ...extra,
+  };
+}
+
+function persistDownloadSettings(next) {
+  const normalized = normalizeDownloadSettings(next);
+  try {
+    saveDownloadSettings(path.join(app.getPath('userData'), 'download-settings.json'), normalized);
+    downloadSettings = normalized;
+    downloadSettingsMessage = '';
+    return true;
+  } catch {
+    downloadSettingsMessage = '无法保存下载设置，请重试。';
+    return false;
+  }
+}
+
+async function manageDownloadSettings(event, action, value) {
+  if (!trustShell(event)) return { error: '无法执行该操作。' };
+  if (action === 'read') return downloadSettingsPayload();
+  if (action === 'save') {
+    const source = value && typeof value === 'object' ? value : {};
+    const next = { ...downloadSettings };
+    if ('ask' in source) next.ask = typeof source.ask === 'boolean' ? source.ask : downloadSettings.ask;
+    if ('directory' in source) {
+      const directory = normalizeDownloadSettings({ directory: source.directory }).directory;
+      if (directory && !isDirectory(directory)) return { error: '所选下载目录不存在或不可用。', ...downloadSettingsPayload() };
+      next.directory = directory;
+    }
+    if (!persistDownloadSettings(next)) return { error: downloadSettingsMessage, ...downloadSettingsPayload() };
+    return downloadSettingsPayload();
+  }
+  if (action === 'choose-directory') {
+    let selected = '';
+    try {
+      const result = await dialog.showOpenDialog(window, {
+        title: '选择默认下载目录',
+        defaultPath: downloadSettings.directory || app.getPath('downloads'),
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      if (result.canceled || !result.filePaths?.length) return { canceled: true, ...downloadSettingsPayload() };
+      selected = result.filePaths[0];
+    } catch {
+      return { error: '无法打开目录选择窗口。', ...downloadSettingsPayload() };
+    }
+    if (!isDirectory(selected)) return { error: '所选下载目录不存在或不可用。', ...downloadSettingsPayload() };
+    if (!persistDownloadSettings({ ...downloadSettings, directory: selected })) {
+      return { error: downloadSettingsMessage, ...downloadSettingsPayload() };
+    }
+    return downloadSettingsPayload();
+  }
+  return { error: '无效的下载设置操作。' };
 }
 
 function offerPassword(event, value) {
@@ -2030,6 +2096,7 @@ function handle(event, action, value) {
     case 'ai': togglePanel('ai'); break;
     case 'translation': toggleTranslation(); break;
     case 'settings': togglePanel('settings'); break;
+    case 'open-settings': togglePanel('settings', true); break;
     case 'engines': togglePanel('engines'); break;
     case 'tools': openToolsMenu(); break;
     case 'bookmark-manage': togglePanel('bookmarks', true); break;
@@ -2205,6 +2272,9 @@ app.whenReady().then(() => {
   const savedFonts = loadFontSettings(path.join(app.getPath('userData'), 'font-settings.json'));
   fontSettings = savedFonts.settings;
   fontSettingsMessage = savedFonts.message;
+  const savedDownloads = loadDownloadSettings(path.join(app.getPath('userData'), 'download-settings.json'));
+  downloadSettings = savedDownloads.settings;
+  downloadSettingsMessage = savedDownloads.message;
   defaultBrowserService = createDefaultBrowser({
     execPath: process.execPath,
     appPath: app.isPackaged ? null : app.getAppPath(),
@@ -2363,9 +2433,14 @@ app.whenReady().then(() => {
     dialog, window, session: profile, downloadsPath: app.getPath('downloads'),
     file: path.join(app.getPath('userData'), 'downloads.json'),
     aria2Command,
+    downloadOptions: () => ({
+      directory: downloadSettings.directory || app.getPath('downloads'),
+      ask: downloadSettings.ask,
+    }),
     publish: rows => send('browser:downloads', rows),
   });
   ipcMain.handle('aria2:settings', aria2Settings);
+  ipcMain.handle('download:settings', manageDownloadSettings);
   ipcMain.handle('browser:state', event => trustShell(event) ? buildStateMessage(true) : null);
   ipcMain.on('browser:action', handle);
   ipcMain.on('page:reader', handleReaderEvent);

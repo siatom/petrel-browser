@@ -290,6 +290,20 @@ export interface Aria2State {
   error: string;
 }
 
+export interface DownloadSettingsState {
+  directory: string;
+  ask: boolean;
+  systemDirectory: string;
+  effectiveDirectory: string;
+  message: string;
+}
+
+export interface DownloadSettingsResult {
+  settings?: DownloadSettingsState;
+  canceled?: boolean;
+  error?: string;
+}
+
 export type BrowserStateUpdate = Partial<Omit<BrowserState, 'tabs'>> & {
   tabs?: TabState[];
   tabUpdates?: TabState[];
@@ -300,6 +314,7 @@ export interface BrowserBridge {
   manageAI(action: string, value?: unknown): Promise<{ settings?: AISettings | null; result?: string; error?: string }>;
   manageAbout(action: string, value?: unknown): Promise<{ state?: AboutState; error?: string }>;
   manageAria2(action: string, value?: unknown): Promise<{ state?: Aria2State; error?: string }>;
+  manageDownloadSettings(action: string, value?: unknown): Promise<DownloadSettingsResult>;
   act(action: string, value?: unknown): void;
   onState(callback: (state: BrowserStateUpdate) => void): void;
   initialState(): Promise<BrowserStateUpdate | null>;

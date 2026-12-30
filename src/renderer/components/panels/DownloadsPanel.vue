@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { act, downloads, state } from '../../store/browser';
+import { act, downloads, openSettings, state } from '../../store/browser';
 import { bridge } from '../../api/bridge';
 import type { Aria2State, DownloadRow } from '../../api/bridge';
 import DownloadFileIcon from './DownloadFileIcon.vue';
@@ -14,9 +14,6 @@ const query = ref('');
 const copiedId = ref('');
 const toast = ref('');
 const aria2 = ref<Aria2State | null>(null);
-const aria2Path = ref('');
-const aria2Open = ref(false);
-const aria2Message = ref('');
 const aria2Busy = ref(false);
 let toastTimer: number | undefined;
 let copiedTimer: number | undefined;
@@ -148,31 +145,22 @@ function onSearch(event: Event): void {
   query.value = (event.target as HTMLInputElement).value;
 }
 
-async function aria2Request(action: 'read' | 'check' | 'save', value?: string): Promise<void> {
+async function refreshAria2(action: 'read' | 'check'): Promise<void> {
   aria2Busy.value = true;
   try {
-    const result = await bridge.manageAria2(action, value);
-    if (result.state) {
-      aria2.value = result.state;
-      if (action === 'read' || (action === 'save' && !result.error)) aria2Path.value = result.state.custom;
-    }
-    aria2Message.value = result.error ?? '';
+    const result = await bridge.manageAria2(action);
+    if (result.state) aria2.value = result.state;
   } finally {
     aria2Busy.value = false;
   }
 }
 
 function checkAria2(): void {
-  void aria2Request('check', aria2Path.value);
+  void refreshAria2('check');
 }
 
-function saveAria2(): void {
-  void aria2Request('save', aria2Path.value);
-}
-
-function resetAria2(): void {
-  aria2Path.value = '';
-  void aria2Request('save', '');
+function openDownloadSettings(): void {
+  openSettings('downloads');
 }
 
 watch(panelOpen, open => {
@@ -181,8 +169,7 @@ watch(panelOpen, open => {
     return;
   }
   act('downloads-sync');
-  aria2Message.value = '';
-  void aria2Request('read');
+  void refreshAria2('read');
 }, { immediate: true });
 
 onBeforeUnmount(() => {
@@ -206,6 +193,9 @@ onBeforeUnmount(() => {
             @click="clearAll"
           >
             <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+          </button>
+          <button id="downloads-settings" class="icon" title="下载设置" aria-label="打开下载设置" @click="openDownloadSettings">
+            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg>
           </button>
           <button id="dismiss" class="icon" title="关闭下载面板" aria-label="关闭下载面板" @click="act('downloads')">
             <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
@@ -245,33 +235,7 @@ onBeforeUnmount(() => {
         >
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
         </button>
-        <button
-          type="button"
-          class="icon"
-          :title="aria2Open ? '收起 aria2c 路径设置' : '设置 aria2c 路径'"
-          aria-label="设置 aria2c 路径"
-          @click="aria2Open = !aria2Open"
-        >
-          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg>
-        </button>
       </div>
-      <form v-if="aria2Open" id="download-engine-form" class="download-controls" @submit.prevent="saveAria2">
-        <input
-          v-model="aria2Path"
-          type="text"
-          aria-label="aria2c 可执行文件路径"
-          placeholder="aria2c 可执行文件路径，留空使用 PATH 中的 aria2c"
-          autocomplete="off"
-          spellcheck="false"
-        >
-        <button type="submit" class="icon" title="保存路径" aria-label="保存 aria2c 路径" :disabled="aria2Busy">
-          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-        </button>
-        <button type="button" class="icon" title="恢复默认" aria-label="恢复默认 aria2c 路径" :disabled="aria2Busy" @click="resetAria2">
-          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
-        </button>
-      </form>
-      <p v-if="aria2Message" id="download-message" role="alert">{{ aria2Message }}</p>
 
       <p id="download-empty" :hidden="hasMatches">{{ emptyText }}</p>
       <div id="download-list" :hidden="!hasMatches">

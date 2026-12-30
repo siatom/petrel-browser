@@ -1,5 +1,5 @@
 const fs = require('node:fs/promises');
-const { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
@@ -205,7 +205,27 @@ function loadRows(file) {
   }
 }
 
-function createDownloads({ dialog, window, session, downloadsPath, file, aria2Command, publish }) {
+function safeFileName(value) {
+  const name = String(value || '').split(/[\\/]/).pop().replace(/\0/g, '').trim();
+  return name && name !== '.' && name !== '..' ? name : 'download';
+}
+
+function uniqueDestination(directory, name) {
+  try {
+    mkdirSync(directory, { recursive: true });
+  } catch {
+    return '';
+  }
+  const extension = path.extname(name);
+  const stem = extension ? name.slice(0, -extension.length) : name;
+  let candidate = path.join(directory, name);
+  for (let index = 1; existsSync(candidate) && index < 1000; index++) {
+    candidate = path.join(directory, stem + ' (' + index + ')' + extension);
+  }
+  return existsSync(candidate) ? '' : candidate;
+}
+
+function createDownloads({ dialog, window, session, downloadsPath, file, aria2Command, downloadOptions, publish }) {
   const downloads = new Map();
   for (const row of loadRows(file)) {
     downloads.set(row.id, {
@@ -269,10 +289,17 @@ function createDownloads({ dialog, window, session, downloadsPath, file, aria2Co
   });
 
   session.on('will-download', (event, item, contents) => {
-    const destination = dialog.showSaveDialogSync(window, {
-      title: '保存下载',
-      defaultPath: path.join(downloadsPath, path.basename(item.getFilename())),
-    });
+    const name = safeFileName(item.getFilename());
+    const { directory = '', ask = true } = downloadOptions?.() || {};
+    const baseDirectory = directory || downloadsPath;
+    let destination = '';
+    if (!ask) destination = uniqueDestination(baseDirectory, name);
+    if (!destination) {
+      destination = dialog.showSaveDialogSync(window, {
+        title: '保存下载',
+        defaultPath: path.join(ask ? baseDirectory : downloadsPath, name),
+      }) || '';
+    }
     if (!destination) {
       event.preventDefault();
       return;

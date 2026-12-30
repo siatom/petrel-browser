@@ -4,9 +4,9 @@
 
 <img src="assets/branding/petrel-icon.png" alt="Petrel" width="96">
 
-基于 Electron、Vue 3 和 TypeScript 的桌面浏览器，使用 Chromium 渲染网页，提供标签页、书签管理、下载管理、历史记录、密码管理和 AI 翻译功能。支持 Windows x64、macOS（x64 / arm64）和 Linux x64 安装包构建配置。
-
 </div>
+
+基于 Electron、Vue 3 和 TypeScript 的桌面浏览器，使用 Chromium 渲染网页，提供标签页、书签管理、下载管理、历史记录、密码管理和 AI 翻译功能。支持 Windows x64、macOS（x64 / arm64）和 Linux x64 安装包构建配置。
 
 ## 功能
 
@@ -17,7 +17,7 @@
 - 书签：文件夹管理、拖放排序、批量移动和删除、HTML 导入导出，以及书签栏显示设置。
 - 网站图标：同步缺失的 favicon，并将图标保存到本地书签。
 - 链接检查：检查所有目录中的书签，按正常、失效、待确认展示结果；确认后可一键清除失效链接。HTTP 404 和 410 归为失效，超时、访问受限和其他错误归为待确认。
-- 下载：显示进度、速度和连接数；支持通过 aria2c 下载，失败时回退到 Chromium 下载。
+- 下载：显示进度、速度和连接数；支持通过 aria2c 下载，失败时回退到 Chromium 下载。可在设置的“下载”分类中设置默认下载目录、是否每次下载前询问保存位置，以及 aria2c 可执行文件路径；下载面板右上角可直接跳转到该设置分类。
 - 历史记录：搜索、打开、删除记录，以及清空历史。
 - 密码：保存、查看和删除登录凭据，使用 Electron `safeStorage` 加密存储。
 - AI 翻译：配置模型提供商、API 地址、API Key 和模型，支持 OpenAI 兼容接口、Anthropic、Gemini 和 Ollama 协议，以及目标语言和译文配色设置。
@@ -46,7 +46,7 @@ pnpm start
 
 ### 下载加速
 
-如需使用多连接下载，请将 `aria2c` 加入 `PATH`，或通过环境变量 `PETREL_ARIA2C` 指定可执行文件路径。未配置时使用 Chromium 下载。aria2c 需要单独安装。
+如需使用多连接下载，请将 `aria2c` 加入 `PATH`，或通过环境变量 `PETREL_ARIA2C` 指定可执行文件路径，也可以在“设置 → 下载 → 下载引擎”中填写 aria2c 路径。未配置或不可用时使用 Chromium 下载。aria2c 需要单独安装。
 
 ### AI 与翻译配置
 
@@ -68,7 +68,7 @@ pnpm start
 | `petrel://passwords` | 密码管理 |
 | `petrel://ai` | AI 配置 |
 | `petrel://translation` | 翻译设置 |
-| `petrel://settings` | 外观与书签栏设置 |
+| `petrel://settings` | 设置（外观、字体、广告过滤、下载、默认浏览器） |
 
 ## 常用快捷键
 

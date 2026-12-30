@@ -20,4 +20,5 @@ contextBridge.exposeInMainWorld('browser', {
   manageAI: (action, value) => ipcRenderer.invoke('ai:settings', action, value),
   manageAbout: (action, value) => ipcRenderer.invoke('about:manage', action, value),
   manageAria2: (action, value) => ipcRenderer.invoke('aria2:settings', action, value),
+  manageDownloadSettings: (action, value) => ipcRenderer.invoke('download:settings', action, value),
 });
