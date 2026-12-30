@@ -11,6 +11,7 @@ import {
 export const state = reactive<BrowserState>({
   pageControls: { zoomFactor: 1, canZoomIn: false, canZoomOut: false, canResetZoom: false, fullScreen: false, devToolsOpen: false },
   theme: { mode: 'system', dark: false, message: '' },
+  font: { size: 16, standard: '', serif: '', sansSerif: '', monospace: '', math: '', message: '' },
   defaultBrowser: { supported: false, isDefault: false, registered: false, ready: false, message: '' },
   about: {
     version: '', githubUrl: 'https://github.com/siatom/petrel-browser', autoCheck: true, status: 'idle',

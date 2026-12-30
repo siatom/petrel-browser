@@ -8,6 +8,15 @@ export interface ThemeState {
   dark: boolean;
   message: string;
 }
+export interface FontState {
+  size: number;
+  standard: string;
+  serif: string;
+  sansSerif: string;
+  monospace: string;
+  math: string;
+  message: string;
+}
 
 export interface DefaultBrowserState {
   supported: boolean;
@@ -94,6 +103,7 @@ export interface BrowserState {
     devToolsOpen: boolean;
   };
   theme: ThemeState;
+  font: FontState;
   defaultBrowser: DefaultBrowserState;
   about: AboutState;
   tabs: TabState[];

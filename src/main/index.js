@@ -20,6 +20,7 @@ const { createToolsMenu } = require('./tools-menu');
 const { createSiteControls } = require('./site-controls');
 const { createFullscreenExit } = require('./fullscreen-exit');
 const { readerState, canReadPage } = require('./reader');
+const { defaultFontSettings, normalizeFontSettings, loadFontSettings, saveFontSettings, fontWebPreferences, cdpFontSizes, cdpFontFamilies } = require('./font-settings');
 const { ancestors, updateBookmarks, mergeBookmarks, syncBookmarkIcons, bookmarkIconOrigins, associateBookmarkIcons } = require('./bookmarks');
 const { bookmarkItems, openBookmarkPopup } = require('./bookmark-popup');
 const { httpUrl, address } = require('./address');
@@ -97,6 +98,9 @@ let fullscreenExit;
 let fullscreenWatcher;
 let addressSuggestions;
 let themeMessage = '';
+let fontSettings = defaultFontSettings();
+let fontSettingsMessage = '';
+const fontApplyQueues = new WeakMap();
 let defaultBrowserService;
 let defaultBrowserState = { supported: false, isDefault: false, registered: false, ready: false };
 let defaultBrowserMessage = '';
@@ -397,6 +401,7 @@ function aboutSnapshot() {
   const find = !panel && activeTab?.findOpen ? { query: activeTab.findQuery, ...activeTab.findResult } : null;
   const message = {
     theme: { mode: nativeTheme.themeSource, dark: nativeTheme.shouldUseDarkColors, message: themeMessage },
+    font: { ...fontSettings, message: fontSettingsMessage },
     active, panel, offer,
     bookmarkMessage, bookmarkRevision, bookmarkIconSyncing, bookmarkLinkCheck,
     bookmarkBarVisible: showBookmarkBar(), bookmarkBarMode, toolsOpen, historyRevision, historyMessage,
@@ -1127,6 +1132,47 @@ function setTheme(mode) {
   applyTheme();
 }
 
+function applyFontSettingsToPage(page) {
+  if (!page || page.isDestroyed()) return;
+  const previous = fontApplyQueues.get(page) ?? Promise.resolve();
+  const next = previous.catch(() => {}).then(async () => {
+    if (page.isDestroyed()) return;
+    try {
+      if (!page.debugger.isAttached()) page.debugger.attach('1.3');
+      await page.debugger.sendCommand('Page.setFontSizes', { fontSizes: cdpFontSizes(fontSettings) });
+      await page.debugger.sendCommand('Page.setFontFamilies', { fontFamilies: cdpFontFamilies(fontSettings) });
+    } catch {} finally {
+      if (!page.isDestroyed() && page.debugger.isAttached()) page.debugger.detach();
+    }
+    if (page.isDestroyed()) return;
+    try {
+      await page.executeJavaScript(
+        "document.documentElement.style.setProperty('--petrel-font-refresh', '1'); document.documentElement.style.removeProperty('--petrel-font-refresh'); void document.documentElement.offsetHeight;",
+        true,
+      );
+    } catch {}
+  });
+  fontApplyQueues.set(page, next);
+  return next;
+}
+
+function setFontSettings(value) {
+  if (!value || typeof value !== 'object') return;
+  const next = normalizeFontSettings({ ...fontSettings, ...value });
+  const file = path.join(app.getPath('userData'), 'font-settings.json');
+  try {
+    saveFontSettings(file, next);
+    fontSettingsMessage = '';
+  } catch {
+    fontSettingsMessage = '无法保存字体设置，请重试。';
+  }
+  fontSettings = next;
+  for (const { view } of tabs.values()) {
+    if (view) void applyFontSettingsToPage(view.webContents);
+  }
+  publish();
+}
+
 function buildThemeMenu() {
   return Menu.buildFromTemplate([
     ['system', '跟随系统'], ['light', '浅色'], ['dark', '深色'],
@@ -1539,6 +1585,7 @@ function ensureView(tab) {
     webPreferences: {
       session: tab.session,
       sandbox: true, preload: tab.incognito ? undefined : path.join(__dirname, '../preload/password.js'),
+      ...fontWebPreferences(fontSettings),
     },
   });
   view.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#1d2320' : '#f5f4ee');
@@ -1547,6 +1594,7 @@ function ensureView(tab) {
   const page = view.webContents;
   pageControls.observe(page);
   page.on('dom-ready', () => {
+    void applyFontSettingsToPage(page);
     void page.insertCSS([
       'html::-webkit-scrollbar, body::-webkit-scrollbar { width: 8px !important; height: 8px !important; }',
       'html::-webkit-scrollbar-track, body::-webkit-scrollbar-track { background: transparent; }',
@@ -1761,6 +1809,7 @@ function handle(event, action, value) {
       break;
     case 'theme-menu': popupMenu(buildThemeMenu(), value); break;
     case 'theme-set': setTheme(value); break;
+    case 'font-set': setFontSettings(value); break;
     case 'new': createTab(); break;
     case 'close': close(value); break;
     case 'select': select(value); break;
@@ -1975,6 +2024,9 @@ app.whenReady().then(() => {
     nativeTheme.themeSource = 'system';
     if (error.code !== 'ENOENT') themeMessage = '无法读取主题设置，请重新选择。';
   }
+  const savedFonts = loadFontSettings(path.join(app.getPath('userData'), 'font-settings.json'));
+  fontSettings = savedFonts.settings;
+  fontSettingsMessage = savedFonts.message;
   defaultBrowserService = createDefaultBrowser({
     execPath: process.execPath,
     appPath: app.isPackaged ? null : app.getAppPath(),
