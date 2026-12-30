@@ -13,7 +13,7 @@ const { clearBrowsingData } = require('./browsing-data');
 const { openHistory } = require('./history');
 const { openTranslation } = require('./translation');
 const { openAI } = require('./ai');
-const { menuItem } = require('./menu-icons');
+const { menuItem, menuIconDataUrl } = require('./menu-icons');
 const { createPageControls } = require('./page-controls');
 const { createAddressSuggestions } = require('./address-suggestions');
 const { createToolsMenu } = require('./tools-menu');
@@ -58,6 +58,10 @@ const closedTabs = [];
 const internalPages = new Map([
   ['passwords', '密码'], ['bookmarks', '书签'], ['ai', 'AI'], ['translation', '翻译'],
   ['history', '历史记录'], ['downloads', '下载'], ['settings', '设置'], ['engines', '搜索与AI引擎'],
+]);
+const internalPageIcons = new Map([
+  ['passwords', 'key-round'], ['bookmarks', 'bookmark'], ['ai', 'sparkles'], ['translation', 'languages'],
+  ['history', 'history'], ['downloads', 'download'], ['settings', 'settings-2'], ['engines', 'send'],
 ]);
 let window;
 let profile;
@@ -236,7 +240,7 @@ function publish() {
     return {
       id, incognito: tab.incognito, home: tab.home,
       title: internalPages.get(tab.panel) || page.getTitle() || (page.getURL() && page.getURL() !== 'about:blank' ? page.getURL() : tab.incognito ? '无痕标签页' : '新标签页'),
-      favicon: tab.panel || error ? undefined : tab.home ? '../assets/branding/petrel-icon.png' : tab.favicon,
+      favicon: tab.panel ? menuIconDataUrl(internalPageIcons.get(tab.panel)) : error ? undefined : tab.home ? '../assets/branding/petrel-icon.png' : tab.favicon,
       muted: page.isAudioMuted(),
       url: tabAddress(tab) || page.getURL(), loading: !tab.panel && page.isLoading(), error: tab.panel ? '' : error,
       back: page.navigationHistory.canGoBack(), forward: page.navigationHistory.canGoForward(),
