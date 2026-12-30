@@ -95,15 +95,6 @@ pnpm start
 ```bash
 pnpm typecheck
 pnpm build
-pnpm test:integration
-```
-
-集成测试使用真实 Electron 窗口、临时数据目录和本地辅助服务，部分测试需要桌面环境。
-
-E2E 测试单独运行：
-
-```bash
-pnpm test
 ```
 
 在 Windows 上构建 x64 NSIS 安装包：
@@ -123,8 +114,6 @@ src/main/           主进程、导航、数据存储和后台服务
 src/preload/        网页与界面通信桥接
 src/renderer/       Vue 界面和样式
 src/shared/         共享配置
-tests/integration/  集成测试
-tests/e2e/          E2E 测试
 ```
 
 浏览器会话、书签、历史记录和配置保存在 Electron 的 `userData` 目录中。构建产物、依赖和本地工作记录不纳入 Git。
