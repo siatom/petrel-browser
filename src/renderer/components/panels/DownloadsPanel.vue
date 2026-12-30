@@ -4,7 +4,6 @@ import { act, downloads, state } from '../../store/browser';
 import { bridge } from '../../api/bridge';
 import type { Aria2State, DownloadRow } from '../../api/bridge';
 import DownloadFileIcon from './DownloadFileIcon.vue';
-import petrelIcon from '../../../../assets/branding/petrel-icon.png';
 
 const statusLabels: Record<string, string> = {
   active: '下载中', paused: '已暂停', completed: '已完成', cancelled: '已取消', interrupted: '下载中断',
@@ -194,13 +193,27 @@ onBeforeUnmount(() => {
 
 <template>
   <section id="download-panel" :hidden="!panelOpen">
-    <div class="downloads-shell">
-    <header class="downloads-topbar">
-      <div class="downloads-title">
-        <img :src="petrelIcon" width="30" height="30" alt="" draggable="false">
-        <h1>下载内容</h1>
+    <div class="page-shell">
+      <div class="downloads-heading">
+        <h1>下载</h1>
+        <div class="download-actions-bar">
+          <button
+            id="downloads-clear"
+            class="icon"
+            title="清除已结束的下载记录，不删除已下载的文件"
+            aria-label="清除已结束的下载记录"
+            :disabled="!hasClearable"
+            @click="clearAll"
+          >
+            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+          </button>
+          <button id="dismiss" class="icon" title="关闭下载面板" aria-label="关闭下载面板" @click="act('downloads')">
+            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
       </div>
-      <label class="field downloads-search">
+
+      <label class="field download-search">
         <svg class="lucide-icon search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
         <input
           id="download-search"
@@ -213,181 +226,161 @@ onBeforeUnmount(() => {
           @input="onSearch"
         >
       </label>
-      <div class="downloads-toolbar">
-        <button id="downloads-clear" type="button" title="清除已结束的下载记录，不删除已下载的文件" :disabled="!hasClearable" @click="clearAll">全部清除</button>
-        <button id="dismiss" class="icon download-close" type="button" aria-label="关闭下载面板" title="关闭" @click="act('downloads')">
-          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+
+      <div id="download-engine" class="download-controls" :class="{ 'is-unavailable': aria2 && !aria2.available }">
+        <span class="download-engine-dot" :class="{ 'is-ok': aria2?.available, 'is-busy': aria2Busy }" aria-hidden="true"></span>
+        <span class="download-engine-label">下载引擎</span>
+        <span class="download-engine-detail">
+          <template v-if="!aria2">正在检查 aria2c…</template>
+          <template v-else-if="aria2.available">{{ aria2.version ? 'aria2c ' + aria2.version : 'aria2c 可用' }} · {{ aria2.resolved || aria2.command }}</template>
+          <template v-else>{{ aria2.error || 'aria2c 不可用' }} · {{ aria2.command }}</template>
+        </span>
+        <button
+          type="button"
+          class="icon"
+          title="检查 aria2c"
+          aria-label="检查 aria2c 是否可用"
+          :disabled="aria2Busy"
+          @click="checkAria2"
+        >
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+        </button>
+        <button
+          type="button"
+          class="icon"
+          :title="aria2Open ? '收起 aria2c 路径设置' : '设置 aria2c 路径'"
+          aria-label="设置 aria2c 路径"
+          @click="aria2Open = !aria2Open"
+        >
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg>
         </button>
       </div>
-    </header>
-
-    <div class="aria2-card" :class="{ 'is-unavailable': aria2 && !aria2.available }">
-      <div class="aria2-row">
-        <span class="aria2-dot" :class="{ 'is-ok': aria2?.available, 'is-busy': aria2Busy }" aria-hidden="true"></span>
-        <div class="aria2-info">
-          <strong>aria2c</strong>
-          <span class="aria2-detail">
-            <template v-if="!aria2">正在检查…</template>
-            <template v-else-if="aria2.available">{{ aria2.version ? '版本 ' + aria2.version : '可用' }} · {{ aria2.resolved || aria2.command }}</template>
-            <template v-else>{{ aria2.error || '不可用' }} · {{ aria2.command }}</template>
-          </span>
-        </div>
-        <div class="aria2-actions">
-          <button
-            type="button"
-            class="aria2-icon"
-            title="检查 aria2c"
-            aria-label="检查 aria2c 是否可用"
-            :disabled="aria2Busy"
-            @click="checkAria2"
-          >
-            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
-          </button>
-          <button
-            type="button"
-            class="aria2-icon"
-            :title="aria2Open ? '收起 aria2c 路径设置' : '设置 aria2c 路径'"
-            aria-label="设置 aria2c 路径"
-            @click="aria2Open = !aria2Open"
-          >
-            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg>
-          </button>
-        </div>
-      </div>
-      <form v-if="aria2Open" class="aria2-form" @submit.prevent="saveAria2">
-        <label class="aria2-field">
-          <input
-            v-model="aria2Path"
-            type="text"
-            aria-label="aria2c 可执行文件路径"
-            placeholder="aria2c 可执行文件路径，留空使用 PATH 中的 aria2c"
-            autocomplete="off"
-            spellcheck="false"
-          >
-        </label>
-        <button type="submit" class="aria2-icon" title="保存路径" aria-label="保存 aria2c 路径" :disabled="aria2Busy">
+      <form v-if="aria2Open" id="download-engine-form" class="download-controls" @submit.prevent="saveAria2">
+        <input
+          v-model="aria2Path"
+          type="text"
+          aria-label="aria2c 可执行文件路径"
+          placeholder="aria2c 可执行文件路径，留空使用 PATH 中的 aria2c"
+          autocomplete="off"
+          spellcheck="false"
+        >
+        <button type="submit" class="icon" title="保存路径" aria-label="保存 aria2c 路径" :disabled="aria2Busy">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
         </button>
-        <button type="button" class="aria2-icon" title="恢复默认" aria-label="恢复默认 aria2c 路径" :disabled="aria2Busy" @click="resetAria2">
+        <button type="button" class="icon" title="恢复默认" aria-label="恢复默认 aria2c 路径" :disabled="aria2Busy" @click="resetAria2">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
         </button>
       </form>
-      <p v-if="aria2Message" class="aria2-message" role="alert">{{ aria2Message }}</p>
-    </div>
+      <p v-if="aria2Message" id="download-message" role="alert">{{ aria2Message }}</p>
 
-    <div id="empty" class="download-empty" :hidden="hasMatches">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
-      <p>{{ emptyText }}</p>
-    </div>
+      <p id="download-empty" :hidden="hasMatches">{{ emptyText }}</p>
+      <div id="download-list" :hidden="!hasMatches">
+        <section v-for="group in groups" :key="group.key" class="download-group">
+          <h2 class="download-group-title">{{ group.label }}</h2>
+          <div class="download-group-list">
+            <article
+              v-for="row in group.rows"
+              :key="row.id"
+              class="download-row"
+              :class="{
+                'is-active': row.state === 'active',
+                'is-paused': row.state === 'paused',
+                'is-completed': row.state === 'completed' && !row.missing,
+                'is-missing': row.state === 'completed' && row.missing,
+                'is-cancelled': row.state === 'cancelled',
+                'is-interrupted': row.state === 'interrupted' || (row.state !== 'active' && row.state !== 'paused' && row.state !== 'completed' && row.state !== 'cancelled' && row.state !== 'interrupted'),
+              }"
+            >
+              <DownloadFileIcon :name="row.name" />
 
-    <div id="download-list" class="download-groups" :hidden="!hasMatches">
-      <section v-for="group in groups" :key="group.key" class="download-group">
-        <h2 class="download-group-title">{{ group.label }}</h2>
-        <div class="download-group-list">
-          <article
-            v-for="row in group.rows"
-            :key="row.id"
-            class="download-row"
-            :class="{
-              'is-active': row.state === 'active',
-              'is-paused': row.state === 'paused',
-              'is-completed': row.state === 'completed' && !row.missing,
-              'is-missing': row.state === 'completed' && row.missing,
-              'is-cancelled': row.state === 'cancelled',
-              'is-interrupted': row.state === 'interrupted' || (row.state !== 'active' && row.state !== 'paused' && row.state !== 'completed' && row.state !== 'cancelled' && row.state !== 'interrupted'),
-            }"
-          >
-            <DownloadFileIcon :name="row.name" />
+              <div class="download-main">
+                <div class="download-title-line">
+                  <button
+                    v-if="row.state === 'completed' && !row.missing"
+                    type="button"
+                    class="download-name-button"
+                    :title="'打开文件：' + row.name"
+                    @click="openRow(row)"
+                  >
+                    <strong class="download-name">{{ row.name }}</strong>
+                  </button>
+                  <strong v-else class="download-name">{{ row.name }}</strong>
+                  <span v-if="stateLabel(row)" class="download-state-label">{{ stateLabel(row) }}</span>
+                  <span v-if="row.engine" class="download-engine-tag" :data-engine="row.engine">{{ row.engine }}</span>
+                </div>
 
-            <div class="download-main">
-              <div class="download-title-line">
+                <template v-if="row.state === 'active' || row.state === 'paused'">
+                  <p v-if="row.state === 'active'" class="download-meta">{{ metadata(row) }}</p>
+                  <div class="download-metrics">
+                    <span>{{ amount(row) }}</span>
+                    <span v-if="row.state === 'active'" class="download-speed">{{ size(row.speed ?? 0) }}/s</span>
+                  </div>
+                  <progress v-if="percent(row) !== null" max="100" :value="percent(row) ?? undefined" :aria-label="row.name + '下载进度'"></progress>
+                  <progress v-else max="100" :aria-label="row.name + '下载进度'"></progress>
+                </template>
+                <p v-else class="download-meta">{{ metadata(row) }}</p>
+              </div>
+
+              <div class="download-actions">
+                <button
+                  v-if="row.url"
+                  type="button"
+                  class="icon"
+                  :class="{ 'is-copied': copiedId === row.id }"
+                  :title="copiedId === row.id ? '已复制下载链接' : '复制下载链接'"
+                  :aria-label="'复制下载链接：' + row.name"
+                  @click="copyLink(row)"
+                >
+                  <svg v-if="copiedId === row.id" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+                  <svg v-else class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                </button>
                 <button
                   v-if="row.state === 'completed' && !row.missing"
                   type="button"
-                  class="download-name-button"
-                  :title="'打开文件：' + row.name"
-                  @click="openRow(row)"
+                  class="icon"
+                  title="打开所在文件夹"
+                  :aria-label="'打开所在文件夹：' + row.name"
+                  @click="revealRow(row)"
                 >
-                  <strong class="download-name">{{ row.name }}</strong>
+                  <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
                 </button>
-                <strong v-else class="download-name">{{ row.name }}</strong>
-                <span v-if="stateLabel(row)" class="download-state-label">{{ stateLabel(row) }}</span>
-                <span v-if="row.engine" class="download-engine-tag" :data-engine="row.engine">{{ row.engine }}</span>
+                <button
+                  v-if="row.state === 'active'"
+                  type="button"
+                  class="icon"
+                  title="暂停下载"
+                  :aria-label="'暂停下载：' + row.name"
+                  @click="pauseRow(row)"
+                >
+                  <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg>
+                </button>
+                <button
+                  v-else-if="row.state === 'paused'"
+                  type="button"
+                  class="icon"
+                  title="继续下载"
+                  :aria-label="'继续下载：' + row.name"
+                  @click="resumeRow(row)"
+                >
+                  <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3l14 9-14 9z"/></svg>
+                </button>
+                <button
+                  type="button"
+                  class="icon download-remove"
+                  :title="row.state === 'active' || row.state === 'paused' ? '取消下载' : '移除记录'"
+                  :aria-label="(row.state === 'active' || row.state === 'paused' ? '取消下载：' : '移除记录：') + row.name"
+                  :data-download="row.id"
+                  @click="removeRow(row)"
+                >
+                  <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+                </button>
               </div>
+            </article>
+          </div>
+        </section>
+      </div>
 
-              <template v-if="row.state === 'active' || row.state === 'paused'">
-                <p v-if="row.state === 'active'" class="download-meta">{{ metadata(row) }}</p>
-                <div class="download-metrics">
-                  <span>{{ amount(row) }}</span>
-                  <span v-if="row.state === 'active'" class="download-speed">{{ size(row.speed ?? 0) }}/s</span>
-                </div>
-                <progress v-if="percent(row) !== null" max="100" :value="percent(row) ?? undefined" :aria-label="row.name + '下载进度'"></progress>
-                <progress v-else max="100" :aria-label="row.name + '下载进度'"></progress>
-              </template>
-              <p v-else class="download-meta">{{ metadata(row) }}</p>
-            </div>
-
-            <div class="download-actions">
-              <button
-                v-if="row.url"
-                type="button"
-                class="download-action"
-                :class="{ 'is-copied': copiedId === row.id }"
-                :title="copiedId === row.id ? '已复制下载链接' : '复制下载链接'"
-                :aria-label="'复制下载链接：' + row.name"
-                @click="copyLink(row)"
-              >
-                <svg v-if="copiedId === row.id" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-                <svg v-else class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-              </button>
-              <button
-                v-if="row.state === 'completed' && !row.missing"
-                type="button"
-                class="download-action"
-                :title="'打开所在文件夹'"
-                :aria-label="'打开所在文件夹：' + row.name"
-                @click="revealRow(row)"
-              >
-                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
-              </button>
-              <button
-                v-if="row.state === 'active'"
-                type="button"
-                class="download-action"
-                title="暂停下载"
-                :aria-label="'暂停下载：' + row.name"
-                @click="pauseRow(row)"
-              >
-                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg>
-              </button>
-              <button
-                v-else-if="row.state === 'paused'"
-                type="button"
-                class="download-action"
-                title="继续下载"
-                :aria-label="'继续下载：' + row.name"
-                @click="resumeRow(row)"
-              >
-                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3l14 9-14 9z"/></svg>
-              </button>
-              <button
-                type="button"
-                class="download-action download-remove"
-                :class="{ 'is-cancel': row.state === 'active' || row.state === 'paused' }"
-                :title="row.state === 'active' || row.state === 'paused' ? '取消下载' : '移除记录'"
-                :aria-label="(row.state === 'active' || row.state === 'paused' ? '取消下载：' : '移除记录：') + row.name"
-                :data-download="row.id"
-                @click="removeRow(row)"
-              >
-                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
-              </button>
-            </div>
-          </article>
-        </div>
-      </section>
-    </div>
-
-    <p id="download-toast" role="status" :hidden="!toast">{{ toast }}</p>
+      <p id="download-toast" role="status" :hidden="!toast">{{ toast }}</p>
     </div>
   </section>
 </template>
