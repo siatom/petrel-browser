@@ -1,5 +1,7 @@
 const { DatabaseSync } = require('node:sqlite');
 
+const recentSiteWindow = 30 * 24 * 60 * 60 * 1000;
+
 function openHistory(filename) {
   const database = new DatabaseSync(filename);
   database.exec(`
@@ -18,13 +20,22 @@ function openHistory(filename) {
     );
     CREATE INDEX IF NOT EXISTS visits_recent ON visits (visitedAt DESC, id DESC);
   `);
+  if (!database.prepare('PRAGMA table_info(visits)').all().some(column => column.name === 'visitCount')) {
+    database.exec('ALTER TABLE visits ADD COLUMN visitCount INTEGER NOT NULL DEFAULT 1');
+  }
 
   const record = database.prepare(`
-    INSERT INTO visits (url, title, visitedAt) VALUES (?, ?, ?)
-    ON CONFLICT(url) DO UPDATE SET visitedAt = excluded.visitedAt
+    INSERT INTO visits (url, title, visitedAt, visitCount) VALUES (?, ?, ?, 1)
+    ON CONFLICT(url) DO UPDATE SET
+      visitedAt = excluded.visitedAt,
+      visitCount = CASE WHEN visits.visitedAt >= ? THEN visits.visitCount + 1 ELSE 1 END
     RETURNING id
   `);
   const rename = database.prepare('UPDATE visits SET title = ? WHERE id = ? AND title <> ?');
+  const recentSites = database.prepare(`
+    SELECT url, title, visitedAt, visitCount FROM visits
+    WHERE visitedAt >= ? ORDER BY visitedAt DESC, id DESC LIMIT 500
+  `);
   const recent = database.prepare('SELECT * FROM visits ORDER BY visitedAt DESC, id DESC LIMIT ? OFFSET ?');
   const search = database.prepare(`
     SELECT * FROM visits
@@ -60,8 +71,42 @@ function openHistory(filename) {
       const result = dark ? saveDarkIcon.run(origin, favicon, favicon, visitId) : saveIcon.run(origin, favicon, visitId);
       if (result.changes) prune.run();
     },
-    visit: (url, time) => record.get(url, url, time).id,
+    visit: (url, time) => record.get(url, url, time, time - recentSiteWindow).id,
     title: (id, title) => rename.run(title, id, title).changes > 0,
+    topSites(limit, dark, now = Date.now()) {
+      const sites = new Map();
+      for (const row of recentSites.all(now - recentSiteWindow)) {
+        let origin;
+        let hostname;
+        try {
+          const parsed = new URL(row.url);
+          origin = parsed.origin;
+          hostname = parsed.hostname.replace(/^www\./i, '');
+        } catch {
+          continue;
+        }
+        const count = Math.max(1, row.visitCount || 1);
+        let site = sites.get(origin);
+        if (!site) {
+          site = { origin, hostname, score: 0, best: row, visitedAt: row.visitedAt };
+          sites.set(origin, site);
+        }
+        site.score += count;
+        if (row.visitedAt > site.visitedAt) site.visitedAt = row.visitedAt;
+        if (count > Math.max(1, site.best.visitCount || 1)) site.best = row;
+      }
+      return [...sites.values()]
+        .sort((a, b) => b.score - a.score || b.visitedAt - a.visitedAt)
+        .slice(0, limit)
+        .map(site => {
+          const title = site.best.title.replace(/\s+/g, ' ').trim();
+          return {
+            url: site.best.url,
+            title: title && title !== site.best.url && !/^https?:\/\//i.test(title) ? title : site.hostname,
+            favicon: icon.get(Number(dark), site.origin)?.favicon,
+          };
+        });
+    },
     list: (query, offset) => {
       const size = 50;
       const rows = query ? search.all(query, query, size + 1, offset) : recent.all(size + 1, offset);

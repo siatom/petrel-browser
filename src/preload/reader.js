@@ -5,6 +5,22 @@ if (process.isMainFrame && ['http:', 'https:'].includes(location.protocol)) {
   let view = null;
   let fontSize = 18;
   let theme = 'light';
+  let wide = false;
+  let fontKey = 'yahei';
+  let lineHeightKey = 'normal';
+
+  const FONT_OPTIONS = [
+    { id: 'yahei', label: '微软雅黑', stack: '"Microsoft YaHei", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", sans-serif' },
+    { id: 'songti', label: '宋体', stack: 'Georgia, "Noto Serif SC", "Songti SC", "SimSun", "Microsoft YaHei UI", serif' },
+    { id: 'heiti', label: '黑体', stack: '"SimHei", "Heiti SC", "STHeiti", "Noto Sans SC", "Microsoft YaHei", sans-serif' },
+    { id: 'kaiti', label: '楷体', stack: '"KaiTi", "STKaiti", "Kaiti SC", "Noto Serif SC", "Microsoft YaHei UI", serif' },
+    { id: 'fangsong', label: '仿宋', stack: '"FangSong", "STFangsong", "Noto Serif SC", "Microsoft YaHei UI", serif' },
+  ];
+  const LINE_HEIGHT_OPTIONS = [
+    { id: 'normal', label: '标准', value: 1.9, lines: [4, 9.3, 14.7, 20] },
+    { id: 'loose', label: '更宽', value: 2.3, lines: [4, 12, 20] },
+    { id: 'tight', label: '更紧', value: 1.55, lines: [4, 8, 12, 16, 20] },
+  ];
 
   const NOISE_SELECTOR = [
     'script', 'style', 'noscript', 'template', 'svg', 'canvas', 'iframe', 'object', 'embed',
@@ -91,9 +107,11 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
   --reader-focus: #9cc7a9; color-scheme: dark;
 }
 #petrel-reader-root *, #petrel-reader-root *::before, #petrel-reader-root *::after { box-sizing: border-box; }
+#petrel-reader-root { --reader-width: 720px; }
+#petrel-reader-root[data-reader-width="wide"] { --reader-width: 1040px; }
 #petrel-reader-root .petrel-reader-bar {
   position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 14px;
-  min-height: 52px; padding: 9px max(22px, calc((100% - 780px) / 2));
+  min-height: 52px; padding: 9px max(22px, calc((100% - var(--reader-width) - 60px) / 2));
   background: var(--reader-surface); border-bottom: 1px solid var(--reader-line);
   -webkit-backdrop-filter: blur(14px) saturate(1.2); backdrop-filter: blur(14px) saturate(1.2);
 }
@@ -102,7 +120,7 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
   font-size: 13px; font-weight: 650; letter-spacing: .02em;
 }
 #petrel-reader-root .petrel-reader-brand svg {
-  width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2;
+  width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2;
   stroke-linecap: round; stroke-linejoin: round;
 }
 #petrel-reader-root .petrel-reader-meta {
@@ -124,11 +142,35 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
 }
 #petrel-reader-root .petrel-reader-close { margin-left: 4px; color: var(--reader-text); }
 #petrel-reader-root .petrel-reader-close:hover { background: var(--reader-hover-strong); }
+#petrel-reader-root .petrel-reader-menu-wrap { position: relative; display: inline-flex; }
+#petrel-reader-root .petrel-reader-menu {
+  position: absolute; top: calc(100% + 7px); right: 0; z-index: 5; min-width: 164px; padding: 5px;
+  display: none; border: 1px solid var(--reader-line); border-radius: 10px; background: var(--reader-bg);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .16);
+}
+#petrel-reader-root .petrel-reader-menu-wrap.is-open .petrel-reader-menu { display: grid; gap: 2px; }
+#petrel-reader-root .petrel-reader-menu-option {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0;
+  border-radius: 7px; background: transparent; color: var(--reader-text); font-size: 14px;
+  line-height: 1.35; text-align: start; white-space: nowrap; cursor: pointer;
+}
+#petrel-reader-root .petrel-reader-menu-option:hover { background: var(--reader-hover); }
+#petrel-reader-root .petrel-reader-menu-option:focus-visible { outline: 2px solid var(--reader-focus); outline-offset: -2px; }
+#petrel-reader-root .petrel-reader-menu-option.is-selected { color: var(--reader-accent); font-weight: 600; }
+#petrel-reader-root .petrel-reader-menu-option .menu-icon {
+  width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+#petrel-reader-root .petrel-reader-menu-option .menu-check {
+  width: 17px; height: 17px; margin-left: auto; opacity: 0; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round;
+}
+#petrel-reader-root .petrel-reader-menu-option.is-selected .menu-check { opacity: 1; }
 #petrel-reader-root .petrel-reader-article {
-  width: min(720px, calc(100% - 48px)); margin: 0 auto; padding: 54px 0 110px;
+  width: min(var(--reader-width), calc(100% - 48px)); margin: 0 auto; padding: 54px 0 110px;
   color: var(--reader-text);
-  font-family: Georgia, "Noto Serif SC", "Songti SC", "Microsoft YaHei UI", serif;
-  font-size: var(--reader-font-size, 18px); line-height: 1.9; letter-spacing: .01em;
+  font-family: var(--reader-font, "Microsoft YaHei", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", sans-serif);
+  font-size: var(--reader-font-size, 18px); line-height: var(--reader-line-height, 1.9); letter-spacing: .01em;
   overflow-wrap: break-word; word-break: break-word;
 }
 #petrel-reader-root .petrel-reader-article .petrel-reader-title {
@@ -142,7 +184,7 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
 #petrel-reader-root .petrel-reader-article h4,
 #petrel-reader-root .petrel-reader-article h5,
 #petrel-reader-root .petrel-reader-article h6 {
-  margin: 1.75em 0 .65em; font-family: "Segoe UI", "Microsoft YaHei UI", "Noto Sans SC", sans-serif;
+  margin: 1.75em 0 .65em; font-family: var(--reader-font, "Segoe UI", "Microsoft YaHei UI", "Noto Sans SC", sans-serif);
   line-height: 1.35; font-weight: 700; letter-spacing: -.01em;
 }
 #petrel-reader-root .petrel-reader-article h1.petrel-reader-title + h1,
@@ -186,7 +228,7 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
 #petrel-reader-root .petrel-reader-article hr { height: 1px; margin: 2.2em 0; border: 0; background: var(--reader-line); }
 #petrel-reader-root .petrel-reader-article table {
   width: 100%; margin: 1.5em 0; border-collapse: collapse; font-size: .9em;
-  font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  font-family: var(--reader-font, "Segoe UI", "Microsoft YaHei UI", sans-serif);
 }
 #petrel-reader-root .petrel-reader-article th,
 #petrel-reader-root .petrel-reader-article td { padding: .55em .75em; border: 1px solid var(--reader-line); text-align: start; }
@@ -194,7 +236,7 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
 @media (max-width: 640px) {
   #petrel-reader-root .petrel-reader-bar { padding: 8px 14px; gap: 8px; }
   #petrel-reader-root .petrel-reader-brand span { display: none; }
-  #petrel-reader-root .petrel-reader-article { width: calc(100% - 32px); padding-top: 34px; }
+  #petrel-reader-root .petrel-reader-article { width: min(var(--reader-width), calc(100% - 32px)); padding-top: 34px; }
 }
 `;
 
@@ -482,10 +524,59 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
     return sheet;
   }
 
+  function closeReaderMenus(root) {
+    for (const wrap of root.querySelectorAll('.petrel-reader-menu-wrap')) wrap.classList.remove('is-open');
+    for (const button of root.querySelectorAll('[data-reader-action="font"], [data-reader-action="line-height"]')) {
+      button.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  function setMenuIcon(svg, lines) {
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    for (const y of lines) {
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', 'M4 ' + y + 'h16');
+      svg.appendChild(path);
+    }
+  }
+
+  function applyReaderLineHeight(root) {
+    const option = LINE_HEIGHT_OPTIONS.find(item => item.id === lineHeightKey) || LINE_HEIGHT_OPTIONS[0];
+    root.style.setProperty('--reader-line-height', String(option.value));
+    const button = root.querySelector('[data-reader-action="line-height"]');
+    if (button) {
+      button.title = '行距：' + option.label;
+      button.setAttribute('aria-label', '切换行距，当前为' + option.label);
+      const svg = button.querySelector('svg');
+      if (svg) setMenuIcon(svg, option.lines);
+    }
+    for (const item of root.querySelectorAll('.petrel-reader-line-option')) {
+      const selected = item.dataset.lineHeight === option.id;
+      item.classList.toggle('is-selected', selected);
+      item.setAttribute('aria-checked', String(selected));
+    }
+  }
+
+  function applyReaderFont(root) {
+    const font = FONT_OPTIONS.find(item => item.id === fontKey) || FONT_OPTIONS[0];
+    root.style.setProperty('--reader-font', font.stack);
+    const button = root.querySelector('[data-reader-action="font"]');
+    if (button) {
+      button.title = '字体：' + font.label;
+      button.setAttribute('aria-label', '切换字体，当前为' + font.label);
+    }
+    for (const option of root.querySelectorAll('.petrel-reader-font-option')) {
+      const selected = option.dataset.font === font.id;
+      option.classList.toggle('is-selected', selected);
+      option.setAttribute('aria-checked', String(selected));
+    }
+  }
+
   function createReaderRoot(extracted) {
     const root = document.createElement('div');
     root.id = 'petrel-reader-root';
     root.dataset.readerTheme = theme;
+    root.dataset.readerWidth = wide ? 'wide' : 'standard';
     root.style.setProperty('--reader-font-size', fontSize + 'px');
     root.innerHTML = `
       <div class="petrel-reader-bar">
@@ -495,11 +586,26 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
         </div>
         <div class="petrel-reader-meta"></div>
         <div class="petrel-reader-actions">
+          <span class="petrel-reader-font-wrap petrel-reader-menu-wrap">
+            <button type="button" class="petrel-reader-btn" data-reader-action="font" title="字体：微软雅黑" aria-label="切换字体，当前为微软雅黑" aria-haspopup="menu" aria-expanded="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg>
+            </button>
+            <div class="petrel-reader-font-menu petrel-reader-menu" role="menu" aria-label="阅读字体"></div>
+          </span>
           <button type="button" class="petrel-reader-btn" data-reader-action="smaller" title="减小字号" aria-label="减小字号">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2.5 17 4-10 4 10"/><path d="M4 13.5h5"/><path d="M14 12h7"/></svg>
           </button>
           <button type="button" class="petrel-reader-btn" data-reader-action="larger" title="增大字号" aria-label="增大字号">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2.5 17 4-10 4 10"/><path d="M4 13.5h5"/><path d="M17.5 8v8"/><path d="M13.5 12h8"/></svg>
+          </button>
+          <span class="petrel-reader-line-wrap petrel-reader-menu-wrap">
+            <button type="button" class="petrel-reader-btn" data-reader-action="line-height" title="行距：标准" aria-label="切换行距，当前为标准" aria-haspopup="menu" aria-expanded="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16"/><path d="M4 9.3h16"/><path d="M4 14.7h16"/><path d="M4 20h16"/></svg>
+            </button>
+            <div class="petrel-reader-line-menu petrel-reader-menu" role="menu" aria-label="阅读行距"></div>
+          </span>
+          <button type="button" class="petrel-reader-btn" data-reader-action="width" title="切换到宽版" aria-label="切换到宽版">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v14"/><path d="M21 5v14"/><path d="M7 12h10"/><path d="m9 10-2 2 2 2"/><path d="m15 10 2 2-2 2"/></svg>
           </button>
           <button type="button" class="petrel-reader-btn" data-reader-action="theme" title="切换配色" aria-label="切换配色">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/></svg>
@@ -521,6 +627,79 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
     }
     article.appendChild(extracted.fragment);
     root.appendChild(article);
+    function menuCheck() {
+      const check = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      check.setAttribute('class', 'menu-check');
+      check.setAttribute('viewBox', '0 0 24 24');
+      check.setAttribute('aria-hidden', 'true');
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', 'm5 12 4 4L19 6');
+      check.appendChild(path);
+      return check;
+    }
+    const fontMenu = root.querySelector('.petrel-reader-font-menu');
+    for (const option of FONT_OPTIONS) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'petrel-reader-font-option petrel-reader-menu-option';
+      button.dataset.font = option.id;
+      button.setAttribute('role', 'menuitemradio');
+      button.style.fontFamily = option.stack;
+      const label = document.createElement('span');
+      label.textContent = option.label;
+      button.appendChild(label);
+      button.appendChild(menuCheck());
+      button.addEventListener('click', () => {
+        fontKey = option.id;
+        applyReaderFont(root);
+        closeReaderMenus(root);
+      });
+      fontMenu.appendChild(button);
+    }
+    const lineMenu = root.querySelector('.petrel-reader-line-menu');
+    for (const option of LINE_HEIGHT_OPTIONS) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'petrel-reader-line-option petrel-reader-menu-option';
+      button.dataset.lineHeight = option.id;
+      button.setAttribute('role', 'menuitemradio');
+      const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      icon.setAttribute('class', 'menu-icon');
+      icon.setAttribute('viewBox', '0 0 24 24');
+      icon.setAttribute('aria-hidden', 'true');
+      setMenuIcon(icon, option.lines);
+      button.appendChild(icon);
+      const label = document.createElement('span');
+      label.textContent = option.label;
+      button.appendChild(label);
+      button.appendChild(menuCheck());
+      button.addEventListener('click', () => {
+        lineHeightKey = option.id;
+        applyReaderLineHeight(root);
+        closeReaderMenus(root);
+      });
+      lineMenu.appendChild(button);
+    }
+    function bindMenu(toggle, menu) {
+      toggle.addEventListener('click', () => {
+        const wrap = toggle.closest('.petrel-reader-menu-wrap');
+        const open = !wrap.classList.contains('is-open');
+        closeReaderMenus(root);
+        if (!open) return;
+        wrap.classList.add('is-open');
+        toggle.setAttribute('aria-expanded', 'true');
+        menu.querySelector('.is-selected')?.focus();
+      });
+    }
+    const fontToggle = root.querySelector('[data-reader-action="font"]');
+    const lineToggle = root.querySelector('[data-reader-action="line-height"]');
+    bindMenu(fontToggle, fontMenu);
+    bindMenu(lineToggle, lineMenu);
+    root.addEventListener('click', event => {
+      if (!event.target.closest?.('.petrel-reader-menu-wrap')) closeReaderMenus(root);
+    });
+    applyReaderFont(root);
+    applyReaderLineHeight(root);
     root.querySelector('[data-reader-action="smaller"]').addEventListener('click', () => {
       fontSize = Math.max(15, fontSize - 1);
       root.style.setProperty('--reader-font-size', fontSize + 'px');
@@ -533,6 +712,14 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
       const order = ['light', 'sepia', 'green', 'dark'];
       theme = order[(order.indexOf(theme) + 1) % order.length];
       root.dataset.readerTheme = theme;
+    });
+    root.querySelector('[data-reader-action="width"]').addEventListener('click', event => {
+      wide = !wide;
+      root.dataset.readerWidth = wide ? 'wide' : 'standard';
+      const label = wide ? '切换到标准宽度' : '切换到宽版';
+      const button = event.currentTarget;
+      button.title = label;
+      button.setAttribute('aria-label', label);
     });
     root.querySelector('[data-reader-action="close"]').addEventListener('click', () => {
       closeReader(true);

@@ -227,7 +227,7 @@ function openRow(id: number): void {
 
 <template>
   <section id="history-panel" :hidden="!panelOpen">
-    <div class="history-shell">
+    <div class="page-shell">
     <header class="history-topbar">
       <div class="history-title">
         <span class="history-title-icon" aria-hidden="true">

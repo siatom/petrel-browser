@@ -142,6 +142,7 @@ onBeforeUnmount(() => window.removeEventListener('blur', onWindowBlur));
 
 <template>
   <section id="password-panel" :hidden="!panelOpen">
+    <div class="page-shell">
     <div class="downloads-heading">
       <h1>密码</h1>
       <div class="bookmark-actions">
@@ -186,6 +187,7 @@ onBeforeUnmount(() => window.removeEventListener('blur', onWindowBlur));
         <button type="button" @click="edit(entry)">编辑</button>
         <button type="button" @click="remove(entry)">删除</button>
       </article>
+    </div>
     </div>
   </section>
 </template>

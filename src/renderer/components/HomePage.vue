@@ -1,19 +1,22 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import { engine, placeholder } from '../store/engine';
+import { activeEngine, defaultGoogleTemplate, engineSpecOf, placeholder } from '../store/engine';
 import { act, activeTab, focusAddressInput, state, tabUrl } from '../store/browser';
-import petrelIcon from '../../../assets/branding/petrel-icon-v2.png';
+import type { TopSite } from '../api/bridge';
+import petrelIcon from '../../../assets/branding/petrel-icon.png';
 
 const queryRef = ref<HTMLInputElement>();
 let composing = false;
 const tab = computed(() => activeTab());
 const homeHidden = computed(() => Boolean(state.panel) || Boolean(tabUrl(tab.value) || tab.value?.loading));
-const shortcuts = [
-  { url: 'https://www.wikipedia.org/', label: '维基百科', badge: 'W' },
-  { url: 'https://github.com/', label: 'GitHub', badge: 'GH' },
-  { url: 'https://www.bing.com/', label: 'Bing', badge: 'B' },
-];
 
+function siteBadge(site: TopSite): string {
+  try {
+    return new URL(site.url).hostname.replace(/^www\./i, '').charAt(0).toUpperCase();
+  } catch {
+    return site.title.charAt(0).toUpperCase();
+  }
+}
 function focusQuery(): void {
   if (!homeHidden.value) queryRef.value?.focus();
 }
@@ -49,7 +52,9 @@ function onEnter(event: KeyboardEvent): void {
 function submit(): void {
   const input = queryRef.value;
   if (!input || composing || !input.value.trim()) return;
-  act('navigate', engine.value === 'Google' ? input.value : { input: input.value, engine: engine.value });
+  const current = activeEngine.value;
+  act('navigate', current.id === 'google' && current.template === defaultGoogleTemplate
+    ? input.value : { input: input.value, engine: engineSpecOf(current) });
   input.value = '';
   input.blur();
 }
@@ -70,9 +75,16 @@ function submit(): void {
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
         </button>
       </form>
-      <div class="shortcuts">
-        <button v-for="shortcut in shortcuts" :key="shortcut.url" :data-url="shortcut.url" @click="act('navigate', shortcut.url)">
-          <b>{{ shortcut.badge }}</b>{{ shortcut.label }}
+      <div v-if="state.topSites.length" class="shortcuts">
+        <button
+          v-for="site in state.topSites"
+          :key="site.url"
+          :title="site.title + '\n' + site.url"
+          @click="act('navigate', site.url)"
+        >
+          <img v-if="site.favicon" :src="site.favicon" width="20" height="20" alt="" draggable="false">
+          <b v-else aria-hidden="true">{{ siteBadge(site) }}</b>
+          <span>{{ site.title }}</span>
         </button>
       </div>
     </div>

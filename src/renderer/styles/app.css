@@ -1,5 +1,12 @@
 @import './base.css';
-#translation-panel, #ai-panel { height: 100%; overflow: auto; width: min(760px, calc(100% - 70px)); margin: auto; padding: 36px 0; }
+#translation-panel, #ai-panel, #password-panel, #download-panel, #settings-panel, #bookmark-panel, #history-panel, #engines-panel {
+  height: 100%;
+  width: 100%;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.page-shell { width: min(720px, calc(100% - 70px)); margin: 0 auto; padding: 36px 0 56px; }
 .translation-intro { color: var(--muted); font-size: 14px; margin: 6px 0 24px; line-height: 1.8; }
 #translation-form, #ai-form { display: grid; gap: 18px; padding-bottom: 24px; }
 .translation-card { min-width: 0; margin: 0; padding: 22px 24px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
@@ -144,7 +151,7 @@ main { flex: 1; min-height: 0; }
 .home-content { width: min(510px, calc(100vw - 90px)); text-align: center; transform: translateY(-24px); }
 h1 { margin: 0; }
 .home-content h1 { display: flex; align-items: center; justify-content: center; gap: 10px; font: 500 62px/1 Georgia, serif; letter-spacing: -3px; }
-.home-content h1 img { background: #fcfbf5; border-radius: 50%; }
+.home-content h1 img { display: block; flex: none; }
 .home-slogan { margin: 10px 0 30px; color: var(--muted); font-size: 14px; line-height: 22px; letter-spacing: .16em; text-indent: .16em; }
 @media (max-height: 550px) {
   .home-content { transform: translateY(-14px); }
@@ -155,14 +162,16 @@ h1 { margin: 0; }
 .home-search { height: 53px; padding: 0 13px 0 18px; background: var(--surface); border: 1px solid var(--home-line); box-shadow: 0 8px 24px var(--shadow); }
 .home-search input { font-size: 15px; }
 .home-search button { font-size: 16px; width: 29px; height: 28px; color: var(--green); background: var(--home-button); border-radius: 6px; }
-.shortcuts { display: flex; justify-content: center; gap: 12px; margin-top: 21px; }
-.shortcuts button { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 7px 10px; border: 1px solid var(--line); background: var(--home-glow); border-radius: 7px; font-size: 12px; }
-.shortcuts button:hover { border-color: var(--shortcut-border); }
-.shortcuts b { display: grid; place-items: center; width: 20px; height: 20px; background: var(--shortcut-icon); color: var(--green); border-radius: 5px; font-size: 10px; }
+.shortcuts { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 21px; }
+.shortcuts button { display: flex; align-items: center; justify-content: center; gap: 7px; max-width: 165px; padding: 6px 12px 6px 8px; border: 1px solid var(--line); background: var(--home-glow); border-radius: 9px; font-size: 12px; transition: border-color .15s, background .15s; }
+.shortcuts button:hover { border-color: var(--shortcut-border); background: var(--hover); }
+.shortcuts img, .shortcuts b { flex: none; width: 20px; height: 20px; border-radius: 5px; }
+.shortcuts img { object-fit: contain; }
+.shortcuts b { display: grid; place-items: center; background: var(--shortcut-icon); color: var(--green); font-size: 10px; }
+.shortcuts span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-footer { position: absolute; bottom: 20px; font-size: 11px; color: var(--muted); }
 kbd { border: 1px solid var(--kbd); padding: 2px 4px; border-radius: 4px; }
 .home-footer span { margin-left: 5px; }
-#bookmark-panel { height: 100%; overflow: auto; width: min(760px, calc(100% - 70px)); margin: auto; padding: 44px 0; }
 #download-panel {
   --dl-accent: light-dark(#2f6fed, #8ab4ff);
   --dl-accent-hover: light-dark(#1f56cb, #aecbff);
@@ -176,11 +185,9 @@ kbd { border: 1px solid var(--kbd); padding: 2px 4px; border-radius: 4px; }
   --dl-missing-border: light-dark(#e3e3e3, #334038);
   --dl-missing-shadow: 0 1px 2px light-dark(rgba(24, 32, 26, .03), rgba(0, 0, 0, .18));
   --dl-track: light-dark(#e6e9f0, #38463d);
-  height: 100%;
-  overflow: auto;
-  padding: 28px 40px 64px;
   color: var(--text);
 }
+.downloads-shell { padding: 28px 40px 64px; }
 .downloads-topbar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(240px, 640px) minmax(0, 1fr);
@@ -305,7 +312,7 @@ kbd { border: 1px solid var(--kbd); padding: 2px 4px; border-radius: 4px; }
   pointer-events: none;
 }
 @media (max-width: 860px) {
-  #download-panel { padding: 22px 20px 48px; }
+  .downloads-shell { padding: 22px 20px 48px; }
   .downloads-topbar { grid-template-columns: minmax(0, 1fr) auto; row-gap: 14px; gap: 14px; }
   .downloads-search { grid-column: 1 / -1; grid-row: 2; }
   .downloads-toolbar { grid-column: 2; grid-row: 1; }
@@ -342,7 +349,6 @@ kbd { border: 1px solid var(--kbd); padding: 2px 4px; border-radius: 4px; }
 #password-accept, #password-dismiss { padding: 6px 12px; border-radius: 6px; }
 #password-accept { background: var(--primary); color: white; }
 #password-dismiss:hover { background: var(--offer-hover); }
-#password-panel { height: 100%; overflow: auto; width: min(760px, calc(100% - 70px)); margin: auto; padding: 44px 0; }
 #password-form { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 #password-form label { display: grid; gap: 5px; font-size: 13px; }
 #password-form input, .password-row input { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
@@ -350,14 +356,6 @@ kbd { border: 1px solid var(--kbd); padding: 2px 4px; border-radius: 4px; }
 .password-row strong { display: block; overflow-wrap: anywhere; font-size: 14px; }
 #history-panel {
   --history-accent-soft: light-dark(rgba(46, 85, 65, .08), rgba(162, 201, 174, .13));
-  height: 100%;
-  width: 100%;
-  overflow: auto;
-}
-.history-shell {
-  width: min(720px, calc(100% - 70px));
-  margin: 0 auto;
-  padding: 36px 0 56px;
 }
 .history-topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 .history-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
@@ -450,7 +448,7 @@ kbd { border: 1px solid var(--kbd); padding: 2px 4px; border-radius: 4px; }
 #history-more:not(:disabled):hover { background: var(--hover); color: var(--text); border-color: var(--focus); }
 #history-more .lucide-icon { width: 18px; height: 18px; }
 @media (max-width: 640px) {
-  .history-shell { width: calc(100% - 32px); padding: 24px 0 40px; }
+  .page-shell { width: calc(100% - 32px); padding: 24px 0 40px; }
   .history-row time { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {

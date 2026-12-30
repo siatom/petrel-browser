@@ -10,7 +10,8 @@
     "src/preload/**/*",
     "src/renderer/bookmark-popup/**/*",
     "src/renderer/styles/base.css",
-    "assets/branding/petrel-icon-v2.png",
+    "assets/branding/petrel-icon.png",
+    "assets/branding/petrel.ico",
     "assets/icons/**/*",
     "assets/menu/**/*",
     "package.json"

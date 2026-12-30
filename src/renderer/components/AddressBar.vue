@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import { engine, groups, icons, isChat, placeholder } from '../store/engine';
+import { activeEngine, defaultGoogleTemplate, engine, engineSpec, engineSpecOf, groups, isChat, placeholder } from '../store/engine';
 import { bridge, type AddressSuggestion } from '../api/bridge';
 import { act, activeTab, state } from '../store/browser';
 import { onAddressInput, onFocus } from '../store/browser';
@@ -18,7 +18,7 @@ let previousAddress = '';
 const tab = computed(() => activeTab());
 const url = computed(() => tab.value?.error || (tab.value?.url === 'about:blank' ? '' : tab.value?.url) || '');
 const blank = computed(() => Boolean(tab.value && !state.panel && !url.value && !tab.value.loading));
-const currentEngine = computed(() => blank.value ? engine.value : 'Google');
+const suggestionEngine = computed(() => blank.value ? engineSpec.value : 'Google');
 function changeEngine(): void {
   closeSuggestions();
   inputRef.value?.focus();
@@ -97,7 +97,7 @@ async function suggest(query: string): Promise<void> {
   }
   const rect = form.getBoundingClientRect();
   try {
-    const result = await bridge.suggestAddress({ query, engine: currentEngine.value, bounds: { x: rect.left, y: rect.bottom, width: rect.width } });
+    const result = await bridge.suggestAddress({ query, engine: suggestionEngine.value, bounds: { x: rect.left, y: rect.bottom, width: rect.width } });
     if (token !== request || !focused.value || composing) return;
     suggestions.value = result.rows;
     selected.value = query.trim() && result.rows.length ? 0 : -1;
@@ -169,7 +169,9 @@ function submit(): void {
   closeSuggestions();
   previousAddress = target;
   input.value = target;
-  act('navigate', currentEngine.value === 'Google' ? target : { input: target, engine: currentEngine.value });
+  const current = blank.value ? activeEngine.value : undefined;
+  act('navigate', !current || (current.id === 'google' && current.template === defaultGoogleTemplate)
+    ? target : { input: target, engine: engineSpecOf(current) });
   input.blur();
 }
 
@@ -181,11 +183,11 @@ function restore(): void {
 <template>
   <form id="address-form" class="field" @submit.prevent="submit">
     <label v-if="blank" class="engine-picker" @pointerdown="closeSuggestions">
-      <img :src="icons[engine]" width="16" height="16" alt="" draggable="false">
+      <img :src="activeEngine.icon" width="16" height="16" alt="" draggable="false">
       <select id="engine" v-model="engine" :title="'切换引擎 · ' + engine" :aria-label="'切换引擎，当前为 ' + engine" @change="changeEngine">
-        <optgroup v-for="{ label, items } in groups" :key="label" :label="label">
-          <option v-for="name in items" :key="name" :value="name" :style="{ '--engine-icon': 'url(' + icons[name] + ')' }">
-            {{ name }}
+        <optgroup v-for="group in groups" :key="group.label" :label="group.label">
+          <option v-for="item in group.items" :key="item.id" :value="item.name" :style="{ '--engine-icon': 'url(' + item.icon + ')' }">
+            {{ item.name }}
           </option>
         </optgroup>
       </select>

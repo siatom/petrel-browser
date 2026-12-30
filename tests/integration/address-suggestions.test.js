@@ -248,24 +248,80 @@ async function run() {
       getComputedStyle(document.querySelector('#engine option:checked'), '::before').backgroundImage
         === 'url("' + document.querySelector('.engine-picker > img').src + '")'
     `), true);
-    assert.deepEqual(submitted[2], { engine: 'DeepSeek', input: '中文问题 & 1' });
+    assert.deepEqual(submitted[2], {
+      engine: {
+        id: 'deepseek', name: 'DeepSeek', kind: 'ai',
+        template: 'https://chat.deepseek.com/?autosend=1&q={query}',
+      },
+      input: '中文问题 & 1',
+    });
     assert.equal(popup.isVisible(), false);
     const evaluate = script => owner.webContents.executeJavaScript(script);
-    owner.webContents.send('browser:state', { panel: 'settings' });
+    owner.webContents.send('browser:state', { panel: 'engines' });
     await until(() => evaluate('document.querySelector("#engine-settings").getClientRects().length > 0'));
-    await evaluate(`
+    await evaluate(`{
+      const source = document.querySelector('[aria-label="拖动排序 Bing"]');
+      const target = source.closest('.engine-row').previousElementSibling;
+      const data = new DataTransfer();
+      const fire = (type, extra = {}) => target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data, ...extra }));
+      source.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: data }));
+      const rect = target.getBoundingClientRect();
+      fire('dragover', { clientY: rect.top });
+      fire('drop', { clientY: rect.top });
+      source.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: data }));
       document.querySelector('[aria-label="默认引擎 Bing"]').click();
-      document.querySelector('[aria-label="上移Bing"]').click();
       document.querySelector('[aria-label="隐藏DeepSeek"]').click();
-    `);
+    }`);
     assert.equal(await evaluate(`document.querySelector('[aria-label="隐藏Bing"]').disabled`), true);
     await owner.loadFile(path.resolve(__dirname, '../../dist/renderer/index.html'));
     owner.webContents.send('browser:state', { active: 3, panel: null, tabs: [{ id: 3, url: 'about:blank', home: true }] });
     await until(() => evaluate('document.querySelector("#engine")?.value === "Bing"'));
     assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("#engine option"), item => item.value)'),
       ['Bing', 'Google', 'ChatGPT', '豆包']);
-    await evaluate('document.querySelector("#engine-settings header button").click()');
+    await evaluate('document.querySelector("#engine-reset").click()');
     await until(() => evaluate('document.querySelector("#engine").value === "Google" && document.querySelector("#engine").length === 5'));
+    await evaluate('document.querySelector("#engine-add").click()');
+    await until(() => evaluate('Boolean(document.querySelector("#engine-form"))'));
+    await evaluate(`{
+      const form = document.querySelector('#engine-form');
+      const [name, template] = form.querySelectorAll('input');
+      name.value = 'Example';
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+      template.value = 'https://example.com/search?q={query}';
+      template.dispatchEvent(new Event('input', { bubbles: true }));
+      form.requestSubmit();
+    }`);
+    await until(() => evaluate('Boolean(document.querySelector(\'[aria-label="编辑 Example"]\'))'));
+    await evaluate('document.querySelector(\'[aria-label="编辑 Example"]\').click()');
+    await until(() => evaluate('Boolean(document.querySelector("#engine-form"))'));
+    await evaluate(`{
+      const form = document.querySelector('#engine-form');
+      const [, template] = form.querySelectorAll('input');
+      template.value = 'https://example.com/find?term={query}';
+      template.dispatchEvent(new Event('input', { bubbles: true }));
+      form.requestSubmit();
+    }`);
+    await until(() => evaluate('!document.querySelector("#engine-form")'));
+    assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("#engine option"), item => item.value)'),
+      ['Google', 'Bing', 'Example', 'ChatGPT', 'DeepSeek', '豆包']);
+    await evaluate(`{
+      const select = document.querySelector('#engine');
+      select.value = 'Example';
+      select.dispatchEvent(new Event('change'));
+      const input = document.querySelector('#address');
+      input.focus();
+      input.value = 'weather';
+      input.form.requestSubmit();
+    }`);
+    await until(() => submitted.length === 4);
+    assert.deepEqual(submitted[3], {
+      engine: {
+        id: (await evaluate('JSON.parse(localStorage.getItem("petrel.enginePreferences")).engines.find(item => item.name === "Example").id')),
+        name: 'Example', kind: 'search',
+        template: 'https://example.com/find?term={query}',
+      },
+      input: 'weather',
+    });
     const measureTabs = async count => {
       const tabs = Array.from({ length: count }, (_, i) => ({ id: i + 1, title: '标签页 ' + (i + 1), url: 'about:blank', home: true }));
       owner.webContents.send('browser:state', { active: count, tabs });

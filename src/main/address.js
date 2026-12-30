@@ -19,6 +19,9 @@ function address(value, engine) {
     const host = httpUrl(protocol + input);
     if (host) return host;
   }
+  if (engine && typeof engine === 'object' && typeof engine.template === 'string' && /^https?:\/\//i.test(engine.template)) {
+    return engine.template.split('{query}').join(query);
+  }
   if (engine === 'ChatGPT') return 'https://chatgpt.com/?q=' + query;
   if (engine === 'DeepSeek') return 'https://chat.deepseek.com/?autosend=1&q=' + query;
   if (engine === '豆包') return 'https://www.doubao.com/chat/';

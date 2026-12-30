@@ -76,6 +76,7 @@ async function submit(): Promise<void> {
 
 <template>
   <section id="translation-panel" :hidden="!panelOpen">
+    <div class="page-shell">
     <div class="downloads-heading">
       <h1>翻译</h1>
       <button
@@ -120,5 +121,6 @@ async function submit(): Promise<void> {
       </div>
       <p id="translation-status" role="status">{{ statusText }}</p>
     </form>
+    </div>
   </section>
 </template>

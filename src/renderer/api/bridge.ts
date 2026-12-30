@@ -58,6 +58,12 @@ export interface PasswordOfferState {
   username: string;
 }
 
+export interface TopSite {
+  url: string;
+  title: string;
+  favicon?: string;
+}
+
 export interface BrowserState {
   bookmarkLinkCheck: {
     checking: boolean;
@@ -84,6 +90,7 @@ export interface BrowserState {
   bookmarkIconSyncing: boolean;
   offer: PasswordOfferState | null;
   favicons: { url: string; favicon: string }[];
+  topSites: TopSite[];
   bookmarkBarVisible: boolean;
   bookmarkBarMode: BookmarkBarMode;
   toolsOpen: boolean;
@@ -163,6 +170,13 @@ export interface AddressSuggestion {
   url: string;
 }
 
+export interface EnginePayload {
+  id: string;
+  name: string;
+  kind: 'search' | 'ai';
+  template: string;
+}
+
 export interface AddressSuggestionState {
   query: string;
   rows: AddressSuggestion[];
@@ -193,7 +207,7 @@ export interface BrowserBridge {
   managePassword(action: string, value?: unknown): Promise<PasswordResult>;
   clearBrowsingData(selection: string[], minutes: number): Promise<ActionError>;
   manageHistory(action: string, value?: unknown): Promise<HistoryPage & ActionError>;
-  suggestAddress(value: { engine: string; query: string; bounds: { x: number; y: number; width: number } }): Promise<{ rows: AddressSuggestion[] }>;
+  suggestAddress(value: { engine: string | EnginePayload; query: string; bounds: { x: number; y: number; width: number } }): Promise<{ rows: AddressSuggestion[] }>;
   addressCommand(action: string, value?: unknown): void;
   onAddressClosed(callback: (reason: string) => void): void;
   manageTranslation(action: string, value?: unknown): Promise<TranslationResult & ActionError>;

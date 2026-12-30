@@ -5,29 +5,104 @@ import bing from '../../../assets/engines/bing.png';
 import chatgpt from '../../../assets/engines/chatgpt.png';
 import deepseek from '../../../assets/engines/deepseek.ico';
 import doubao from '../../../assets/engines/doubao.png';
+import searchIcon from '../../../assets/engines/search.svg';
+import aiIcon from '../../../assets/engines/ai.svg';
 
-export const icons: Record<string, string> = { Google: google, Bing: bing, ChatGPT: chatgpt, DeepSeek: deepseek, 豆包: doubao };
-const catalog = { 搜索引擎: ['Google', 'Bing'], 'AI 引擎': ['ChatGPT', 'DeepSeek', '豆包'] };
+export type EngineKind = 'search' | 'ai';
+
+export interface EngineDefinition {
+  id: string;
+  name: string;
+  kind: EngineKind;
+  template: string;
+  icon: string;
+}
+
+export interface EngineInput {
+  name: string;
+  kind: EngineKind;
+  template: string;
+}
+
+export const defaultGoogleTemplate = 'https://www.google.com/search?q={query}';
+const kindLabels: Record<EngineKind, string> = { search: '搜索引擎', ai: 'AI 引擎' };
+const builtins: EngineDefinition[] = [
+  { id: 'google', name: 'Google', kind: 'search', template: defaultGoogleTemplate, icon: google },
+  { id: 'bing', name: 'Bing', kind: 'search', template: 'https://www.bing.com/search?q={query}', icon: bing },
+  { id: 'chatgpt', name: 'ChatGPT', kind: 'ai', template: 'https://chatgpt.com/?q={query}', icon: chatgpt },
+  { id: 'deepseek', name: 'DeepSeek', kind: 'ai', template: 'https://chat.deepseek.com/?autosend=1&q={query}', icon: deepseek },
+  { id: 'doubao', name: '豆包', kind: 'ai', template: 'https://www.doubao.com/chat/', icon: doubao },
+];
+const builtinById = new Map(builtins.map(engine => [engine.id, engine]));
 const storageKey = 'petrel.enginePreferences';
-const names = Object.values(catalog).flat();
-const defaults = () => ({ primary: 'Google', order: [...names], hidden: [] as string[] });
 const message = ref('');
 
-function readPreferences() {
+interface EnginePreferences {
+  primary: string;
+  order: string[];
+  hidden: string[];
+  engines: EngineDefinition[];
+}
+
+function defaults(): EnginePreferences {
+  return {
+    primary: 'google',
+    order: builtins.map(engine => engine.id),
+    hidden: [],
+    engines: builtins.map(engine => ({ ...engine })),
+  };
+}
+
+function isEngineKind(value: unknown): value is EngineKind {
+  return value === 'search' || value === 'ai';
+}
+
+function sanitizeEngine(value: unknown): EngineDefinition | null {
+  if (!value || typeof value !== 'object') return null;
+  const entry = value as Record<string, unknown>;
+  if (typeof entry.id !== 'string' || !entry.id || typeof entry.name !== 'string' || !entry.name.trim() ||
+    !isEngineKind(entry.kind) || typeof entry.template !== 'string') return null;
+  const builtin = builtinById.get(entry.id);
+  return {
+    id: entry.id,
+    name: entry.name.trim(),
+    kind: entry.kind,
+    template: entry.template,
+    icon: builtin?.icon ?? (entry.kind === 'ai' ? aiIcon : searchIcon),
+  };
+}
+
+function readPreferences(): EnginePreferences {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
     if (!saved) return defaults();
-    const primary = names.includes(saved.primary) ? saved.primary as string : 'Google';
-    const order = Array.isArray(saved.order) ? saved.order.filter((name: string) => names.includes(name)) : [];
-    const hidden = names.filter(name => name !== primary && Array.isArray(saved.hidden) && saved.hidden.includes(name));
-    return { primary, order: [...new Set<string>([...order, ...names])], hidden };
+    if (Array.isArray(saved.engines)) {
+      const engines: EngineDefinition[] = (saved.engines as unknown[]).map(sanitizeEngine)
+        .filter((engine): engine is EngineDefinition => engine !== null);
+      for (const builtin of builtins) {
+        if (!engines.some(engine => engine.id === builtin.id)) engines.push({ ...builtin });
+      }
+      const ids = engines.map(engine => engine.id);
+      const primary = ids.includes(saved.primary) ? saved.primary as string : 'google';
+      const order = Array.isArray(saved.order) ? saved.order.filter((id: string) => ids.includes(id)) : [];
+      const hidden = Array.isArray(saved.hidden) ? saved.hidden.filter((id: string) => ids.includes(id) && id !== primary) : [];
+      return { primary, order: [...new Set<string>([...order, ...ids])], hidden: [...new Set<string>(hidden)], engines };
+    }
+    const initial = defaults();
+    const nameToId = new Map(initial.engines.map(engine => [engine.name, engine.id]));
+    const primary = nameToId.get(saved.primary) ?? 'google';
+    const order = Array.isArray(saved.order)
+      ? saved.order.map((name: string) => nameToId.get(name)).filter((id: string | undefined): id is string => Boolean(id)) : [];
+    const hidden = Array.isArray(saved.hidden)
+      ? saved.hidden.map((name: string) => nameToId.get(name)).filter((id: string | undefined): id is string => Boolean(id) && id !== primary) : [];
+    return { ...initial, primary, order: [...new Set<string>([...order, ...initial.order])], hidden: [...new Set<string>(hidden)] };
   } catch {
     message.value = '读取搜索与AI引擎设置失败，已使用初始设置。';
     return defaults();
   }
 }
 
-export const preferences = reactive(readPreferences());
+export const preferences = reactive<EnginePreferences>(readPreferences());
 export const engineMessage = message;
 const selections = reactive(new Map<number, string>());
 watch(() => state.tabs, tabs => {
@@ -36,23 +111,48 @@ watch(() => state.tabs, tabs => {
   }
 });
 
-export const engine = computed({
-  get: () => selections.get(state.active) ?? preferences.primary,
-  set: (name: string) => { selections.set(state.active, name); },
+export const activeEngine = computed<EngineDefinition>(() => {
+  const id = selections.get(state.active) ?? preferences.primary;
+  return preferences.engines.find(engine => engine.id === id)
+    ?? preferences.engines.find(engine => engine.id === preferences.primary)
+    ?? preferences.engines[0];
 });
-export const isChat = computed(() => catalog['AI 引擎'].includes(engine.value));
-export const placeholder = computed(() => isChat.value ? '向 ' + engine.value + ' 提问' : '使用 ' + engine.value + ' 搜索或输入网址');
 
-export const orderedGroups = computed(() => Object.entries(catalog).map(([label, members]) => ({
-  label, items: preferences.order.filter(name => members.includes(name)),
+export const engineSpec = computed(() => ({
+  id: activeEngine.value.id,
+  name: activeEngine.value.name,
+  kind: activeEngine.value.kind,
+  template: activeEngine.value.template,
+}));
+
+export function engineSpecOf(engine: EngineDefinition) {
+  return { id: engine.id, name: engine.name, kind: engine.kind, template: engine.template };
+}
+
+export const engine = computed({
+  get: () => activeEngine.value.name,
+  set: (name: string) => {
+    const target = preferences.engines.find(engine => engine.name === name);
+    if (target) selections.set(state.active, target.id);
+  },
+});
+export const isChat = computed(() => activeEngine.value.kind === 'ai');
+export const placeholder = computed(() => isChat.value ? '向 ' + activeEngine.value.name + ' 提问' : '使用 ' + activeEngine.value.name + ' 搜索或输入网址');
+
+export const orderedGroups = computed(() => (Object.keys(kindLabels) as EngineKind[]).map(kind => ({
+  label: kindLabels[kind],
+  kind,
+  items: preferences.order
+    .map(id => preferences.engines.find(engine => engine.id === id))
+    .filter((engine): engine is EngineDefinition => Boolean(engine && engine.kind === kind)),
 })));
 export const groups = computed(() => orderedGroups.value.map(({ label, items }) => ({
-  label, items: items.filter(name => !preferences.hidden.includes(name)),
+  label, items: items.filter(engine => !preferences.hidden.includes(engine.id)),
 })).filter(group => group.items.length));
 
 watch(preferences, () => {
-  for (const [id, name] of selections) {
-    if (preferences.hidden.includes(name)) selections.delete(id);
+  for (const [id, engineId] of selections) {
+    if (preferences.hidden.includes(engineId)) selections.delete(id);
   }
   try {
     localStorage.setItem(storageKey, JSON.stringify(preferences));
@@ -62,11 +162,79 @@ watch(preferences, () => {
   }
 });
 
-export function swapEngines(first: string, second: string) {
+function validateInput(input: EngineInput, id?: string): string {
+  const name = input.name.trim();
+  if (!name) return '请输入引擎名称。';
+  if (name.length > 64) return '引擎名称不能超过 64 个字符。';
+  if (preferences.engines.some(engine => engine.id !== id && engine.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
+    return '已存在同名引擎。';
+  }
+  const template = input.template.trim();
+  if (!/^https?:\/\//i.test(template)) return '搜索地址须为 http 或 https 链接。';
+  if (id !== 'doubao' && !template.includes('{query}')) return '搜索地址须包含 {query} 作为搜索词占位符。';
+  try {
+    const url = new URL(template.replaceAll('{query}', 'test'));
+    if (!['http:', 'https:'].includes(url.protocol)) return '搜索地址须为 http 或 https 链接。';
+  } catch {
+    return '搜索地址格式不正确。';
+  }
+  return '';
+}
+
+function newId(): string {
+  let id = 'custom-' + Date.now().toString(36);
+  let suffix = 1;
+  while (preferences.engines.some(engine => engine.id === id)) {
+    id = 'custom-' + Date.now().toString(36) + '-' + suffix++;
+  }
+  return id;
+}
+
+export function addEngine(input: EngineInput): boolean {
+  const error = validateInput(input);
+  if (error) {
+    message.value = error;
+    return false;
+  }
+  const id = newId();
+  const engine: EngineDefinition = {
+    id,
+    name: input.name.trim(),
+    kind: input.kind,
+    template: input.template.trim(),
+    icon: input.kind === 'ai' ? aiIcon : searchIcon,
+  };
+  preferences.engines.push(engine);
+  preferences.order.push(id);
+  return true;
+}
+
+export function updateEngine(id: string, input: EngineInput): boolean {
+  const engine = preferences.engines.find(entry => entry.id === id);
+  if (!engine) return false;
+  const error = validateInput(input, id);
+  if (error) {
+    message.value = error;
+    return false;
+  }
+  engine.name = input.name.trim();
+  engine.kind = input.kind;
+  engine.template = input.template.trim();
+  engine.icon = builtinById.get(id)?.icon ?? (input.kind === 'ai' ? aiIcon : searchIcon);
+  return true;
+}
+
+export function moveEngine(source: string, target: string, position: 'before' | 'after') {
+  if (source === target) return;
+  const sourceEngine = preferences.engines.find(engine => engine.id === source);
+  const targetEngine = preferences.engines.find(engine => engine.id === target);
+  if (!sourceEngine || !targetEngine || sourceEngine.kind !== targetEngine.kind) return;
   const order = preferences.order;
-  const a = order.indexOf(first);
-  const b = order.indexOf(second);
-  [order[a], order[b]] = [order[b], order[a]];
+  const from = order.indexOf(source);
+  if (from < 0) return;
+  order.splice(from, 1);
+  const to = order.indexOf(target);
+  order.splice(position === 'before' ? to : to + 1, 0, source);
 }
 
 export function resetEngines() {

@@ -47,6 +47,9 @@ const primaryInstance = initializeRuntime({
 });
 if (primaryInstance) pendingExternalUrls.push(...urlsFromCommandLine(process.argv));
 
+const windowIcon = path.join(__dirname, process.platform === 'win32'
+  ? '../../assets/branding/petrel.ico'
+  : '../../assets/branding/petrel-icon.png');
 const tabBarHeight = 35;
 const chromeHeight = tabBarHeight + 50;
 const bookmarkBarHeight = 30;
@@ -233,7 +236,7 @@ function publish() {
     return {
       id, incognito: tab.incognito, home: tab.home,
       title: internalPages.get(tab.panel) || page.getTitle() || (page.getURL() && page.getURL() !== 'about:blank' ? page.getURL() : tab.incognito ? '无痕标签页' : '新标签页'),
-      favicon: tab.panel || error ? undefined : tab.home ? '../assets/branding/petrel-icon-v2.png' : tab.favicon,
+      favicon: tab.panel || error ? undefined : tab.home ? '../assets/branding/petrel-icon.png' : tab.favicon,
       muted: page.isAudioMuted(),
       url: tabAddress(tab) || page.getURL(), loading: !tab.panel && page.isLoading(), error: tab.panel ? '' : error,
       back: page.navigationHistory.canGoBack(), forward: page.navigationHistory.canGoForward(),
@@ -242,10 +245,18 @@ function publish() {
   });
   const offer = passwordOffer && { origin: passwordOffer.origin, username: passwordOffer.username };
   const favicons = bookmarks.filter(item => item.url && item.favicon).map(item => ({ url: item.url, favicon: item.favicon }));
+  let topSites = [];
+  if (browsingHistory) {
+    try {
+      topSites = browsingHistory.topSites(3, nativeTheme.shouldUseDarkColors);
+    } catch {
+      historyMessage = '无法读取常用网站。';
+    }
+  }
   send('browser:state', {
     theme: { mode: nativeTheme.themeSource, dark: nativeTheme.shouldUseDarkColors, message: themeMessage },
     tabs: state, active, panel, bookmarks, bookmarkMessage, bookmarkRevision, bookmarkIconSyncing, bookmarkLinkCheck, offer,
-    favicons,
+    favicons, topSites,
     bookmarkBarVisible: showBookmarkBar(), bookmarkBarMode, toolsOpen, historyRevision, historyMessage,
     defaultBrowser: { ...defaultBrowserState, message: defaultBrowserMessage },
     pageControls: pageControls.state(),
@@ -928,7 +939,7 @@ function openDataDialog(origin) {
   dataTarget = origin ? { id: active, origin } : null;
   const child = new BrowserWindow({
     parent: window, modal: true, show: false, width: 516, height: origin ? 554 : 574, useContentSize: true,
-    icon: path.join(__dirname, '../../assets/branding/petrel-icon-v2.png'),
+    icon: windowIcon,
     resizable: false, minimizable: false, maximizable: false, autoHideMenuBar: true,
     title: origin ? '删除当前网站的浏览数据' : '删除浏览数据',
     webPreferences: { sandbox: true, preload: path.join(__dirname, '../preload/shell.js') },
@@ -1437,7 +1448,7 @@ function handle(event, action, value) {
       if (!page || typeof input !== 'string' || !input.trim()) break;
       const engine = value?.engine;
       const loaded = navigate(tab, address(input, engine));
-      if (engine === '豆包') {
+      if (engine === '豆包' || (engine && typeof engine === 'object' && engine.id === 'doubao')) {
         void loaded.then(() => sendDoubao(page, input.trim())).catch(() => {});
       }
       break;
@@ -1610,7 +1621,7 @@ app.whenReady().then(() => {
   profile.setPermissionCheckHandler(() => false);
   window = new BrowserWindow({
     title: 'Petrel', width: 1200, height: 800, minWidth: 680, minHeight: 470, show: false,
-    icon: path.join(__dirname, '../../assets/branding/petrel-icon-v2.png'),
+    icon: windowIcon,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1d2320' : '#f5f4ee', titleBarStyle: 'hidden',
     titleBarOverlay: { color: nativeTheme.shouldUseDarkColors ? '#171d1a' : '#eae9e1', symbolColor: nativeTheme.shouldUseDarkColors ? '#e4ebe4' : '#353c32', height: tabBarHeight },
     webPreferences: { preload: path.join(__dirname, '../preload/shell.js'), sandbox: true },

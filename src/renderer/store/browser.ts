@@ -21,6 +21,7 @@ export const state = reactive<BrowserState>({
   bookmarkLinkCheck: { checking: false, completed: 0, total: 0, results: [] },
   offer: null,
   favicons: [],
+  topSites: [],
   bookmarkBarVisible: false,
   bookmarkBarMode: 'home',
   toolsOpen: false,

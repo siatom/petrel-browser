@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { act, downloads, state } from '../../store/browser';
 import type { DownloadRow } from '../../api/bridge';
 import DownloadFileIcon from './DownloadFileIcon.vue';
-import petrelIcon from '../../../../assets/branding/petrel-icon-v2.png';
+import petrelIcon from '../../../../assets/branding/petrel-icon.png';
 
 const statusLabels: Record<string, string> = {
   active: '下载中', completed: '已完成', cancelled: '已取消', interrupted: '下载中断',
@@ -151,6 +151,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section id="download-panel" :hidden="!panelOpen">
+    <div class="downloads-shell">
     <header class="downloads-topbar">
       <div class="downloads-title">
         <img :src="petrelIcon" width="30" height="30" alt="" draggable="false">
@@ -268,5 +269,6 @@ onBeforeUnmount(() => {
     </div>
 
     <p id="download-toast" role="status" :hidden="!toast">{{ toast }}</p>
+    </div>
   </section>
 </template>

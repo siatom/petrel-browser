@@ -4,7 +4,7 @@ import { act, state } from '../store/browser';
 import type { TabState } from '../api/bridge';
 import defaultTabIcon from '../../../assets/icons/default-bookmark.svg';
 import privateTabIcon from '../../../assets/icons/private-ghost.svg';
-import petrelIcon from '../../../assets/branding/petrel-icon-v2.png';
+import petrelIcon from '../../../assets/branding/petrel-icon.png';
 
 const tabsRef = ref<HTMLElement>();
 const themeLabels = { system: '跟随系统', light: '浅色', dark: '深色' } as const;

@@ -71,7 +71,8 @@ function createAddressSuggestions({ owner, getHistory, getBookmarks, internalPag
     const { query, bounds, engine } = value ?? {};
     if (typeof query !== 'string' || query.length > 512 || !bounds ||
       !['x', 'y', 'width'].every(key => Number.isFinite(bounds[key]))) return { rows: [] };
-    const resolve = input => resolveAddress(input, engine === 'Bing' ? 'Bing' : 'Google');
+    const spec = engine && typeof engine === 'object' && typeof engine.template === 'string' && /^https?:\/\//i.test(engine.template) ? engine : null;
+    const resolve = input => resolveAddress(input, spec ?? (engine === 'Bing' ? 'Bing' : 'Google'));
     let rows;
     try {
       rows = matchAddressSuggestions({ query, history: getHistory(), bookmarks: getBookmarks(), internalPages, resolveAddress: resolve });

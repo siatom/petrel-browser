@@ -14,6 +14,7 @@ const barModes: { value: BookmarkBarMode; label: string }[] = [
 
 <template>
   <section id="settings-panel" :hidden="!panelOpen">
+    <div class="page-shell">
     <div class="downloads-heading">
       <h1>设置</h1>
       <button id="dismiss-settings" class="icon" aria-label="关闭设置面板" @click="act('settings')">
@@ -56,6 +57,7 @@ const barModes: { value: BookmarkBarMode; label: string }[] = [
       <h2>AI</h2>
       <p>管理模型提供商、接口与 API Key，供翻译等 AI 功能使用。</p>
       <button class="settings-link" title="打开 AI 设置 (Ctrl+Shift+A)" aria-keyshortcuts="Control+Shift+A Meta+Shift+A" @click="act('ai')">打开 AI 设置</button>
+    </div>
     </div>
   </section>
 </template>

@@ -240,6 +240,7 @@ onBookmarkCommand(command => {
 
 <template>
   <section id="bookmark-panel" :hidden="!panelOpen">
+    <div class="page-shell">
     <div class="downloads-heading">
       <h1>书签</h1>
       <div class="bookmark-actions">
@@ -431,6 +432,7 @@ onBookmarkCommand(command => {
           </button>
         </template>
       </article>
+    </div>
     </div>
   </section>
 </template>

@@ -93,6 +93,7 @@ async function perform(action: 'save' | 'test'): Promise<void> {
 
 <template>
   <section id="ai-panel" :hidden="!panelOpen">
+    <div class="page-shell">
     <div class="downloads-heading">
       <h1>AI</h1>
       <button id="dismiss-ai" class="icon" title="关闭 AI 设置 (Ctrl+Shift+A)" aria-label="关闭 AI 设置" aria-keyshortcuts="Control+Shift+A Meta+Shift+A" @click="act('ai')">
@@ -139,6 +140,7 @@ async function perform(action: 'save' | 'test'): Promise<void> {
     <div class="settings-card ai-features">
       <div><h2>翻译</h2><p>使用已保存的模型翻译网页文字，设置目标语言与译文配色。</p></div>
       <button class="settings-link" @click="act('translation')">翻译设置 <span aria-hidden="true">→</span></button>
+    </div>
     </div>
   </section>
 </template>
