@@ -146,6 +146,25 @@ window.bookmarkPopup.onRenamed(({ key, title }) => {
   target.querySelector('.menu-label').textContent = title;
   target.title = item?.url ? title + '\n' + item.url : title;
 });
+window.bookmarkPopup.onRemoved(key => {
+  const item = menuItems.get(key);
+  if (item) {
+    const forget = entry => { menuItems.delete(entry.key); entry.children?.forEach(forget); };
+    forget(item);
+  }
+  const target = Array.from(document.querySelectorAll('.bookmark-menu button')).find(button => button.dataset.key === key);
+  if (!target) return;
+  const menu = target.closest('.bookmark-menu');
+  const depth = panels.findIndex(panel => panel.element === menu);
+  if (depth >= 0) trimPanels(depth + 1);
+  target.remove();
+  if (!menu.querySelector('button')) {
+    const empty = document.createElement('p');
+    empty.className = 'bookmark-menu-empty';
+    empty.textContent = '空文件夹';
+    menu.append(empty);
+  }
+});
 let activeFolder;
 onItems(({ items, x, y, folders }) => {
   if (folders) {

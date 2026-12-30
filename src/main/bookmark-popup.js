@@ -29,6 +29,20 @@ function openBookmarkPopup({ owner, items, x, y, folders, getFolderItems, onOpen
     }
   };
   collect(items);
+  const removeItem = key => {
+    const remove = entries => {
+      const index = entries.findIndex(entry => entry.key === key);
+      if (index >= 0) return entries.splice(index, 1)[0];
+      for (const entry of entries) {
+        const removed = entry.children && remove(entry.children);
+        if (removed) return removed;
+      }
+    };
+    const removed = remove(items);
+    if (!removed) return;
+    const forget = entry => { keys.delete(entry.key); entry.children?.forEach(forget); };
+    forget(removed);
+  };
   let contextOpen = false;
   const close = () => { if (!popup.isDestroyed()) popup.close(); };
   const action = (event, command, value) => {
@@ -54,8 +68,16 @@ function openBookmarkPopup({ owner, items, x, y, folders, getFolderItems, onOpen
       if (contextOpen) return;
       contextOpen = true;
       popup.off('blur', close);
-      onContext(item.key, { x: value.x, y: value.y }, popup, renameKey => {
+      onContext(item.key, { x: value.x, y: value.y }, popup, (renameKey, deleted) => {
         if (popup.isDestroyed()) return;
+        if (deleted) {
+          removeItem(item.key);
+          contextOpen = false;
+          popup.on('blur', close);
+          popup.focus();
+          popup.webContents.send('bookmark-popup:removed', item.key);
+          return;
+        }
         if (renameKey !== item.key) { close(); return; }
         contextOpen = false;
         popup.on('blur', close);
