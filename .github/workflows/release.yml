@@ -14,22 +14,43 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    name: Build and publish Windows installer
-    runs-on: windows-latest
+  build:
+    name: Build ${{ matrix.name }} installer
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: Windows
+            artifact: petrel-win-x64
+            path: out/Petrel-Setup-*-x64.exe
+          - os: macos-latest
+            name: macOS
+            artifact: petrel-mac
+            path: out/Petrel-*.dmg
+          - os: ubuntu-latest
+            name: Linux
+            artifact: petrel-linux-x64
+            path: |
+              out/*.AppImage
+              out/*.deb
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Verify tag matches package version
         if: startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
+        shell: bash
         run: |
-          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          if ("v$version" -ne "${{ github.ref_name }}") {
-            throw "Tag ${{ github.ref_name }} does not match package.json version v$version"
-          }
+          node -e "
+            const version = require('./package.json').version;
+            if ('v' + version !== process.env.GITHUB_REF_NAME) {
+              console.error('Tag ' + process.env.GITHUB_REF_NAME + ' does not match package.json version v' + version);
+              process.exit(1);
+            }
+          "
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -47,21 +68,32 @@ jobs:
         run: pnpm typecheck
 
       - name: Package installer
-        run: pnpm package:win
+        run: pnpm package
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: petrel-win-x64
-          path: out/Petrel-Setup-*-x64.exe
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.path }}
           if-no-files-found: error
 
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: out/Petrel-Setup-*-x64.exe
+          files: release-files/*
           generate_release_notes: true
           fail_on_unmatched_files: true

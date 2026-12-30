@@ -42,10 +42,28 @@ jobs:
         run: pnpm build
 
   package:
-    name: Package Windows installer
-    runs-on: windows-latest
+    name: Package ${{ matrix.name }} installer
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: Windows
+            artifact: petrel-win-x64
+            path: out/Petrel-Setup-*-x64.exe
+          - os: macos-latest
+            name: macOS
+            artifact: petrel-mac
+            path: out/Petrel-*.dmg
+          - os: ubuntu-latest
+            name: Linux
+            artifact: petrel-linux-x64
+            path: |
+              out/*.AppImage
+              out/*.deb
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -63,14 +81,14 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Package installer
-        run: pnpm package:win
+        run: pnpm package
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: petrel-win-x64
-          path: out/Petrel-Setup-*-x64.exe
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.path }}
           if-no-files-found: error
           retention-days: 14
