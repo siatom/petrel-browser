@@ -4,8 +4,23 @@ const { app, BrowserWindow, Menu, ipcMain, nativeTheme, clipboard } = require('e
 const { bookmarkItems, openBookmarkPopup } = require('../../src/main/bookmark-popup');
 const { updateBookmarks } = require('../../src/main/bookmarks');
 
+const { menuItem } = require('../../src/main/menu-icons');
+
 async function run() {
   await app.whenReady();
+  const icons = ['bookmark-plus', 'folder-plus', 'library', 'pencil', 'folder-input', 'trash-2', 'toggle-left', 'toggle-right', 'file-pen-line'];
+  const images = new Set();
+  const theme = nativeTheme.themeSource;
+  for (const mode of ['light', 'dark']) {
+    nativeTheme.themeSource = mode;
+    const menu = Menu.buildFromTemplate(icons.map(name => menuItem(name, { label: name })));
+    for (const item of menu.items) {
+      assert.deepEqual(item.icon.getSize(), { width: 16, height: 16 });
+      images.add(item.icon.toDataURL());
+    }
+  }
+  nativeTheme.themeSource = theme;
+  assert.equal(images.size, icons.length * 2);
   const owner = new BrowserWindow({ width: 800, height: 600, show: false });
   let bookmarks = [
     { id: 'folder', title: '目录' },

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { state } from './store/browser';
 import TabBar from './components/TabBar.vue';
 import Toolbar from './components/Toolbar.vue';
 import PasswordOffer from './components/PasswordOffer.vue';
@@ -13,10 +14,11 @@ import BookmarksPanel from './components/panels/BookmarksPanel.vue';
 import PasswordsPanel from './components/panels/PasswordsPanel.vue';
 import HistoryPanel from './components/panels/HistoryPanel.vue';
 import SettingsPanel from './components/panels/SettingsPanel.vue';
+import EnginesPanel from './components/panels/EnginesPanel.vue';
 </script>
 
 <template>
-  <header>
+  <header v-show="!state.pageControls.fullScreen">
     <TabBar />
     <Toolbar />
     <PasswordOffer />
@@ -33,5 +35,6 @@ import SettingsPanel from './components/panels/SettingsPanel.vue';
     <PasswordsPanel />
     <HistoryPanel />
     <SettingsPanel />
+    <EnginesPanel />
   </main>
 </template>

@@ -1,0 +1,143 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue';
+import { bridge } from '../api/bridge';
+import { act } from '../store/browser';
+
+const { origin } = defineProps<{ origin: string }>();
+const minutes = ref(0);
+const ranges = [[15, '15 分钟'], [60, '1 小时'], [1440, '24 小时'], [10080, '7 天'], [40320, '4 周'], [0, '所有时间']] as const;
+
+function unavailable(key: string) {
+  return minutes.value !== 0 && (key === 'sites' || key === 'cache');
+}
+
+function changeRange(value: number) {
+  minutes.value = value;
+  selected.value = selected.value.filter(key => !unavailable(key));
+  error.value = '';
+}
+const icons: Record<string, string> = {
+  history: 'M3 12a9 9 0 1 1 2.6 6.4M3 5v7h6m3-5v5l3 2',
+  sites: 'M12 3a9 9 0 1 0 9 9 5 5 0 0 1-5-5 4 4 0 0 1-4-4ZM8 10h.01M10 16h.01M15 14h.01',
+  cache: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM3 17l5-5 4 4 5-6 4 5M9 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z',
+  downloads: 'M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4',
+  passwords: 'M14 13a6 6 0 1 0-3-3l-8 8v3h4v-3h3v-2l4-3ZM17 7h.01',
+};
+const options = [...(origin ? [
+  ['sites', 'Cookie 和网站数据', '可能会退出登录。共享 Cookie 的子域名也可能受到影响。'],
+  ['cache', '缓存的图片和文件', '重新加载时将从网站获取资源。'],
+  ['history', '浏览历史记录', '删除该网站的访问记录及最近关闭的标签页记录。'],
+] : [
+  ['history', '浏览历史记录', '清除访问记录和最近关闭的标签页记录。'],
+  ['sites', 'Cookie 和其他网站数据', '清除本机网站数据，可能会退出大多数网站。'],
+  ['cache', '缓存的图片和文件', '下次访问时，部分网页的加载速度可能会变慢。'],
+  ['downloads', '下载记录', '保留已下载的文件和正在进行的下载。'],
+]), ['passwords', '已保存的密码', '按上次保存时间删除。无时间记录的密码仅在“所有时间”删除。']] as const;
+const dialog = ref<HTMLDialogElement>();
+const selected = ref(origin ? ['sites', 'cache'] : ['history', 'cache']);
+const busy = ref(false);
+const error = ref('');
+
+onMounted(() => dialog.value?.showModal());
+
+function dismiss() {
+  if (!busy.value) act('dismiss-data-dialog');
+}
+
+async function remove() {
+  if (busy.value || !selected.value.length) return;
+  busy.value = true;
+  error.value = '';
+  try {
+    const result = await bridge.clearBrowsingData([...selected.value], minutes.value);
+    if (result.error) error.value = result.error;
+    else act('dismiss-data-dialog');
+  } catch {
+    error.value = '无法完成删除，请重试。';
+  } finally {
+    busy.value = false;
+  }
+}
+</script>
+
+
+<template>
+  <dialog ref="dialog" aria-labelledby="data-title" @cancel.prevent="dismiss">
+    <div class="content">
+      <h2 id="data-title">{{ origin ? '删除当前网站的浏览数据' : '删除浏览数据' }}</h2>
+      <div v-if="origin" class="origin" dir="ltr">{{ origin }}</div>
+      <h3>时间范围</h3>
+      <div class="range" role="group" aria-label="时间范围">
+        <button v-for="[value, name] in ranges" :key="value" type="button"
+          :aria-pressed="minutes === value" :disabled="busy" @click="changeRange(value)">
+          {{ name }}
+        </button>
+      </div>
+      <h3>数据类型 <span aria-live="polite">已选 {{ selected.length }} 项</span></h3>
+      <label v-for="[key, title, hint] in options" :key="key">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons[key]" /></svg>
+        <span>{{ title }}<small>{{ unavailable(key) ? '仅在选择“所有时间”时可删除。' : hint }}</small></span>
+        <input v-model="selected" type="checkbox" :value="key" :disabled="busy || unavailable(key)">
+      </label>
+    </div>
+    <div class="actions">
+      <p v-if="error" role="alert">{{ error }}</p>
+      <p v-else-if="selected.includes('passwords')" class="warning">已删除的密码无法恢复</p>
+      <p v-else-if="origin">删除后自动刷新当前网页</p>
+      <button :disabled="busy" @click="dismiss">取消</button>
+      <button :disabled="busy || !selected.length" @click="remove">{{ busy ? '正在删除…' : '删除数据' }}</button>
+    </div>
+  </dialog>
+</template>
+
+<style scoped>
+dialog {
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--text);
+  background: var(--surface);
+  font-size: 14px;
+}
+dialog[open] { display: flex; flex-direction: column; }
+.content { flex: 1; overflow: auto; padding: 21px 24px 12px; }
+h2 { margin: 0; font: 600 20px/28px "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+.origin { margin-top: 5px; color: var(--green); overflow-wrap: anywhere; line-height: 20px; }
+h3 { display: flex; justify-content: space-between; margin: 17px 0 8px; font-size: 13px; line-height: 19px; font-weight: 600; }
+h3 span { color: var(--muted); font-weight: 400; font-size: 12px; }
+.range { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; padding: 4px; background: var(--field); border-radius: 12px; }
+.range button { height: 32px; border-radius: 9px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.range button:hover { background: var(--hover); color: var(--text); }
+.range button[aria-pressed=true] { background: var(--primary); color: white; font-weight: 600; }
+label {
+  display: grid;
+  grid-template-columns: 20px 1fr 17px;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  margin: 0 -4px 4px;
+  line-height: 20px;
+  border-radius: 11px;
+  cursor: pointer;
+  font-weight: 500;
+}
+label:has(:checked) { background: var(--subtle); }
+label:has(:disabled) { color: var(--muted); cursor: default; }
+label:has(:enabled):hover { background: var(--hover); }
+label:focus-within { outline: 2px solid var(--focus-strong); }
+svg { width: 20px; height: 20px; fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+label:has(:checked) svg { stroke: var(--green); }
+input { width: 17px; height: 17px; margin: 0; accent-color: var(--green); cursor: inherit; }
+small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; line-height: 18px; font-weight: 400; }
+.actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; border-top: 1px solid var(--line); padding: 15px 24px; }
+p { margin: 0 auto 0 0; color: var(--muted); font-size: 12px; }
+.warning, [role="alert"] { color: var(--danger); }
+.actions button { flex: none; padding: 0 20px; height: 36px; border-radius: 18px; background: var(--field); color: var(--green); }
+.actions button:hover { background: var(--hover); }
+.actions button:last-child { background: var(--primary); color: white; }
+.actions button:last-child:hover { background: var(--primary-hover); }
+</style>

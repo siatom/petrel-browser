@@ -26,6 +26,7 @@ function parts(text: string): { text: string; match: boolean }[] {
 }
 
 function subtitle(row: AddressSuggestion): string {
+  if (row.type === 'input' && row.url.startsWith('https://www.bing.com/search?')) return '使用 Bing 搜索';
   if (row.type === 'input' && row.url.startsWith('https://www.google.com/search?')) return '使用 Google 搜索';
   return row.url;
 }

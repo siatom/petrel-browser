@@ -4,6 +4,14 @@ import './styles/app.css';
 import './styles/shell.css';
 import { act, initStore } from './store/browser';
 
-initStore();
-createApp(App).mount('#app');
-act('ready');
+import DataDialog from './components/DataDialog.vue';
+
+const params = new URLSearchParams(location.search);
+if (params.has('dataDialog')) {
+  document.documentElement.dataset.theme = params.get('theme') ?? 'light';
+  createApp(DataDialog, { origin: params.get('dataDialog') }).mount('#app');
+} else {
+  initStore();
+  createApp(App).mount('#app');
+  act('ready');
+}

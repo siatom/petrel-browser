@@ -37,7 +37,10 @@ function resetForm(): void {
   formOpen.value = false;
 }
 
-watch(entries, hideSecret);
+watch(entries, rows => {
+  hideSecret();
+  if (editing.value && !rows.some(row => row.id === editing.value)) resetForm();
+});
 watch(query, hideSecret);
 watch(panelOpen, (open, wasOpen) => {
   if (open) {

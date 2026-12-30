@@ -33,6 +33,7 @@ function openHistory(filename) {
   `);
   const lookup = database.prepare('SELECT url FROM visits WHERE id = ?');
   const remove = database.prepare('DELETE FROM visits WHERE id = ?');
+  const clearRange = database.prepare('DELETE FROM visits WHERE visitedAt >= ? AND instr(url, ?) = 1');
   const clear = database.prepare('DELETE FROM visits');
 
   if (!database.prepare('PRAGMA table_info(site_icons)').all().some(column => column.name === 'darkFavicon')) {
@@ -68,6 +69,7 @@ function openHistory(filename) {
     },
     url: id => lookup.get(id)?.url,
     remove: id => remove.run(id),
+    clearRange: (origin, since) => clearRange.run(since, origin ? origin + '/' : ''),
     clear: () => clear.run(),
     close: () => database.close(),
   };

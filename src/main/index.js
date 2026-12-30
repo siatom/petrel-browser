@@ -2,12 +2,14 @@ const { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, n
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
+const { createPrivateSessions } = require('./private-sessions');
 const { createDownloads } = require('./downloads');
 const { exportBookmarks, importBookmarks, bookmarkIcon } = require('./bookmark-html');
 const { openPasswords, passwordOrigin } = require('./passwords');
 const { createIconLoader, trackIconRedirects } = require('./page-icons');
 const { syncMissingBookmarkIcons } = require('./bookmark-icon-sync');
 const { checkBookmarkLinks, invalidBookmarkKeys } = require('./bookmark-links');
+const { clearBrowsingData } = require('./browsing-data');
 const { openHistory } = require('./history');
 const { openTranslation } = require('./translation');
 const { openAI } = require('./ai');
@@ -16,29 +18,51 @@ const { createPageControls } = require('./page-controls');
 const { createAddressSuggestions } = require('./address-suggestions');
 const { ancestors, updateBookmarks, mergeBookmarks, syncBookmarkIcons, bookmarkIconOrigins, associateBookmarkIcons } = require('./bookmarks');
 const { bookmarkItems, openBookmarkPopup } = require('./bookmark-popup');
+const { httpUrl, address } = require('./address');
+const { sendDoubao } = require('./doubao');
 const { registerInternalProtocol, loadInternalPage, updateTabLocation } = require('./internal-navigation');
+const { initializeRuntime } = require('./app-runtime');
+const { createDefaultBrowser, urlsFromCommandLine } = require('./default-browser');
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'petrel', privileges: { standard: true, secure: true } }]);
 
-if (!app.isPackaged && process.argv.includes('--dev')) {
-  require('electron-reload')(path.join(__dirname, '..'), { electron: process.execPath, hardResetMethod: 'exit' });
-}
+const pendingExternalUrls = [];
+const primaryInstance = initializeRuntime({
+  app,
+  development: !app.isPackaged && process.argv.includes('--dev'),
+  onSecondInstance: commandLine => {
+    const urls = urlsFromCommandLine(commandLine);
+    if (!window || window.isDestroyed()) {
+      pendingExternalUrls.push(...urls);
+      return;
+    }
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+    for (const [index, url] of urls.entries()) createTab(url, index === urls.length - 1);
+  },
+});
+if (primaryInstance) pendingExternalUrls.push(...urlsFromCommandLine(process.argv));
 
-const tabBarHeight = 39;
-const chromeHeight = tabBarHeight + 49;
-const bookmarkBarHeight = 34;
+const tabBarHeight = 35;
+const chromeHeight = tabBarHeight + 50;
+const bookmarkBarHeight = 30;
 const tabs = new Map();
 const closedTabs = [];
 const internalPages = new Map([
   ['passwords', '密码'], ['bookmarks', '书签'], ['ai', 'AI'], ['translation', '翻译'],
-  ['history', '历史记录'], ['downloads', '下载'], ['settings', '设置'],
+  ['history', '历史记录'], ['downloads', '下载'], ['settings', '设置'], ['engines', '引擎管理'],
 ]);
 let window;
 let profile;
+const privateSessions = createPrivateSessions(internalPage);
 let downloads;
 let active;
 let nextId = 0;
 let panel = null;
+let dataWindow = null;
+let dataTarget = null;
+let clearingData = false;
 let bookmarks = [];
 let iconLoader;
 let iconDark;
@@ -54,6 +78,10 @@ let toolsOpen = false;
 let pageControls;
 let addressSuggestions;
 let themeMessage = '';
+let defaultBrowserService;
+let defaultBrowserState = { supported: false, isDefault: false, registered: false };
+let defaultBrowserMessage = '';
+let defaultBrowserOpening = false;
 let browsingHistory;
 let historyRevision = 0;
 let historyMessage = '';
@@ -131,7 +159,7 @@ function trustShell(event) {
 function offerPassword(event, value) {
   const page = tabs.get(active)?.view.webContents;
   const frame = event.senderFrame;
-  if (!passwords || !page || event.sender !== page || frame !== page.mainFrame || panel || !frame) return;
+  if (tabs.get(active)?.incognito || !passwords || !page || event.sender !== page || frame !== page.mainFrame || panel || !frame) return;
   const origin = passwordOrigin(frame.url);
   const { username, password } = value ?? {};
   if (!origin || typeof username !== 'string' || username.length > 512 || typeof password !== 'string' ||
@@ -165,28 +193,7 @@ async function passwordAction(event, action, value) {
   }
 }
 
-function httpUrl(value) {
-  try {
-    const url = new URL(value);
-    return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password ? url.href : null;
-  } catch {
-    return null;
-  }
-}
 
-function address(value) {
-  const input = value.trim();
-  if (!input) return null;
-  if (/^petrel:/i.test(input)) return input;
-  const direct = httpUrl(input);
-  if (direct) return direct;
-  if (/^(localhost|\[[\da-f:]+\]|[^\s/:]+\.[^\s/:]+)(:\d+)?([/?#].*)?$/i.test(input)) {
-    const protocol = /^(localhost|127\.0\.0\.1|\[::1\])(?=[:/?#]|$)/i.test(input) ? 'http://' : 'https://';
-    const host = httpUrl(protocol + input);
-    if (host) return host;
-  }
-  return 'https://www.google.com/search?q=' + encodeURIComponent(input);
-}
 
 function internalPage(value) {
   const url = URL.parse(value);
@@ -210,8 +217,8 @@ function publish() {
     const { id, view, error } = tab;
     const page = view.webContents;
     return {
-      id, home: tab.home,
-      title: internalPages.get(tab.panel) || page.getTitle() || (page.getURL() && page.getURL() !== 'about:blank' ? page.getURL() : '新标签页'),
+      id, incognito: tab.incognito, home: tab.home,
+      title: internalPages.get(tab.panel) || page.getTitle() || (page.getURL() && page.getURL() !== 'about:blank' ? page.getURL() : tab.incognito ? '无痕标签页' : '新标签页'),
       favicon: tab.panel || error ? undefined : tab.home ? '../assets/branding/petrel-icon-v2.png' : tab.favicon,
       muted: page.isAudioMuted(),
       url: tabAddress(tab) || page.getURL(), loading: !tab.panel && page.isLoading(), error: tab.panel ? '' : error,
@@ -225,6 +232,7 @@ function publish() {
     tabs: state, active, panel, bookmarks, bookmarkMessage, bookmarkRevision, bookmarkIconSyncing, bookmarkLinkCheck, offer,
     favicons,
     bookmarkBarVisible: showBookmarkBar(), bookmarkBarMode, toolsOpen, historyRevision, historyMessage,
+    defaultBrowser: { ...defaultBrowserState, message: defaultBrowserMessage },
     pageControls: pageControls.state(),
     passwords: panel === 'passwords' ? passwords?.list() ?? [] : [],
     passwordStatus, passwordReady: Boolean(passwords),
@@ -238,7 +246,7 @@ function publish() {
 function recordVisit(tab, rawUrl) {
   const url = httpUrl(rawUrl);
   tab.visitId = null;
-  if (!url || !browsingHistory) return;
+  if (tab.incognito || !url || !browsingHistory) return;
   try {
     tab.visitId = browsingHistory.visit(url, Date.now());
     historyMessage = '';
@@ -457,6 +465,7 @@ function toggleBookmark(tab) {
 }
 
 async function refreshPageIcon(tab, sources) {
+  if (tab.incognito) return;
   const page = tab.view.webContents;
   const url = httpUrl(page.getURL());
   if (!url || tab.error) return;
@@ -515,7 +524,7 @@ function buildBookmarkFolderMenu(id, icons, start) {
 function layout() {
   if (!window || window.isDestroyed()) return;
   const [width, height] = window.getContentSize();
-  const top = chromeHeight + (passwordOffer ? 48 : 0) + (showBookmarkBar() ? bookmarkBarHeight : 0) + (!panel && tabs.get(active)?.findOpen ? 44 : 0);
+  const top = window.isFullScreen() ? 0 : chromeHeight + (passwordOffer ? 48 : 0) + (showBookmarkBar() ? bookmarkBarHeight : 1) + (!panel && tabs.get(active)?.findOpen ? 44 : 0);
   for (const { id, view, home, error } of tabs.values()) {
     const visible = id === active && !panel && !home && !error;
     view.setVisible(visible);
@@ -568,19 +577,26 @@ function navigate(tab, url) {
   if (tab.id === active) panel = null;
   layout();
   tab.view.webContents.focus();
-  tab.view.webContents.loadURL(url).catch(() => {});
+  const loaded = tab.view.webContents.loadURL(url);
+  loaded.catch(() => {});
   publish();
+  return loaded;
+}
+
+function disposeTab(tab) {
+  tab.view.webContents.close();
+  if (tab.incognito) privateSessions.release().catch(() => console.error('无痕会话清理失败'));
 }
 
 function close(id) {
   const tab = tabs.get(id);
   if (!tab) return;
   const ids = [...tabs.keys()];
-  closedTabs.push({ url: tabAddress(tab), index: ids.indexOf(id), muted: tab.view.webContents.isAudioMuted() });
+  if (!tab.incognito) closedTabs.push({ closedAt: Date.now(), url: tabAddress(tab), index: ids.indexOf(id), muted: tab.view.webContents.isAudioMuted() });
   if (closedTabs.length > 25) closedTabs.shift();
   tabs.delete(id);
   window.contentView.removeChildView(tab.view);
-  tab.view.webContents.close();
+  disposeTab(tab);
   if (!tabs.size) createTab();
   else if (active === id) select(ids[ids.indexOf(id) + 1] ?? ids[ids.indexOf(id) - 1]);
   else publish();
@@ -589,7 +605,7 @@ function close(id) {
 function restoreTab() {
   const saved = closedTabs.pop();
   if (!saved) return;
-  const tab = createTab(saved.url);
+  const tab = createTab(saved.url, true, false);
   tab.view.webContents.setAudioMuted(saved.muted);
   const ordered = [...tabs.values()].filter(item => item !== tab);
   ordered.splice(Math.min(saved.index, ordered.length), 0, tab);
@@ -639,10 +655,18 @@ function closeFind() {
   tab.view.webContents.focus();
 }
 
+function privateTabItem() {
+  return menuItem('ghost', {
+    id: 'tab-private', label: '新建无痕标签页', accelerator: 'CommandOrControl+Shift+N',
+    click: () => createTab(undefined, true, true),
+  });
+}
+
 function buildTabMenu(id) {
   const tab = tabs.get(id);
   const entries = [
     menuItem('panel-top', { id: 'tab-new', label: '新建标签页', accelerator: 'CommandOrControl+T', click: () => createTab() }),
+    privateTabItem(),
     menuItem('undo-2', { id: 'tab-restore', label: '重新打开关闭的标签页', accelerator: 'CommandOrControl+Shift+T', enabled: closedTabs.length > 0, click: restoreTab }),
   ];
   if (!tab) return Menu.buildFromTemplate(entries);
@@ -651,7 +675,7 @@ function buildTabMenu(id) {
   return Menu.buildFromTemplate([
     ...entries, { type: 'separator' },
     menuItem('rotate-cw', { id: 'tab-reload', label: '重新加载', accelerator: 'CommandOrControl+R', enabled: !tab.home && !tab.panel, click: () => reloadTab(tab, false) }),
-    menuItem('copy', { id: 'tab-duplicate', label: '复制标签页', click: () => createTab(tabAddress(tab)) }),
+    menuItem('copy', { id: 'tab-duplicate', label: '复制标签页', click: () => createTab(tabAddress(tab), true, tab.incognito) }),
     menuItem(tab.view.webContents.isAudioMuted() ? 'volume-2' : 'volume-x', {
       id: 'tab-mute', label: tab.view.webContents.isAudioMuted() ? '取消标签页静音' : '标签页静音',
       click: () => {
@@ -661,12 +685,12 @@ function buildTabMenu(id) {
       },
     }),
     { type: 'separator' },
-    menuItem('panel-top', { id: 'tab-close', label: '关闭标签页', accelerator: 'CommandOrControl+W', click: () => close(id) }),
-    menuItem('panel-top', { id: 'tab-close-others', label: '关闭其他标签页', enabled: ids.length > 1, click: () => {
+    menuItem('x', { id: 'tab-close', label: '关闭标签页', accelerator: 'CommandOrControl+W', click: () => close(id) }),
+    menuItem('copy-x', { id: 'tab-close-others', label: '关闭其他标签页', enabled: ids.length > 1, click: () => {
       select(id);
       for (const other of ids.filter(value => value !== id)) close(other);
     } }),
-    menuItem('panel-top', { id: 'tab-close-right', label: '关闭右侧标签页', enabled: right.length > 0, click: () => {
+    menuItem('panel-right-close', { id: 'tab-close-right', label: '关闭右侧标签页', enabled: right.length > 0, click: () => {
       for (const other of right) close(other);
     } }),
   ]);
@@ -687,18 +711,19 @@ function buildBookmarkMenu(key, onRename) {
     click: () => { for (const page of pages) createTab(page.url, false); },
   }));
   if (item?.url) entries.push(
-    menuItem('external-link', { id: 'bookmark-open-current', label: '在当前标签页中打开', click: () => navigate(tabs.get(active), item.url) }),
+    menuItem('panel-top', { id: 'bookmark-open-current', label: '在当前标签页中打开', click: () => navigate(tabs.get(active), item.url) }),
     menuItem('link', { id: 'bookmark-copy', label: '复制书签地址', click: () => clipboard.writeText(item.url) }),
   );
+  if (item && entries.length) entries.push({ type: 'separator' });
   if (item) entries.push(
-    menuItem('text-cursor-input', { id: 'bookmark-rename', label: '重命名', click: () => onRename?.(item) }),
-    ...(item.url ? [menuItem('text-cursor-input', { id: 'bookmark-edit', label: '编辑书签', click: () => bookmarkCommand('edit', item) })] : []),
-    menuItem('folder', { id: 'bookmark-move', label: '移动', click: () => bookmarkCommand('move', item) }),
-    menuItem('scissors', { id: 'bookmark-delete', label: '删除', click: () => bookmarkCommand('delete', item) }),
+    menuItem('pencil', { id: 'bookmark-rename', label: '重命名', click: () => onRename?.(item) }),
+    ...(item.url ? [menuItem('file-pen-line', { id: 'bookmark-edit', label: '编辑书签', click: () => bookmarkCommand('edit', item) })] : []),
+    menuItem('folder-input', { id: 'bookmark-move', label: '移动', click: () => bookmarkCommand('move', item) }),
+    menuItem('trash-2', { id: 'bookmark-delete', label: '删除', click: () => bookmarkCommand('delete', item) }),
   );
   if (entries.length) entries.push({ type: 'separator' });
   entries.push(
-    menuItem('bookmark', { id: 'bookmark-add-current', label: '收藏当前网页', enabled: Boolean(httpUrl(tabs.get(active)?.view.webContents.getURL())), click: () => {
+    menuItem('bookmark-plus', { id: 'bookmark-add-current', label: '收藏当前网页', enabled: Boolean(httpUrl(tabs.get(active)?.view.webContents.getURL())), click: () => {
       const tab = tabs.get(active);
       const page = tab?.view.webContents;
       const url = httpUrl(page?.getURL());
@@ -707,9 +732,14 @@ function buildBookmarkMenu(key, onRename) {
       if (existing) bookmarkCommand('edit', existing);
       else saveBookmarks([{ url, title: page.getTitle() || url, favicon: tab.favicon, parentId: item?.id ?? item?.parentId }, ...bookmarks]);
     } }),
-    menuItem('folder', { id: 'bookmark-folder-new', label: '新建文件夹', click: () => bookmarkCommand('folder', item) }),
-    menuItem('bookmark', { id: 'bookmark-manager', label: '管理书签', accelerator: 'CommandOrControl+Shift+O', click: () => togglePanel('bookmarks', true) }),
-    menuItem('panel-top', { id: 'bookmark-bar-toggle', label: '始终显示书签栏', type: 'checkbox', checked: bookmarkBarMode === 'always', accelerator: 'CommandOrControl+Shift+B', click: () => setBookmarkBarMode(bookmarkBarMode === 'always' ? 'home' : 'always') }),
+    menuItem('folder-plus', { id: 'bookmark-folder-new', label: '新建文件夹', click: () => bookmarkCommand('folder', item) }),
+    { type: 'separator' },
+    menuItem('library', { id: 'bookmark-manager', label: '管理书签', accelerator: 'CommandOrControl+Shift+O', click: () => togglePanel('bookmarks', true) }),
+    {
+      id: 'bookmark-bar-toggle', label: '始终显示书签栏', type: 'checkbox', checked: bookmarkBarMode === 'always',
+      accelerator: 'CommandOrControl+Shift+B', registerAccelerator: false,
+      click: item => setBookmarkBarMode(item.checked ? 'always' : 'home'),
+    },
   );
   return Menu.buildFromTemplate(entries);
 }
@@ -813,11 +843,114 @@ function buildThemeMenu() {
   ].map(([mode, label]) => ({ id: 'theme-' + mode, label, type: 'radio', checked: nativeTheme.themeSource === mode, click: () => setTheme(mode) })));
 }
 
+function refreshDefaultBrowser() {
+  defaultBrowserState = defaultBrowserService.status();
+}
+
+function syncDefaultBrowser() {
+  if (!defaultBrowserService || panel !== 'settings') return;
+  refreshDefaultBrowser();
+  if (defaultBrowserState.isDefault) defaultBrowserMessage = '';
+  publish();
+}
+
+async function requestDefaultBrowser() {
+  if (!defaultBrowserService || defaultBrowserOpening) return;
+  if (!defaultBrowserService.supported) {
+    defaultBrowserMessage = '当前系统不支持设置默认浏览器。';
+    publish();
+    return;
+  }
+  defaultBrowserOpening = true;
+  try {
+    defaultBrowserService.register();
+  } catch {
+    defaultBrowserOpening = false;
+    defaultBrowserMessage = '无法注册默认浏览器，请重试或检查系统权限。';
+    publish();
+    return;
+  }
+  refreshDefaultBrowser();
+  defaultBrowserMessage = '已将 Petrel 注册到系统。请在打开的 Windows“默认应用”设置中将 Petrel 设为默认浏览器。';
+  publish();
+  try {
+    await defaultBrowserService.openSettings();
+  } catch {
+    defaultBrowserMessage = '无法打开 Windows“默认应用”设置，请手动打开设置并将 Petrel 设为默认浏览器。';
+    publish();
+  } finally {
+    defaultBrowserOpening = false;
+  }
+}
+
+function currentSite() {
+  const tab = tabs.get(active);
+  if (!tab || tab.home || tab.error || panel || tab.pendingUrl) return null;
+  return URL.parse(httpUrl(tab.view.webContents.getURL()))?.origin ?? null;
+}
+
+function openDataDialog(origin) {
+  if (dataWindow || clearingData) return;
+  addressSuggestions.close('dismiss');
+  dataTarget = origin ? { id: active, origin } : null;
+  const child = new BrowserWindow({
+    parent: window, modal: true, show: false, width: 516, height: origin ? 554 : 574, useContentSize: true,
+    icon: path.join(__dirname, '../../assets/branding/petrel-icon-v2.png'),
+    resizable: false, minimizable: false, maximizable: false, autoHideMenuBar: true,
+    title: origin ? '删除当前网站的浏览数据' : '删除浏览数据',
+    webPreferences: { sandbox: true, preload: path.join(__dirname, '../preload/shell.js') },
+  });
+  dataWindow = child;
+  child.setMenu(null);
+  child.on('close', event => { if (clearingData) event.preventDefault(); });
+  child.once('closed', () => {
+    dataWindow = null;
+    dataTarget = null;
+  });
+  child.once('ready-to-show', () => child.show());
+  const url = new URL(window.webContents.getURL());
+  url.searchParams.set('dataDialog', origin ?? '');
+  url.searchParams.set('theme', nativeTheme.shouldUseDarkColors ? 'dark' : 'light');
+  child.loadURL(url.href).catch(() => { if (!child.isDestroyed()) child.destroy(); });
+}
+
+function trustDataDialog(event) {
+  return dataWindow && event.sender === dataWindow.webContents && event.senderFrame === event.sender.mainFrame;
+}
+
+async function deleteBrowserData(event, selection, minutes) {
+  if (!trustDataDialog(event) || clearingData) return { error: '当前无法删除浏览数据。' };
+  const target = dataTarget;
+  const matchesTarget = () => active === target.id && currentSite() === target.origin;
+  if (target && !matchesTarget()) return { error: '当前网站已变化，请取消后重新打开。' };
+  clearingData = true;
+  try {
+    await clearBrowsingData(selection, target ? tabs.get(active).view.webContents.session : profile, browsingHistory, downloads, closedTabs, target?.origin ?? null, minutes, passwords);
+    if (selection.includes('history')) {
+      historyRevision++;
+      historyMessage = '';
+    }
+    if (target && matchesTarget()) {
+      const tab = tabs.get(active);
+      if (selection.includes('history')) tab.skipVisitUrl = tab.view.webContents.getURL();
+      reloadTab(tab, selection.includes('cache'));
+    }
+    if (selection.includes('downloads')) send('browser:downloads', [...downloads.values()].map(({ row }) => row));
+    publish();
+    return {};
+  } catch {
+    return { error: '部分数据可能未删除，请重试。' };
+  } finally {
+    clearingData = false;
+  }
+}
+
 function togglePanel(name, open = panel !== name) {
   addressSuggestions.close('dismiss');
   const tab = tabs.get(active);
   if (!tab) return;
   if (open) {
+    if (name === 'settings') refreshDefaultBrowser();
     if (tab.panel !== name) navigate(tab, 'petrel://' + name);
     return;
   }
@@ -835,28 +968,25 @@ function toggleTranslation() {
 function buildToolsMenu() {
   const controls = pageControls.state();
   return Menu.buildFromTemplate([
+    privateTabItem(),
+    { type: 'separator' },
     menuItem('key-round', { id: 'passwords', label: '密码', accelerator: 'CommandOrControl+Shift+P', click: () => togglePanel('passwords', true) }),
     menuItem('bookmark', { id: 'bookmarks', label: '书签', accelerator: 'CommandOrControl+Shift+O', click: () => togglePanel('bookmarks', true) }),
     menuItem('download', { id: 'downloads', label: '下载', accelerator: 'CommandOrControl+J', click: () => togglePanel('downloads', true) }),
     menuItem('history', { id: 'history', label: '历史记录', accelerator: 'CommandOrControl+H', click: () => togglePanel('history', true) }),
+    menuItem('trash-2', { id: 'clear-browsing-data', label: '删除浏览数据…', accelerator: 'CommandOrControl+Shift+Delete', click: () => openDataDialog(null) }),
     menuItem('key-round', { id: 'ai', label: 'AI', accelerator: 'CommandOrControl+Shift+A', click: () => togglePanel('ai', true) }),
     menuItem('text-cursor-input', { id: 'translation', label: '翻译', accelerator: 'CommandOrControl+Shift+Y', click: () => togglePanel('translation', true) }),
+    menuItem('search', { id: 'engines', label: '引擎管理', accelerator: 'CommandOrControl+Shift+E', click: () => togglePanel('engines', true) }),
     menuItem('panel-top', { id: 'settings', label: '设置', accelerator: 'CommandOrControl+,', click: () => togglePanel('settings', true) }),
-    { type: 'separator' },
-    menuItem('panel-top', { label: '书签栏', submenu: [
-      menuItem('pin', { id: 'bookmark-bar-always', label: '始终显示', type: 'radio', checked: bookmarkBarMode === 'always',
-        accelerator: bookmarkBarMode === 'home' ? 'CommandOrControl+Shift+B' : undefined, click: () => setBookmarkBarMode('always') }),
-      menuItem('house', { id: 'bookmark-bar-home', label: '仅在空白页和开始页显示', type: 'radio', checked: bookmarkBarMode === 'home',
-        accelerator: bookmarkBarMode === 'always' ? 'CommandOrControl+Shift+B' : undefined, click: () => setBookmarkBarMode('home') }),
-    ] }),
     { type: 'separator' },
     menuItem('search', { id: 'zoom', label: '页面缩放（' + Math.round(controls.zoomFactor * 100) + '%）', submenu: [
       menuItem('search', { id: 'zoom-in', label: '放大', accelerator: 'CommandOrControl+Plus', enabled: controls.canZoomIn, click: () => pageControls.act('zoom-in') }),
       menuItem('search', { id: 'zoom-out', label: '缩小', accelerator: 'CommandOrControl+-', enabled: controls.canZoomOut, click: () => pageControls.act('zoom-out') }),
       menuItem('rotate-cw', { id: 'zoom-reset', label: '恢复 100%', accelerator: 'CommandOrControl+0', enabled: controls.canResetZoom, click: () => pageControls.act('zoom-reset') }),
     ] }),
-    menuItem('panel-top', { id: 'fullscreen', label: controls.fullScreen ? '退出全屏' : '全屏', accelerator: 'F11', click: () => pageControls.act('fullscreen') }),
-    menuItem('panel-top', { id: 'devtools', label: controls.devToolsOpen ? '关闭开发者工具' : '开发者工具', accelerator: 'F12', click: () => pageControls.act('devtools') }),
+    menuItem('expand', { id: 'fullscreen', label: controls.fullScreen ? '退出全屏' : '全屏', accelerator: 'F11', click: () => pageControls.act('fullscreen') }),
+    menuItem('code-xml', { id: 'devtools', label: controls.devToolsOpen ? '关闭开发者工具' : '开发者工具', accelerator: 'F12', click: () => pageControls.act('devtools') }),
     { type: 'separator' },
     menuItem('search', { id: 'find', label: '在网页中查找', accelerator: 'CommandOrControl+F', enabled: Boolean(!panel && tabs.get(active) && !tabs.get(active).home && !tabs.get(active).error), click: openFind }),
   ]);
@@ -879,6 +1009,12 @@ function openToolsMenu() {
 function shortcuts(event, input) {
   if (input.type !== 'keyDown') return;
   const key = input.key.toLowerCase();
+  if (dataWindow) return;
+  if ((input.control || input.meta) && input.shift && !input.alt && key === 'delete') {
+    event.preventDefault();
+    openDataDialog(null);
+    return;
+  }
   if (bookmarkRenaming && key === 'escape') return;
   if (addressSuggestions.handleEscape(event, input)) return;
   if (pageControls.shortcut(event, input)) return;
@@ -893,6 +1029,8 @@ function shortcuts(event, input) {
     const tab = tabs.get(active);
     if (!tab?.findOpen) openFind();
     else findInTab(tab.findQuery, !input.shift, true);
+  } else if (control && !input.alt && input.shift && key === 'n') {
+    createTab(undefined, true, true);
   } else if (control && !input.alt && input.shift && key === 't') {
     restoreTab();
   } else if (control && !input.alt && (key === 'tab' || (!input.shift && ['pageup', 'pagedown'].includes(key)))) {
@@ -943,6 +1081,7 @@ function shortcuts(event, input) {
 }
 
 function buildPageMenu(page, params) {
+  const incognito = page.session !== profile;
   const { editFlags, frame, hasImageContents, isEditable, linkURL, mediaFlags, mediaType, selectionText, srcURL, x, y } = params;
   const link = httpUrl(linkURL);
   const source = httpUrl(srcURL);
@@ -950,7 +1089,7 @@ function buildPageMenu(page, params) {
   const mediaLabel = { image: '图片', video: '视频', audio: '音频' }[mediaType];
   const playable = mediaType === 'video' || mediaType === 'audio';
   const sourceItems = mediaLabel && source ? [
-    menuItem('external-link', { label: '在新标签页中打开' + mediaLabel, click: () => createTab(source, false) }),
+    menuItem('external-link', { label: '在新标签页中打开' + mediaLabel, click: () => createTab(source, false, incognito) }),
     menuItem('link', { label: '复制' + mediaLabel + '地址', click: () => clipboard.writeText(source) }),
     ...(!playable || mediaFlags.canSave ? [
       menuItem('download', { label: mediaLabel + '另存为…', click: () => page.downloadURL(source) }),
@@ -972,7 +1111,7 @@ function buildPageMenu(page, params) {
   };
   const groups = [
     link && [
-      menuItem('external-link', { label: '在新标签页中打开链接', click: () => createTab(link, false) }),
+      menuItem('external-link', { label: '在新标签页中打开链接', click: () => createTab(link, false, incognito) }),
       menuItem('link', { label: '复制链接地址', click: () => clipboard.writeText(link) }),
       menuItem('download', { label: '链接另存为…', click: () => page.downloadURL(link) }),
     ],
@@ -1008,7 +1147,7 @@ function buildPageMenu(page, params) {
     ],
     !isEditable && selected && [
       menuItem('copy', { label: '复制选中文字', accelerator: 'CommandOrControl+C', role: 'copy', enabled: editFlags.canCopy }),
-      menuItem('search', { label: '在新标签页中搜索选中文字', click: () => createTab('https://www.google.com/search?q=' + encodeURIComponent(selected), false) }),
+      menuItem('search', { label: '在新标签页中搜索选中文字', click: () => createTab('https://www.google.com/search?q=' + encodeURIComponent(selected), false, incognito) }),
     ],
     !isEditable && !selected && !link && !mediaLabel && [
       menuItem('arrow-left', { label: '后退', accelerator: 'Alt+Left', enabled: history.canGoBack(), click: () => history.goBack() }),
@@ -1027,17 +1166,20 @@ function buildPageMenu(page, params) {
   return Menu.buildFromTemplate(items);
 }
 
-function createTab(url, foreground = true) {
+function createTab(url, foreground = true, incognito = Boolean(url && tabs.get(active)?.incognito)) {
   const id = ++nextId;
   const view = new WebContentsView({
-    webPreferences: { session: profile, sandbox: true, preload: path.join(__dirname, '../preload/password.js') },
+    webPreferences: {
+      session: incognito ? privateSessions.acquire() : profile,
+      sandbox: true, preload: incognito ? undefined : path.join(__dirname, '../preload/password.js'),
+    },
   });
-  const tab = { id, view, home: !url, error: '', pendingUrl: httpUrl(url) || '', findOpen: false, findQuery: '', findResult: { activeMatchOrdinal: 0, matches: 0 } };
+  const tab = { id, view, incognito, home: !url, error: '', pendingUrl: httpUrl(url) || '', findOpen: false, findQuery: '', findResult: { activeMatchOrdinal: 0, matches: 0 } };
   tabs.set(id, tab);
   window.contentView.addChildView(view);
   const page = view.webContents;
   pageControls.observe(page);
-  trackIconRedirects(page, (sources, target) => {
+  if (!incognito) trackIconRedirects(page, (sources, target) => {
     const associated = associateBookmarkIcons(bookmarks, sources, target);
     if (associated !== bookmarks) saveBookmarks(withCachedIcons(associated), bookmarkMessage);
   });
@@ -1046,7 +1188,7 @@ function createTab(url, foreground = true) {
   });
   page.setWindowOpenHandler(({ url, disposition }) => {
     const target = httpUrl(url);
-    if (target) createTab(target, disposition !== 'background-tab');
+    if (target) createTab(target, disposition !== 'background-tab', incognito);
     return { action: 'deny' };
   });
   page.on('will-navigate', (event, url) => { if (!httpUrl(url) && !internalPage(url)) event.preventDefault(); });
@@ -1059,6 +1201,7 @@ function createTab(url, foreground = true) {
   });
   page.on('did-start-loading', publish);
   page.on('did-stop-loading', () => {
+    tab.skipVisitUrl = null;
     tab.pendingUrl = '';
     publish();
   });
@@ -1087,7 +1230,7 @@ function createTab(url, foreground = true) {
     tab.iconSources = undefined;
     const origin = URL.parse(httpUrl(target))?.origin;
     tab.favicon = undefined;
-    if (origin) {
+    if (origin && !incognito) {
       try {
         tab.favicon = browsingHistory?.icon(origin, nativeTheme.shouldUseDarkColors);
       } catch {
@@ -1096,7 +1239,9 @@ function createTab(url, foreground = true) {
       tab.favicon ??= bookmarks.find(item => item.favicon && item.url === target)?.favicon
         ?? bookmarks.find(item => item.favicon && bookmarkIconOrigins(item.url, item.iconUrl).includes(origin))?.favicon;
     }
-    recordVisit(tab, target);
+    if (tab.skipVisitUrl === target) tab.visitId = null;
+    else recordVisit(tab, target);
+    tab.skipVisitUrl = null;
     layout();
     publish();
   });
@@ -1171,11 +1316,17 @@ function createTab(url, foreground = true) {
 }
 
 function handle(event, action, value) {
+  if (action === 'dismiss-data-dialog' && trustDataDialog(event)) return dataWindow.close();
   if (!trustShell(event)) return;
   if (pageControls.act(action)) return;
   const tab = tabs.get(active);
   const page = tab?.view.webContents;
   switch (action) {
+    case 'site-data': {
+      const origin = currentSite();
+      if (origin) openDataDialog(origin);
+      break;
+    }
     case 'ready': publish(); break;
     case 'theme-menu': popupMenu(buildThemeMenu(), value); break;
     case 'theme-set': setTheme(value); break;
@@ -1191,7 +1342,16 @@ function handle(event, action, value) {
     case 'bookmark-open-new':
       if (bookmarks.some(item => item.url === value)) createTab(value, false);
       break;
-    case 'navigate': if (typeof value === 'string') navigate(tab, address(value)); break;
+    case 'navigate': {
+      const input = typeof value === 'string' ? value : value?.input;
+      if (!page || typeof input !== 'string' || !input.trim()) break;
+      const engine = value?.engine;
+      const loaded = navigate(tab, address(input, engine));
+      if (engine === '豆包') {
+        void loaded.then(() => sendDoubao(page, input.trim())).catch(() => {});
+      }
+      break;
+    }
     case 'back': if (page?.navigationHistory.canGoBack()) page.navigationHistory.goBack(); break;
     case 'forward': if (page?.navigationHistory.canGoForward()) page.navigationHistory.goForward(); break;
     case 'reload':
@@ -1204,9 +1364,11 @@ function handle(event, action, value) {
     case 'passwords': togglePanel('passwords'); break;
     case 'history': togglePanel('history'); break;
     case 'bookmark-bar-mode': if (typeof value === 'string') setBookmarkBarMode(value); break;
+    case 'default-browser-set': void requestDefaultBrowser(); break;
     case 'ai': togglePanel('ai'); break;
     case 'translation': toggleTranslation(); break;
     case 'settings': togglePanel('settings'); break;
+    case 'engines': togglePanel('engines'); break;
     case 'tools': openToolsMenu(); break;
     case 'bookmark-manage': togglePanel('bookmarks', true); break;
     case 'password-accept':
@@ -1277,6 +1439,7 @@ function handle(event, action, value) {
 }
 
 app.whenReady().then(() => {
+  if (!primaryInstance) return;
   if (process.platform === 'win32') app.setAppUserModelId('com.petrel.browser');
   try {
     const saved = fs.readFileSync(path.join(app.getPath('userData'), 'theme-mode'), 'utf8');
@@ -1285,6 +1448,13 @@ app.whenReady().then(() => {
     nativeTheme.themeSource = 'system';
     if (error.code !== 'ENOENT') themeMessage = '无法读取主题设置，请重新选择。';
   }
+  defaultBrowserService = createDefaultBrowser({
+    execPath: process.execPath,
+    appPath: app.isPackaged ? null : app.getAppPath(),
+    development: !app.isPackaged && process.argv.includes('--dev'),
+    openSettings: uri => shell.openExternal(uri),
+  });
+  refreshDefaultBrowser();
   loadBookmarks();
   try {
     fs.mkdirSync(app.getPath('userData'), { recursive: true });
@@ -1309,11 +1479,15 @@ app.whenReady().then(() => {
   profile.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   profile.setPermissionCheckHandler(() => false);
   window = new BrowserWindow({
-    title: 'Petrel', width: 1200, height: 800, minWidth: 680, minHeight: 470,
+    title: 'Petrel', width: 1200, height: 800, minWidth: 680, minHeight: 470, show: false,
     icon: path.join(__dirname, '../../assets/branding/petrel-icon-v2.png'),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1d2320' : '#f5f4ee', titleBarStyle: 'hidden',
     titleBarOverlay: { color: nativeTheme.shouldUseDarkColors ? '#171d1a' : '#eae9e1', symbolColor: nativeTheme.shouldUseDarkColors ? '#e4ebe4' : '#353c32', height: tabBarHeight },
     webPreferences: { preload: path.join(__dirname, '../preload/shell.js'), sandbox: true },
+  });
+  window.once('ready-to-show', () => {
+    window.maximize();
+    window.show();
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   const devServer = !app.isPackaged && process.env.VITE_DEV_SERVER_URL;
@@ -1338,13 +1512,21 @@ app.whenReady().then(() => {
   nativeTheme.on('updated', applyTheme);
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.webContents.on('before-input-event', shortcuts);
+  window.on('enter-full-screen', () => {
+    addressSuggestions.close('dismiss');
+    layout();
+    const tab = tabs.get(active);
+    if (tab && !panel && !tab.home && !tab.error) tab.view.webContents.focus();
+  });
+  window.on('leave-full-screen', layout);
   window.on('resize', () => {
     layout();
     if (!window.isDestroyed()) window.webContents.send('browser:resize', window.getContentSize()[0]);
   });
+  window.on('focus', syncDefaultBrowser);
   window.on('closed', () => {
     nativeTheme.off('updated', applyTheme);
-    for (const { view } of tabs.values()) view.webContents.close();
+    for (const tab of tabs.values()) disposeTab(tab);
     tabs.clear();
   });
   downloads = createDownloads({
@@ -1354,6 +1536,7 @@ app.whenReady().then(() => {
   ipcMain.on('browser:action', handle);
   ipcMain.on('password:offer', offerPassword);
   ipcMain.handle('password:manage', passwordAction);
+  ipcMain.handle('browser:clear-data', deleteBrowserData);
   ipcMain.handle('history:manage', manageHistory);
   ipcMain.handle('translation:settings', translationSettings);
   ipcMain.handle('ai:settings', aiSettings);
@@ -1382,7 +1565,12 @@ app.whenReady().then(() => {
     passwordStatus = '无法打开系统加密的本地密码库。';
     publish();
   });
-  createTab();
+  const startupUrls = pendingExternalUrls.splice(0);
+  if (startupUrls.length) {
+    for (const [index, url] of startupUrls.entries()) createTab(url, index === startupUrls.length - 1);
+  } else {
+    createTab();
+  }
   if (devServer) window.loadURL(devServer).catch(() => {});
   else window.loadFile(path.join(__dirname, '../..', 'dist', 'renderer', 'index.html'));
 });

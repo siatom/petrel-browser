@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('browser', {
   onFindFocus: callback => ipcRenderer.on('browser:find-focus', () => callback()),
   onResize: callback => ipcRenderer.on('browser:resize', (_, width) => callback(width)),
   managePassword: (action, value) => ipcRenderer.invoke('password:manage', action, value),
+  clearBrowsingData: (selection, minutes) => ipcRenderer.invoke('browser:clear-data', selection, minutes),
   manageHistory: (action, value) => ipcRenderer.invoke('history:manage', action, value),
   suggestAddress: value => ipcRenderer.invoke('address:suggest', value),
   addressCommand: (action, value) => ipcRenderer.send('address:command', action, value),

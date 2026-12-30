@@ -10,6 +10,7 @@ import {
 export const state = reactive<BrowserState>({
   pageControls: { zoomFactor: 1, canZoomIn: false, canZoomOut: false, canResetZoom: false, fullScreen: false, devToolsOpen: false },
   theme: { mode: 'system', dark: false, message: '' },
+  defaultBrowser: { supported: false, isDefault: false, registered: false, message: '' },
   tabs: [],
   active: 0,
   panel: null,

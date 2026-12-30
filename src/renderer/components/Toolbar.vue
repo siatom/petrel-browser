@@ -53,8 +53,8 @@ const toolsLabel = computed(() => ongoing.value ? '浏览器菜单，' + ongoing
         @click="act('reload')"
       >
         <svg class="navigation-glyph reload-glyph" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M3 12a9 9 0 0 1 15-6.75L21 8"/><path d="M21 3v5h-5"/>
-          <path d="M21 12a9 9 0 0 1-15 6.75L3 16"/><path d="M3 21v-5h5"/>
+          <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/>
+          <path d="M21 3v5h-5"/>
         </svg>
         <svg class="navigation-glyph stop-glyph" viewBox="0 0 24 24" aria-hidden="true"><rect width="12" height="12" x="6" y="6" rx="1"/></svg>
         <span class="sr-only">刷新</span>

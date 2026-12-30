@@ -9,6 +9,13 @@ export interface ThemeState {
   message: string;
 }
 
+export interface DefaultBrowserState {
+  supported: boolean;
+  isDefault: boolean;
+  registered: boolean;
+  message: string;
+}
+
 export interface TabState {
   id: number;
   title: string;
@@ -19,6 +26,7 @@ export interface TabState {
   error: string;
   back: boolean;
   forward: boolean;
+  incognito: boolean;
   home?: boolean;
 }
 
@@ -64,6 +72,7 @@ export interface BrowserState {
     devToolsOpen: boolean;
   };
   theme: ThemeState;
+  defaultBrowser: DefaultBrowserState;
   tabs: TabState[];
   active: number;
   panel: string | null;
@@ -166,8 +175,9 @@ export interface BrowserBridge {
   onFindFocus(callback: () => void): void;
   onResize(callback: (width: number) => void): void;
   managePassword(action: string, value?: unknown): Promise<PasswordResult>;
+  clearBrowsingData(selection: string[], minutes: number): Promise<ActionError>;
   manageHistory(action: string, value?: unknown): Promise<HistoryPage & ActionError>;
-  suggestAddress(value: { query: string; bounds: { x: number; y: number; width: number } }): Promise<{ rows: AddressSuggestion[] }>;
+  suggestAddress(value: { engine: string; query: string; bounds: { x: number; y: number; width: number } }): Promise<{ rows: AddressSuggestion[] }>;
   addressCommand(action: string, value?: unknown): void;
   onAddressClosed(callback: (reason: string) => void): void;
   manageTranslation(action: string, value?: unknown): Promise<TranslationResult & ActionError>;

@@ -67,6 +67,17 @@ async function run() {
       tabs: [{ id: 1, title: '新标签页', url: 'about:blank', home: true, muted: false, loading: false, error: '', back: false, forward: false }],
     });
     await until(() => owner.webContents.executeJavaScript('Boolean(document.querySelector(".tab.active"))'));
+    for (const visible of [true, false]) {
+      owner.webContents.send('browser:state', { bookmarkBarVisible: visible, bookmarks: visible ? bookmarks : [] });
+      await until(() => owner.webContents.executeJavaScript(`document.querySelector('#bookmark-bar').hidden === ${!visible}`));
+      const layout = await owner.webContents.executeJavaScript(`(() => {
+        const rect = selector => document.querySelector(selector).getBoundingClientRect();
+        const address = rect('#address-form');
+        const below = ${visible} ? rect('.bookmark-shortcut').top : rect('.toolbar').bottom - 1;
+        return [address.top - rect('.top').bottom, below - address.bottom, rect('main').top];
+      })()`);
+      assert.deepEqual(layout, [8, 8, visible ? 115 : 86]);
+    }
     await until(() => owner.webContents.executeJavaScript('document.activeElement.id === "query"'));
     await owner.webContents.executeJavaScript('document.querySelector("#address").focus()');
     owner.webContents.send('browser:focus');
@@ -208,7 +219,76 @@ async function run() {
       input.value;
     }`), 'https://example.net/slow');
     await until(() => submitted.length === 2);
+    assert.deepEqual(await owner.webContents.executeJavaScript(`
+      Array.from(document.querySelectorAll('#engine optgroup'), group => group.label)
+    `), ['搜索引擎', 'AI 引擎']);
+    assert.equal(await owner.webContents.executeJavaScript(`(async () => {
+      const options = [...document.querySelectorAll('#engine option')];
+      const urls = options.map(option => getComputedStyle(option, '::before').backgroundImage);
+      await Promise.all(urls.map(url => {
+        const icon = new Image();
+        icon.src = url.slice(5, -2);
+        return icon.decode();
+      }));
+      return new Set(urls).size;
+    })()`), 5);
     assert.equal(submitted[1], 'https://example.net/slow');
+    await owner.webContents.executeJavaScript(`{
+      const input = document.querySelector('#address');
+      const engine = document.querySelector('#engine');
+      input.focus();
+      input.value = '中文问题 & 1';
+      engine.focus();
+      engine.value = 'DeepSeek';
+      engine.dispatchEvent(new Event('change'));
+      input.form.requestSubmit();
+    }`);
+    await until(() => submitted.length === 3);
+    assert.equal(await owner.webContents.executeJavaScript(`
+      getComputedStyle(document.querySelector('#engine option:checked'), '::before').backgroundImage
+        === 'url("' + document.querySelector('.engine-picker > img').src + '")'
+    `), true);
+    assert.deepEqual(submitted[2], { engine: 'DeepSeek', input: '中文问题 & 1' });
+    assert.equal(popup.isVisible(), false);
+    const evaluate = script => owner.webContents.executeJavaScript(script);
+    owner.webContents.send('browser:state', { panel: 'settings' });
+    await until(() => evaluate('document.querySelector("#engine-settings").getClientRects().length > 0'));
+    await evaluate(`
+      document.querySelector('[aria-label="默认引擎 Bing"]').click();
+      document.querySelector('[aria-label="上移Bing"]').click();
+      document.querySelector('[aria-label="隐藏DeepSeek"]').click();
+    `);
+    assert.equal(await evaluate(`document.querySelector('[aria-label="隐藏Bing"]').disabled`), true);
+    await owner.loadFile(path.resolve(__dirname, '../../dist/renderer/index.html'));
+    owner.webContents.send('browser:state', { active: 3, panel: null, tabs: [{ id: 3, url: 'about:blank', home: true }] });
+    await until(() => evaluate('document.querySelector("#engine")?.value === "Bing"'));
+    assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("#engine option"), item => item.value)'),
+      ['Bing', 'Google', 'ChatGPT', '豆包']);
+    await evaluate('document.querySelector("#engine-settings header button").click()');
+    await until(() => evaluate('document.querySelector("#engine").value === "Google" && document.querySelector("#engine").length === 5'));
+    const measureTabs = async count => {
+      const tabs = Array.from({ length: count }, (_, i) => ({ id: i + 1, title: '标签页 ' + (i + 1), url: 'about:blank', home: true }));
+      owner.webContents.send('browser:state', { active: count, tabs });
+      await until(() => evaluate(`document.querySelectorAll('#tabs .tab').length === ${count}`));
+      return evaluate(`{
+        const tab = document.querySelector('.tab.active');
+        const icon = tab.querySelector('.tab-favicon').getBoundingClientRect();
+        const rect = tab.getBoundingClientRect();
+        const strip = document.querySelector('#tabs').getBoundingClientRect();
+        ({
+          width: rect.width,
+          title: tab.querySelector('.tab-title span').offsetWidth > 0,
+          close: tab.querySelector('.tab-close').offsetWidth > 0,
+          centered: Math.abs(icon.left + icon.width / 2 - rect.left - rect.width / 2) < 1,
+          visible: icon.width === 16 && icon.left >= strip.left && icon.right <= strip.right,
+        });
+      }`);
+    };
+    assert.equal((await measureTabs(1)).width, 240);
+    const medium = await measureTabs(4);
+    assert.ok(medium.width < 240 && medium.title && medium.close);
+    assert.deepEqual(await measureTabs(40), { width: 32, title: false, close: false, centered: true, visible: true });
+    assert.equal((await measureTabs(1)).close, true);
   } finally {
     controls.close('dismiss');
     ipcMain.off('browser:action', onAction);

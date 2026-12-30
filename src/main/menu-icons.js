@@ -1,17 +1,22 @@
 const path = require('node:path');
 const { nativeImage, nativeTheme } = require('electron');
 
-const names = 'key-round bookmark download history panel-top pin house external-link link image play pause volume-x volume-2 repeat undo-2 redo-2 scissors copy clipboard text-cursor-input search arrow-left arrow-right rotate-cw folder'.split(' ');
+const names = 'key-round bookmark download history panel-top pin house external-link link image play pause volume-x volume-2 repeat undo-2 redo-2 scissors copy clipboard text-cursor-input search arrow-left arrow-right rotate-cw folder ghost maximize code expand code-xml x copy-x panel-right-close'.split(' ');
 const cache = new Map();
-let atlas;
+const bookmarkIcons = 'bookmark-plus folder-plus library pencil folder-input trash-2 toggle-left toggle-right file-pen-line'.split(' ');
+const atlases = new Map();
 const iconSize = 32;
+const positions = { ghost: 0, maximize: 1, code: 2 };
 
 function menuItem(icon, options) {
   const dark = nativeTheme.shouldUseDarkColors;
   const key = icon + ':' + dark;
   if (!cache.has(key)) {
-    atlas ??= nativeImage.createFromPath(path.join(__dirname, '../../assets/menu/icons.png'));
-    const tile = atlas.crop({ x: names.indexOf(icon) * iconSize, y: dark ? iconSize : 0, width: iconSize, height: iconSize });
+    const bookmark = bookmarkIcons.includes(icon);
+    const file = bookmark ? 'bookmarks.png' : 'icons.png';
+    const index = (bookmark ? bookmarkIcons : names).indexOf(icon);
+    if (!atlases.has(file)) atlases.set(file, nativeImage.createFromPath(path.join(__dirname, '../../assets/menu', file)));
+    const tile = atlases.get(file).crop({ x: index * iconSize, y: dark ? iconSize : 0, width: iconSize, height: iconSize });
     const image = tile.resize({ width: 16, height: 16 });
     image.addRepresentation({ buffer: tile.toPNG(), scaleFactor: 2 });
     if (process.platform === 'darwin') image.setTemplateImage(true);

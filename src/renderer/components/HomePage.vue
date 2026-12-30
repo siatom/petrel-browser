@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import { engine, placeholder } from '../store/engine';
 import { act, activeTab, focusAddressInput, state, tabUrl } from '../store/browser';
 import petrelIcon from '../../../assets/branding/petrel-icon-v2.png';
 
@@ -48,7 +49,7 @@ function onEnter(event: KeyboardEvent): void {
 function submit(): void {
   const input = queryRef.value;
   if (!input || composing || !input.value.trim()) return;
-  act('navigate', input.value);
+  act('navigate', engine.value === 'Google' ? input.value : { input: input.value, engine: engine.value });
   input.value = '';
   input.blur();
 }
@@ -62,7 +63,7 @@ function submit(): void {
       <form id="home-form" class="field home-search" @submit.prevent="submit">
         <svg class="lucide-icon search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
         <input
-          id="query" ref="queryRef" aria-label="搜索或输入网址" placeholder="搜索或输入网址" autocomplete="off" spellcheck="false"
+          id="query" ref="queryRef" aria-label="搜索或输入网址" :placeholder="placeholder" autocomplete="off" spellcheck="false"
           @input="onInput" @compositionstart="composing = true" @compositionend="endComposition" @keydown.enter="onEnter"
         >
         <button aria-label="访问" title="访问">

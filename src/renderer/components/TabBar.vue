@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { act, state } from '../store/browser';
 import type { TabState } from '../api/bridge';
 import defaultTabIcon from '../../../assets/icons/default-bookmark.svg';
+import privateTabIcon from '../../../assets/icons/private-ghost.svg';
 import petrelIcon from '../../../assets/branding/petrel-icon-v2.png';
 
 const tabsRef = ref<HTMLElement>();
@@ -25,6 +26,7 @@ function closeTab(id: number): void {
 }
 
 function tabFavicon(tab: TabState): string {
+  if (tab.incognito) return privateTabIcon;
   return tab.home ? petrelIcon : tab.favicon || defaultTabIcon;
 }
 
@@ -63,7 +65,7 @@ watch(() => [state.active, state.tabs.length] as const, async () => {
         v-for="tab in state.tabs"
         :key="tab.id"
         class="tab"
-        :class="{ active: tab.id === state.active }"
+        :class="{ active: tab.id === state.active, incognito: tab.incognito }"
         :data-tab-id="tab.id"
         @contextmenu="onTabContext($event, tab.id)"
         @auxclick="onTabAux($event, tab.id)"
@@ -72,6 +74,7 @@ watch(() => [state.active, state.tabs.length] as const, async () => {
           type="button"
           class="tab-title"
           role="tab"
+          :aria-label="(tab.incognito ? '无痕 · ' : '') + tab.title"
           :aria-selected="tab.id === state.active"
           :title="tab.title + (tab.muted ? ' · 已静音' : '')"
           @click="selectTab(tab.id)"

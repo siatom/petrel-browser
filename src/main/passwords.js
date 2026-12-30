@@ -75,9 +75,11 @@ async function openPasswords(file) {
         const existing = entries.find(item => item.origin === origin && item.username === username);
         if (original && existing && original.id !== existing.id) throw new Error('该网站和用户名已有保存的密码。');
         const key = (original ?? existing)?.id ?? randomUUID();
-        return [{ id: key, origin, username, password }, ...entries.filter(item => item.id !== key)];
+        return [{ id: key, origin, username, password, updatedAt: Date.now() }, ...entries.filter(item => item.id !== key)];
       });
     },
+    clearRange: (origin, since) => change(() => entries.filter(item =>
+      (origin && item.origin !== origin) || (since && !(item.updatedAt >= since)))),
     remove: id => change(() => entries.filter(item => item.id !== id)),
   };
 }

@@ -68,14 +68,15 @@ function createAddressSuggestions({ owner, getHistory, getBookmarks, internalPag
 
   function suggest(event, value) {
     if (!trusted(event)) return { rows: [] };
-    const { query, bounds } = value ?? {};
+    const { query, bounds, engine } = value ?? {};
     if (typeof query !== 'string' || query.length > 512 || !bounds ||
       !['x', 'y', 'width'].every(key => Number.isFinite(bounds[key]))) return { rows: [] };
+    const resolve = input => resolveAddress(input, engine === 'Bing' ? 'Bing' : 'Google');
     let rows;
     try {
-      rows = matchAddressSuggestions({ query, history: getHistory(), bookmarks: getBookmarks(), internalPages, resolveAddress });
+      rows = matchAddressSuggestions({ query, history: getHistory(), bookmarks: getBookmarks(), internalPages, resolveAddress: resolve });
     } catch {
-      rows = matchAddressSuggestions({ query, history: null, bookmarks: getBookmarks(), internalPages, resolveAddress });
+      rows = matchAddressSuggestions({ query, history: null, bookmarks: getBookmarks(), internalPages, resolveAddress: resolve });
     }
     if (!rows.length) { close('dismiss'); return { rows }; }
     const content = owner.getContentBounds();

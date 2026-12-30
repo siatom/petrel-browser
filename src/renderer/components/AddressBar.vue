@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import { engine, groups, icons, isChat, placeholder } from '../store/engine';
 import { bridge, type AddressSuggestion } from '../api/bridge';
 import { act, activeTab, state } from '../store/browser';
 import { onAddressInput, onFocus } from '../store/browser';
@@ -16,6 +17,14 @@ let previousAddress = '';
 
 const tab = computed(() => activeTab());
 const url = computed(() => tab.value?.error || (tab.value?.url === 'about:blank' ? '' : tab.value?.url) || '');
+const blank = computed(() => Boolean(tab.value && !state.panel && !url.value && !tab.value.loading));
+const currentEngine = computed(() => blank.value ? engine.value : 'Google');
+function changeEngine(): void {
+  closeSuggestions();
+  inputRef.value?.focus();
+  void suggest(inputRef.value?.value ?? '');
+}
+
 const bookmarked = computed(() => state.bookmarks.some(item => item.url === url.value));
 const starDisabled = computed(() => Boolean(tab.value?.error) || !/^https?:\/\//i.test(url.value));
 const starLabel = computed(() => bookmarked.value ? '移除当前网页的书签' : '收藏当前网页');
@@ -77,13 +86,13 @@ async function suggest(query: string): Promise<void> {
   const input = inputRef.value;
   const form = input?.form;
   const emptyNewTab = !state.panel && !url.value;
-  if (!input || !form || !focused.value || composing || query.length > 512 || (emptyNewTab && !query.trim())) {
+  if ((blank.value && isChat.value) || !input || !form || !focused.value || composing || query.length > 512 || (emptyNewTab && !query.trim())) {
     bridge.addressCommand('close');
     return;
   }
   const rect = form.getBoundingClientRect();
   try {
-    const result = await bridge.suggestAddress({ query, bounds: { x: rect.left, y: rect.bottom, width: rect.width } });
+    const result = await bridge.suggestAddress({ query, engine: currentEngine.value, bounds: { x: rect.left, y: rect.bottom, width: rect.width } });
     if (token !== request || !focused.value || composing) return;
     suggestions.value = result.rows;
     selected.value = query.trim() && result.rows.length ? 0 : -1;
@@ -103,9 +112,10 @@ function onInputFocus(): void {
   void suggest('');
 }
 
-function onInputBlur(): void {
+function onInputBlur(event: FocusEvent): void {
   focused.value = false;
   closeSuggestions();
+  if (event.relatedTarget instanceof HTMLSelectElement && event.relatedTarget.id === 'engine') return;
   restore();
 }
 
@@ -154,7 +164,7 @@ function submit(): void {
   closeSuggestions();
   previousAddress = target;
   input.value = target;
-  act('navigate', target);
+  act('navigate', currentEngine.value === 'Google' ? target : { input: target, engine: currentEngine.value });
   input.blur();
 }
 
@@ -165,12 +175,22 @@ function restore(): void {
 
 <template>
   <form id="address-form" class="field" @submit.prevent="submit">
-    <svg class="lucide-icon search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+    <label v-if="blank" class="engine-picker" @pointerdown="closeSuggestions">
+      <img :src="icons[engine]" width="16" height="16" alt="" draggable="false">
+      <select id="engine" v-model="engine" :title="'切换引擎 · ' + engine" :aria-label="'切换引擎，当前为 ' + engine" @change="changeEngine">
+        <optgroup v-for="{ label, items } in groups" :key="label" :label="label">
+          <option v-for="name in items" :key="name" :value="name" :style="{ '--engine-icon': 'url(' + icons[name] + ')' }">
+            {{ name }}
+          </option>
+        </optgroup>
+      </select>
+    </label>
+    <svg v-else class="lucide-icon search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
     <input
       id="address"
       ref="inputRef"
       aria-label="地址栏"
-      placeholder="搜索或输入网址"
+      :placeholder="blank ? placeholder : '搜索或输入网址'"
       autocomplete="off"
       spellcheck="false"
       role="combobox"
@@ -191,6 +211,20 @@ function restore(): void {
     </div>
     <button
       type="button"
+      v-if="!starDisabled && !state.panel"
+      id="clear-site-data"
+      class="icon site-data"
+      title="删除当前网站的浏览数据"
+      aria-label="删除当前网站的浏览数据"
+      aria-haspopup="dialog"
+      @click="act('site-data')"
+    >
+      <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M3 6h18M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M5 6l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7"/>
+      </svg>
+    </button>
+    <button
+      type="button"
       class="icon bookmark-star"
       :class="{ 'is-bookmarked': bookmarked }"
       id="bookmark-toggle"
@@ -204,3 +238,55 @@ function restore(): void {
     </button>
   </form>
 </template>
+
+<style scoped>
+.site-data { width: 28px; height: 26px; margin-right: -6px; }
+.site-data .lucide-icon { width: 16px; height: 16px; }
+.site-data:hover { background: var(--danger-bg); color: var(--danger); }
+.engine-picker {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin: 0 -4px 0 -8px;
+  border-radius: 6px;
+}
+.engine-picker:hover, .engine-picker:has(select:open) { background: var(--hover); }
+.engine-picker:has(select:focus-visible) { outline: 2px solid var(--focus-strong); }
+.engine-picker select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+#engine, #engine::picker(select) { appearance: base-select; }
+#engine::picker(select) {
+  margin-top: 9px;
+  min-width: 164px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 4px 14px #0002;
+  font: 13px/18px "Segoe UI", "Microsoft YaHei UI", sans-serif;
+}
+#engine optgroup { padding: 0; color: var(--muted); font: 500 11px/20px "Microsoft YaHei UI", sans-serif; }
+#engine optgroup + optgroup { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+#engine option {
+  color: var(--text);
+  font: 13px/18px "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+#engine option::before {
+  content: "";
+  flex: 0 0 16px;
+  height: 16px;
+  background: var(--engine-icon) center / contain no-repeat;
+}
+#engine option:checked { background: var(--subtle); color: var(--green); }
+#engine option:hover, #engine option:focus-visible { background: var(--hover); }
+#engine option::checkmark { order: 1; margin-left: auto; font-size: 12px; }
+</style>
