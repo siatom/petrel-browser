@@ -50,6 +50,13 @@ const bookmarked = computed(() => state.bookmarks.some(item => item.url === url.
 const starDisabled = computed(() => Boolean(tab.value?.error) || !/^https?:\/\//i.test(url.value));
 const starVisible = computed(() => !starDisabled.value && !tab.value?.home);
 const starLabel = computed(() => bookmarked.value ? '移除当前网页的书签' : '收藏当前网页');
+const adblockCount = computed(() => tab.value?.adblockCount ?? 0);
+const adblockVisible = computed(() => adblockCount.value > 0 && !state.panel && !tab.value?.error && !tab.value?.home);
+const adblockLabel = computed(() => '已过滤 ' + adblockCount.value + ' 个广告请求');
+function openAdblock(event: MouseEvent): void {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  act('adblock-popup', { x: rect.left, y: rect.bottom + 4 });
+}
 const readerActive = computed(() => Boolean(tab.value?.readerActive));
 const readerDisabled = computed(() => starDisabled.value || Boolean(state.panel) || Boolean(tab.value?.home) || tab.value?.readerAvailable === false);
 const readerVisible = computed(() => readerActive.value || !readerDisabled.value);
@@ -275,6 +282,21 @@ function restore(): void {
       <div v-for="(row, index) in suggestions" :id="'address-option-' + index" :key="row.url" role="option" :aria-selected="selected === index">{{ row.title }}，{{ row.url }}</div>
     </div>
     <button
+      v-if="adblockVisible"
+      type="button"
+      id="adblock-status"
+      class="icon adblock-toggle"
+      :aria-label="adblockLabel"
+      :title="adblockLabel"
+      aria-haspopup="dialog"
+      @click="openAdblock"
+    >
+      <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>
+        <path d="m9 12 2 2 4-4"/>
+      </svg>
+    </button>
+    <button
       v-if="readerVisible"
       type="button"
       class="icon reader-toggle"
@@ -310,6 +332,9 @@ function restore(): void {
 .site-controls { display: grid; place-items: center; width: 26px; height: 26px; margin: 0 -4px 0 -8px; border-radius: 6px; color: var(--search-icon); }
 .site-controls .lucide-icon { width: 16px; height: 16px; }
 .site-controls:hover { background: var(--hover); color: var(--text); }
+.adblock-toggle { width: 28px; height: 26px; margin-right: -6px; color: var(--green); }
+.adblock-toggle .lucide-icon { width: 16px; height: 16px; }
+.adblock-toggle:hover { background: var(--hover); }
 .reader-toggle { width: 28px; height: 26px; margin-right: -6px; color: var(--muted); }
 .reader-toggle .lucide-icon { width: 16px; height: 16px; }
 .reader-toggle:not(:disabled):hover { background: var(--hover); color: var(--green); }

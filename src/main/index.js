@@ -18,6 +18,8 @@ const { createPageControls } = require('./page-controls');
 const { createAddressSuggestions } = require('./address-suggestions');
 const { createToolsMenu } = require('./tools-menu');
 const { createSiteControls } = require('./site-controls');
+const { createAdblockPopup } = require('./adblock-popup');
+const { createAdBlock } = require('./adblock');
 const { createFullscreenExit } = require('./fullscreen-exit');
 const { readerState, canReadPage } = require('./reader');
 const { defaultFontSettings, normalizeFontSettings, loadFontSettings, saveFontSettings, fontWebPreferences, cdpFontSizes, cdpFontFamilies } = require('./font-settings');
@@ -70,7 +72,7 @@ const internalPageIcons = new Map([
 ]);
 let window;
 let profile;
-const privateSessions = createPrivateSessions(internalPage);
+const privateSessions = createPrivateSessions(internalPage, { onSession: session => adBlocker?.attachSession(session) });
 let downloads;
 let active;
 let nextId = 0;
@@ -94,6 +96,8 @@ let pageControls;
 let toolsMenu;
 let aboutUpdater;
 let siteControls;
+let adblockPopup;
+let adBlocker;
 let fullscreenExit;
 let fullscreenWatcher;
 let addressSuggestions;
@@ -383,6 +387,7 @@ function tabState(tab) {
     back: page ? page.navigationHistory.canGoBack() : false,
     forward: page ? page.navigationHistory.canGoForward() : false,
     ...readerState(tab),
+    adblockCount: tab.adblockCount,
   };
 }
 
@@ -465,6 +470,7 @@ function publishFull() {
   send('browser:state', buildStateMessage(true));
   toolsMenu?.update();
   siteControls?.update();
+  adblockPopup?.update();
 }
 
 function publish() {
@@ -476,6 +482,7 @@ function publish() {
   send('browser:state', buildStateMessage(false));
   toolsMenu?.update();
   siteControls?.update();
+  adblockPopup?.update();
 }
 
 function recordVisit(tab, rawUrl) {
@@ -986,7 +993,7 @@ function bookmarkCommand(action, item) {
   send('browser:bookmark-command', { action, key: item?.id ?? item?.url, parentId: item?.id ?? item?.parentId });
 }
 
-function buildBookmarkMenu(key, onRename) {
+function buildBookmarkMenu(key, onRename, onDelete) {
   const item = bookmarks.find(entry => (entry.id ?? entry.url) === key);
   const folders = new Map(bookmarks.filter(entry => entry.id).map(entry => [entry.id, entry]));
   const pages = item?.url ? [item] : bookmarks.filter(entry => entry.url && (!item || ancestors(folders, entry.parentId)?.some(folder => folder.id === item.id)));
@@ -1004,7 +1011,7 @@ function buildBookmarkMenu(key, onRename) {
     menuItem('pencil', { id: 'bookmark-rename', label: '重命名', click: () => onRename?.(item) }),
     ...(item.url ? [menuItem('file-pen-line', { id: 'bookmark-edit', label: '编辑书签', click: () => bookmarkCommand('edit', item) })] : []),
     menuItem('folder-input', { id: 'bookmark-move', label: '移动', click: () => bookmarkCommand('move', item) }),
-    menuItem('trash-2', { id: 'bookmark-delete', label: '删除', click: () => deleteBookmark(item) }),
+    menuItem('trash-2', { id: 'bookmark-delete', label: '删除', click: () => { deleteBookmark(item); onDelete?.(item); } }),
   );
   if (entries.length) entries.push({ type: 'separator' });
   entries.push(
@@ -1092,9 +1099,10 @@ function showBookmarkPopup(value) {
     },
     onContext: (key, position, host, dismiss) => {
       let renameKey;
+      let deleted = false;
       const [width, height] = host.getContentSize();
-      buildBookmarkMenu(key, item => { renameKey = item.id ?? item.url; }).popup({
-        window: host, callback: () => dismiss(renameKey),
+      buildBookmarkMenu(key, item => { renameKey = item.id ?? item.url; }, () => { deleted = true; }).popup({
+        window: host, callback: () => dismiss(renameKey, deleted),
         x: Math.round(Math.max(0, Math.min(position.x, width))),
         y: Math.round(Math.max(0, Math.min(position.y, height))),
       });
@@ -1380,6 +1388,57 @@ function openSiteControls(value) {
   siteControls.open({ x, y });
 }
 
+function recordAdblockRequest({ webContentsId, url }) {
+  const tab = [...tabs.values()].find(item => item.view?.webContents.id === webContentsId);
+  if (!tab) return;
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return;
+  }
+  if (!/^https?:$/.test(parsed.protocol)) return;
+  tab.adblockCount++;
+  const existing = tab.adblockItems.get(url);
+  if (existing) {
+    existing.count++;
+  } else {
+    if (tab.adblockItems.size >= 300) tab.adblockItems.delete(tab.adblockItems.keys().next().value);
+    tab.adblockItems.set(url, {
+      url,
+      host: parsed.hostname || parsed.host,
+      path: (parsed.pathname || '/') + parsed.search,
+      count: 1,
+    });
+  }
+  schedulePublish();
+}
+
+function adblockPopupState() {
+  const tab = tabs.get(active);
+  if (!tab || panel || tab.home || tab.error || !tab.view) return null;
+  const url = httpUrl(tab.view.webContents.getURL());
+  if (!url || !tab.adblockCount) return null;
+  const items = [...tab.adblockItems.values()].sort((left, right) =>
+    right.count - left.count || left.host.localeCompare(right.host) || left.path.localeCompare(right.path));
+  return {
+    host: URL.parse(url)?.host ?? url,
+    url,
+    count: tab.adblockCount,
+    domainCount: new Set(items.map(item => item.host)).size,
+    items: items.slice(0, 120),
+    dark: nativeTheme.shouldUseDarkColors,
+  };
+}
+
+function openAdblockPopup(value) {
+  const x = Number(value?.x);
+  const y = Number(value?.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !adblockPopupState()) return;
+  addressSuggestions.close('dismiss');
+  adblockPopup.open({ x, y });
+}
+
 function updateFullscreenExit() {
   if (!window || window.isDestroyed() || !window.isFullScreen()) {
     fullscreenExit?.hide();
@@ -1635,6 +1694,8 @@ function ensureView(tab) {
     if (!mainFrame || sameDocument) return;
     tab.readerActive = false;
     tab.readerAvailable = undefined;
+    tab.adblockCount = 0;
+    tab.adblockItems.clear();
     tab.findResult = { activeMatchOrdinal: 0, matches: 0 };
     tab.pendingUrl = httpUrl(target) || '';
     schedulePublish();
@@ -1756,6 +1817,7 @@ function createTab(url, foreground = true, incognito = Boolean(url && tabs.get(a
     id, view: null, incognito, session: incognito ? privateSessions.acquire() : profile, home: !url, hasContent: false,
     error: '', pendingUrl: httpUrl(url) || '', findOpen: false, findQuery: '',
     findResult: { activeMatchOrdinal: 0, matches: 0 }, readerActive: false, readerAvailable: undefined,
+    adblockCount: 0, adblockItems: new Map(),
   };
   tabs.set(id, tab);
   const internal = Boolean(url && /^petrel:/i.test(url));
@@ -1818,6 +1880,7 @@ function handle(event, action, value) {
     case 'tab-context-menu': popupMenu(buildTabMenu(value?.id), value); break;
     case 'bookmark-context-menu': showBookmarkContextMenu(value); break;
     case 'site-controls': openSiteControls(value); break;
+    case 'adblock-popup': openAdblockPopup(value); break;
     case 'bookmark-rename-end': bookmarkRenaming = false; break;
     case 'bookmark-rename': bookmarkRenaming = false; renameBookmark(value); break;
     case 'bookmark-open-new':
@@ -1980,6 +2043,7 @@ function schedulePrewarm() {
     [550, () => toolsMenu?.prewarm()],
     [800, () => siteControls?.prewarm()],
     [1050, () => fullscreenExit?.prewarm()],
+    [1300, () => adblockPopup?.prewarm()],
   ];
   for (const [delay, run] of steps) {
     const timer = setTimeout(() => {
@@ -2056,6 +2120,11 @@ app.whenReady().then(() => {
   profile.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, '../preload/reader.js'), matches: ['http://*/*', 'https://*/*'] });
   profile.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   profile.setPermissionCheckHandler(() => false);
+  adBlocker = createAdBlock({
+    cacheFile: path.join(app.getPath('userData'), 'adblock-engine.bin'),
+    onRequest: recordAdblockRequest,
+  });
+  adBlocker.init(profile);
   window = new BrowserWindow({
     title: 'Petrel', width: 1200, height: 800, minWidth: 680, minHeight: 470, show: false,
     icon: windowIcon,
@@ -2126,6 +2195,12 @@ app.whenReady().then(() => {
       const origin = currentSite();
       if (origin) openDataDialog(origin);
     },
+  });
+  adblockPopup = createAdblockPopup({
+    owner: window,
+    rendererUrl: devServer ? new URL('/adblock-popup.html', devServer).href
+      : pathToFileURL(path.join(__dirname, '../../dist/renderer/adblock-popup.html')).href,
+    getState: adblockPopupState,
   });
   fullscreenExit = createFullscreenExit({
     owner: window,

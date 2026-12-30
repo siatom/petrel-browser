@@ -53,6 +53,7 @@ export interface TabState {
   home?: boolean;
   readerActive?: boolean;
   readerAvailable?: boolean;
+  adblockCount: number;
 }
 
 export interface BookmarkItem {
@@ -220,6 +221,15 @@ export interface ToolsMenuState {
   dark: boolean;
 }
 
+export interface AdblockPopupState {
+  host: string;
+  url: string;
+  count: number;
+  domainCount: number;
+  items: { url: string; host: string; path: string; count: number }[];
+  dark: boolean;
+}
+
 export interface SiteControlsState {
   origin: string;
   host: string;
@@ -277,6 +287,10 @@ declare global {
     };
     siteControls: {
       onState(callback: (state: SiteControlsState) => void): void;
+      act(action: string, value?: unknown): void;
+    };
+    adblockPopup: {
+      onState(callback: (state: AdblockPopupState) => void): void;
       act(action: string, value?: unknown): void;
     };
   }

@@ -3,7 +3,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { registerInternalProtocol } = require('./internal-navigation');
 
-function createPrivateSessions(resolvePage) {
+function createPrivateSessions(resolvePage, { onSession } = {}) {
   let current;
   let count = 0;
 
@@ -19,6 +19,7 @@ function createPrivateSessions(resolvePage) {
       current.registerPreloadScript({
         type: 'frame', filePath: path.join(__dirname, '../preload/reader.js'), matches: ['http://*/*', 'https://*/*'],
       });
+      onSession?.(current);
     }
     count++;
     return current;
