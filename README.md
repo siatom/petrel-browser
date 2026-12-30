@@ -1,8 +1,12 @@
 # Petrel
 
+<div align="center">
+
 <img src="assets/branding/petrel-icon.png" alt="Petrel" width="96">
 
 基于 Electron、Vue 3 和 TypeScript 的桌面浏览器，使用 Chromium 渲染网页，提供标签页、书签管理、下载管理、历史记录、密码管理和 AI 翻译功能。支持 Windows x64、macOS（x64 / arm64）和 Linux x64 安装包构建配置。
+
+</div>
 
 ## 功能
 
