@@ -39,7 +39,10 @@ function installMac() {
   if (dmgs.length === 0) {
     throw new Error('未在 out/ 中找到 .dmg 安装包，请先执行 pnpm package');
   }
-  const archDmg = dmgs.find(name => name.includes(process.arch));
+  const archDmg = dmgs.find(name => name.includes('-' + process.arch + '.'));
+  if (!archDmg && dmgs.length > 1) {
+    throw new Error(`找到多个 DMG 但无法确定 ${process.arch} 架构对应的安装包`);
+  }
   const dmg = archDmg ?? dmgs[0];
   const mountDir = mkdtempSync(path.join(os.tmpdir(), 'petrel-install-'));
   try {
@@ -57,7 +60,8 @@ function installMac() {
 }
 
 function installLinux() {
-  const deb = findInstaller('.deb');
+  const debArch = { x64: 'amd64', arm64: 'arm64' }[process.arch] ?? process.arch;
+  const deb = findInstaller('.deb', name => name.includes('-' + debArch + '.') || name.includes('_' + debArch + '.'));
   console.log(`正在安装：${deb}`);
   if (process.getuid?.() === 0) {
     run('dpkg', ['-i', deb]);

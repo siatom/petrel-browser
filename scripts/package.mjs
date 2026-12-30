@@ -5,7 +5,7 @@ import process from 'node:process';
 const targets = {
   win: ['--win', 'nsis', '--x64'],
   mac: ['--mac', 'dmg', '--x64', '--arm64'],
-  linux: ['--linux', 'AppImage', 'deb', '--x64'],
+  linux: ['--linux', 'AppImage', 'deb', '--' + (process.arch === 'arm64' ? 'arm64' : 'x64')],
 };
 
 const platformAliases = {

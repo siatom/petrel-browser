@@ -21,6 +21,16 @@
     "target": "nsis",
     "artifactName": "${productName}-Setup-${version}-${arch}.${ext}"
   },
+  "mac": {
+    "icon": "assets/branding/petrel-icon.png",
+    "category": "public.app-category.productivity",
+    "artifactName": "${productName}-${version}-${arch}.${ext}"
+  },
+  "linux": {
+    "icon": "assets/branding/petrel-icon.png",
+    "category": "Network",
+    "artifactName": "${productName}-${version}-${arch}.${ext}"
+  },
   "nsis": {
     "oneClick": false,
     "allowToChangeInstallationDirectory": true
