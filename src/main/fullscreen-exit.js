@@ -70,7 +70,7 @@ function createFullscreenExit({ owner, rendererUrl }) {
     destroy();
   });
 
-  return { show, hide, isVisible, destroy };
+  return { show, hide, isVisible, destroy, prewarm: ensurePopup };
 }
 
 module.exports = { createFullscreenExit };

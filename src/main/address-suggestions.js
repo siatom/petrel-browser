@@ -15,7 +15,7 @@ function matchAddressSuggestions({ query, history, bookmarks, internalPages, res
     if (previous?.type === 'bookmark') return;
     matches.set(url, { type, title, url, visitedAt, score });
   };
-  for (const row of history?.list(query.trim(), 0).rows ?? []) add('history', row.title, row.url, row.visitedAt);
+  for (const row of history?.suggest ? history.suggest(query.trim(), 50) : history?.list(query.trim(), 0)?.rows ?? []) add('history', row.title, row.url, row.visitedAt);
   for (const item of bookmarks) if (item.url) add('bookmark', item.title, item.url, matches.get(item.url)?.visitedAt ?? 0);
   for (const [name, title] of internalPages) add('page', title, 'petrel://' + name, 0);
   const rows = [...matches.values()].sort((left, right) =>
@@ -132,7 +132,7 @@ function createAddressSuggestions({ owner, getHistory, getBookmarks, internalPag
     ipcMain.off('address:command', command);
     if (popup && !popup.isDestroyed()) popup.destroy();
   });
-  return { close, handleEscape };
+  return { close, handleEscape, prewarm: ensurePopup };
 }
 
 module.exports = { createAddressSuggestions, matchAddressSuggestions };

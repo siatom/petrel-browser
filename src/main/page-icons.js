@@ -73,6 +73,13 @@ async function downloadIcon(profile, source) {
 
 function createIconLoader(profile, httpUrl) {
   const pending = new Map();
+  const resolved = new Map();
+
+  function remember(key, icon) {
+    resolved.delete(key);
+    resolved.set(key, icon);
+    if (resolved.size > 256) resolved.delete(resolved.keys().next().value);
+  }
 
   function load(source) {
     if (source.startsWith('data:')) return Promise.resolve(source);
@@ -82,24 +89,37 @@ function createIconLoader(profile, httpUrl) {
     return pending.get(source);
   }
 
-  async function loadIcons(tab, origin, sources) {
+  async function loadIcons(tab, origin, sources, dark = false) {
     const fallback = origin + '/favicon.ico';
     const icons = [...new Set(sources.map(source => bookmarkIcon(source, undefined, httpUrl)).filter(Boolean))];
     if (!icons.length) icons.push(fallback);
     const key = JSON.stringify(icons);
-    if (tab.iconRequest?.key === key) return;
-    const request = { key };
+    if (tab.iconRequest?.key === key && tab.iconRequest.dark === dark) return tab.iconRequest.favicon;
+    const known = resolved.get(key);
+    if (known) {
+      tab.iconRequest = { key, dark, favicon: known };
+      return known;
+    }
+    const request = { key, dark, favicon: undefined };
     tab.iconRequest = request;
     for (let index = 0; index < icons.length; index += 2) {
       const batch = icons.slice(index, index + 2);
       const icon = await Promise.any(batch.map(load)).catch(() => undefined);
       if (tab.iconRequest !== request) return;
-      if (icon) return icon;
+      if (icon) {
+        request.favicon = icon;
+        remember(key, icon);
+        return icon;
+      }
     }
     if (!icons.includes(fallback)) {
       const icon = await load(fallback).catch(() => undefined);
       if (tab.iconRequest !== request) return;
-      if (icon) return icon;
+      if (icon) {
+        request.favicon = icon;
+        remember(key, icon);
+        return icon;
+      }
     }
     tab.iconRequest = undefined;
   }
@@ -133,7 +153,7 @@ function createIconLoader(profile, httpUrl) {
     } catch {
       // 网页读取失败时仍尝试站点默认图标。
     }
-    const favicon = await loadIcons({}, new URL(target).origin, sources.slice(0, 8));
+    const favicon = await loadIcons({}, new URL(target).origin, sources.slice(0, 8), dark);
     if (favicon) return { favicon, iconUrl: target };
   }
 

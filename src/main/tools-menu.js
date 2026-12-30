@@ -122,6 +122,7 @@ function createToolsMenu({ owner, rendererUrl, getState, onAction, onOpenChange 
     close: () => close(false),
     update,
     isOpen: () => open,
+    prewarm: ensurePopup,
   };
 }
 

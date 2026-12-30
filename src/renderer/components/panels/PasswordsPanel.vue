@@ -51,7 +51,7 @@ watch(panelOpen, (open, wasOpen) => {
     hideSecret();
     resetForm();
   }
-});
+}, { immediate: true });
 watch(() => state.passwordStatus, message => {
   if (panelOpen.value) statusMessage.value = message;
 });

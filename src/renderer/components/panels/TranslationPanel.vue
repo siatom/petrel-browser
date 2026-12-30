@@ -56,6 +56,7 @@ watch(
     if (result.error) statusText.value = result.error;
     else fill(result.settings);
   },
+  { immediate: true },
 );
 
 async function submit(): Promise<void> {

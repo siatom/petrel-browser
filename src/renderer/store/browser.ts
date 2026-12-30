@@ -3,6 +3,7 @@ import {
   bridge,
   type BookmarkCommand,
   type BrowserState,
+  type BrowserStateUpdate,
   type DownloadRow,
   type TabState,
 } from '../api/bridge';
@@ -11,6 +12,10 @@ export const state = reactive<BrowserState>({
   pageControls: { zoomFactor: 1, canZoomIn: false, canZoomOut: false, canResetZoom: false, fullScreen: false, devToolsOpen: false },
   theme: { mode: 'system', dark: false, message: '' },
   defaultBrowser: { supported: false, isDefault: false, registered: false, ready: false, message: '' },
+  about: {
+    version: '', githubUrl: 'https://github.com/siatom/petrel-browser', autoCheck: true, status: 'idle',
+    latestVersion: '', releaseUrl: '', assetName: '', canInstall: false, progress: 0, message: '',
+  },
   tabs: [],
   active: 0,
   panel: null,
@@ -49,6 +54,7 @@ const bookmarkCommandCallbacks = new Set<Callback<BookmarkCommand>>();
 const focusCallbacks = new Set<() => void>();
 const findFocusCallbacks = new Set<() => void>();
 const resizeCallbacks = new Set<(width: number) => void>();
+let pendingBookmarkCommand: { command: BookmarkCommand; at: number } | null = null;
 
 export function onAddressInput(callback: Callback<AddressInput>): void {
   addressInputCallbacks.add(callback);
@@ -60,6 +66,11 @@ export function focusAddressInput(input: AddressInput): void {
 
 export function onBookmarkCommand(callback: Callback<BookmarkCommand>): void {
   bookmarkCommandCallbacks.add(callback);
+  if (pendingBookmarkCommand && Date.now() - pendingBookmarkCommand.at < 3000) {
+    const { command } = pendingBookmarkCommand;
+    pendingBookmarkCommand = null;
+    callback(command);
+  }
 }
 
 export function onFocus(callback: () => void): void {
@@ -74,14 +85,25 @@ export function onResize(callback: (width: number) => void): void {
   resizeCallbacks.add(callback);
 }
 
-export function initStore(): void {
+function applyState(next: BrowserStateUpdate): void {
+  if (next.tabs) state.tabs = next.tabs;
+  if (next.tabUpdates) {
+    for (const update of next.tabUpdates) {
+      const index = state.tabs.findIndex(tab => tab.id === update.id);
+      if (index >= 0) state.tabs[index] = update;
+      else state.tabs.push(update);
+    }
+  }
+  const { tabs: _tabs, tabUpdates: _tabUpdates, ...rest } = next;
+  Object.assign(state, rest);
+  if (next.theme) document.documentElement.dataset.theme = next.theme.dark ? 'dark' : 'light';
+}
+
+export async function initStore(): Promise<void> {
   if (!Object.getOwnPropertyDescriptor(window, 'bookmarks')) {
     Object.defineProperty(window, 'bookmarks', { get: () => state.bookmarks, configurable: true });
   }
-  bridge.onState(next => {
-    Object.assign(state, next);
-    if (next.theme) document.documentElement.dataset.theme = next.theme.dark ? 'dark' : 'light';
-  });
+  bridge.onState(applyState);
   bridge.onDownloads(rows => {
     downloads.rows = rows;
   });
@@ -95,8 +117,15 @@ export function initStore(): void {
     for (const callback of resizeCallbacks) callback(width);
   });
   bridge.onBookmarkCommand(command => {
+    if (bookmarkCommandCallbacks.size <= 1) pendingBookmarkCommand = { command, at: Date.now() };
     for (const callback of bookmarkCommandCallbacks) callback(command);
   });
+  try {
+    const initial = await bridge.initialState();
+    if (initial) applyState(initial);
+  } catch {
+    // 初始状态读取失败时保留默认状态，后续状态推送仍会更新界面。
+  }
 }
 
 export function act(action: string, value?: unknown): void {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { activeEngine, defaultGoogleTemplate, engine, engineSpec, engineSpecOf, groups, isChat, placeholder } from '../store/engine';
 import { bridge, type AddressSuggestion } from '../api/bridge';
 import { act, activeTab, state } from '../store/browser';
@@ -12,6 +12,7 @@ const suggestions = ref<AddressSuggestion[]>([]);
 const selected = ref(-1);
 const focused = ref(false);
 let request = 0;
+let suggestTimer: number | undefined;
 let composing = false;
 let previousTab: number | undefined;
 let previousPanel: string | null | undefined;
@@ -67,7 +68,10 @@ function syncAddress(): void {
   previousAddress = url.value;
 }
 
-watch(() => [state.active, state.panel, state.tabs] as const, syncAddress);
+watch(
+  () => [state.active, state.panel, tab.value?.url, tab.value?.error, tab.value?.loading, tab.value?.home] as const,
+  syncAddress,
+);
 
 onMounted(() => {
   syncAddress();
@@ -96,9 +100,23 @@ onMounted(() => {
 
 function clearSuggestions(): void {
   request++;
+  window.clearTimeout(suggestTimer);
+  suggestTimer = undefined;
   suggestions.value = [];
   selected.value = -1;
 }
+
+function scheduleSuggest(query: string): void {
+  window.clearTimeout(suggestTimer);
+  suggestTimer = window.setTimeout(() => {
+    suggestTimer = undefined;
+    void suggest(query);
+  }, 40);
+}
+
+onBeforeUnmount(() => {
+  window.clearTimeout(suggestTimer);
+});
 
 function closeSuggestions(): void {
   clearSuggestions();
@@ -129,7 +147,7 @@ async function suggest(query: string): Promise<void> {
 
 function onInput(event: Event): void {
   if (composing || (event as InputEvent).isComposing) return;
-  void suggest(inputRef.value?.value ?? '');
+  scheduleSuggest(inputRef.value?.value ?? '');
 }
 
 function onInputFocus(): void {

@@ -1,20 +1,28 @@
 <script setup lang="ts">
+import { defineAsyncComponent, reactive, watch } from 'vue';
 import { state } from './store/browser';
 import TabBar from './components/TabBar.vue';
 import Toolbar from './components/Toolbar.vue';
 import PasswordOffer from './components/PasswordOffer.vue';
 import BookmarkBar from './components/BookmarkBar.vue';
 import FindBar from './components/FindBar.vue';
-import TranslationPanel from './components/panels/TranslationPanel.vue';
-import AIPanel from './components/panels/AIPanel.vue';
 import HomePage from './components/HomePage.vue';
 import ErrorPage from './components/ErrorPage.vue';
-import DownloadsPanel from './components/panels/DownloadsPanel.vue';
-import BookmarksPanel from './components/panels/BookmarksPanel.vue';
-import PasswordsPanel from './components/panels/PasswordsPanel.vue';
-import HistoryPanel from './components/panels/HistoryPanel.vue';
-import SettingsPanel from './components/panels/SettingsPanel.vue';
-import EnginesPanel from './components/panels/EnginesPanel.vue';
+
+const TranslationPanel = defineAsyncComponent(() => import('./components/panels/TranslationPanel.vue'));
+const AIPanel = defineAsyncComponent(() => import('./components/panels/AIPanel.vue'));
+const DownloadsPanel = defineAsyncComponent(() => import('./components/panels/DownloadsPanel.vue'));
+const BookmarksPanel = defineAsyncComponent(() => import('./components/panels/BookmarksPanel.vue'));
+const PasswordsPanel = defineAsyncComponent(() => import('./components/panels/PasswordsPanel.vue'));
+const HistoryPanel = defineAsyncComponent(() => import('./components/panels/HistoryPanel.vue'));
+const SettingsPanel = defineAsyncComponent(() => import('./components/panels/SettingsPanel.vue'));
+const EnginesPanel = defineAsyncComponent(() => import('./components/panels/EnginesPanel.vue'));
+const AboutPanel = defineAsyncComponent(() => import('./components/panels/AboutPanel.vue'));
+
+const opened = reactive<Record<string, boolean>>({});
+watch(() => state.panel, name => {
+  if (name) opened[name] = true;
+}, { immediate: true });
 </script>
 
 <template>
@@ -26,15 +34,16 @@ import EnginesPanel from './components/panels/EnginesPanel.vue';
     <FindBar />
   </header>
   <main>
-    <TranslationPanel />
-    <AIPanel />
+    <TranslationPanel v-if="opened.translation" />
+    <AIPanel v-if="opened.ai" />
     <HomePage />
     <ErrorPage />
-    <DownloadsPanel />
-    <BookmarksPanel />
-    <PasswordsPanel />
-    <HistoryPanel />
-    <SettingsPanel />
-    <EnginesPanel />
+    <DownloadsPanel v-if="opened.downloads" />
+    <BookmarksPanel v-if="opened.bookmarks" />
+    <PasswordsPanel v-if="opened.passwords" />
+    <HistoryPanel v-if="opened.history" />
+    <SettingsPanel v-if="opened.settings" />
+    <EnginesPanel v-if="opened.engines" />
+    <AboutPanel v-if="opened.about" />
   </main>
 </template>

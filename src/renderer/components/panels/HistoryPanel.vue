@@ -144,6 +144,7 @@ watch(
     if (!wasOpen) void nextTick(() => searchRef.value?.focus());
     lastRevision = revision;
   },
+  { immediate: true },
 );
 
 function onSearch(event: Event): void {

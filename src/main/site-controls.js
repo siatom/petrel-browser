@@ -107,6 +107,7 @@ function createSiteControls({ owner, rendererUrl, getState, onAction }) {
     close: () => close(false),
     update,
     isOpen: () => open,
+    prewarm: ensurePopup,
   };
 }
 

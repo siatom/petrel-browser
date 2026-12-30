@@ -17,6 +17,19 @@ export interface DefaultBrowserState {
   message: string;
 }
 
+export interface AboutState {
+  version: string;
+  githubUrl: string;
+  autoCheck: boolean;
+  status: string;
+  latestVersion: string;
+  releaseUrl: string;
+  assetName: string;
+  canInstall: boolean;
+  progress: number;
+  message: string;
+}
+
 export interface TabState {
   id: number;
   title: string;
@@ -82,6 +95,7 @@ export interface BrowserState {
   };
   theme: ThemeState;
   defaultBrowser: DefaultBrowserState;
+  about: AboutState;
   tabs: TabState[];
   active: number;
   panel: string | null;
@@ -213,12 +227,19 @@ export interface Aria2State {
   error: string;
 }
 
+export type BrowserStateUpdate = Partial<Omit<BrowserState, 'tabs'>> & {
+  tabs?: TabState[];
+  tabUpdates?: TabState[];
+};
+
 export interface BrowserBridge {
   platform: string;
   manageAI(action: string, value?: unknown): Promise<{ settings?: AISettings | null; result?: string; error?: string }>;
+  manageAbout(action: string, value?: unknown): Promise<{ state?: AboutState; error?: string }>;
   manageAria2(action: string, value?: unknown): Promise<{ state?: Aria2State; error?: string }>;
   act(action: string, value?: unknown): void;
-  onState(callback: (state: BrowserState) => void): void;
+  onState(callback: (state: BrowserStateUpdate) => void): void;
+  initialState(): Promise<BrowserStateUpdate | null>;
   onDownloads(callback: (rows: DownloadRow[]) => void): void;
   onFocus(callback: () => void): void;
   onBookmarkCommand(callback: (command: BookmarkCommand) => void): void;

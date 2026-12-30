@@ -194,6 +194,13 @@ onBeforeUnmount(() => {
         <span class="menu-label">在网页中查找</span>
         <span class="menu-shortcut">{{ shortcutLabel('Ctrl+F') }}</span>
       </button>
+      <div class="menu-separator" role="separator"></div>
+      <button class="menu-item" type="button" role="menuitem" @click="run('about')">
+        <span class="menu-icon menu-icon-info" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+        </span>
+        <span class="menu-label">关于</span>
+      </button>
     </div>
   </div>
 </template>
@@ -214,6 +221,8 @@ onBeforeUnmount(() => {
 }
 .menu-item:not(:disabled):hover, .menu-item:not(:disabled):focus-visible { background: var(--hover); outline: none; }
 .menu-icon { flex: none; width: 16px; height: 16px; background-repeat: no-repeat; }
+.menu-icon-info { display: grid; place-items: center; }
+.menu-icon-info svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu-shortcut { flex: none; color: var(--muted); font-size: 11px; letter-spacing: .01em; }
 .menu-separator { height: 1px; margin: 5px 6px; background: var(--line); }

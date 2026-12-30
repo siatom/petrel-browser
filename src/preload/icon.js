@@ -26,11 +26,36 @@ if (process.isMainFrame) {
     ipcRenderer.send('page:icons', sources, scheme.matches, alternate);
   }
 
+  let scheduled = false;
+  function scheduleUpdate() {
+    if (scheduled) return;
+    scheduled = true;
+    const run = () => {
+      scheduled = false;
+      updateIcons();
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+    else setTimeout(run, 50);
+  }
+
+  function iconLink(node) {
+    return node.nodeType === 1 && (node.matches?.('link[rel~="icon" i]') || node.querySelector?.('link[rel~="icon" i]'));
+  }
+
   window.addEventListener('DOMContentLoaded', () => {
     updateIcons();
     scheme.addEventListener('change', updateIcons);
     if (!document.head) return;
-    new MutationObserver(updateIcons).observe(document.head, {
+    new MutationObserver(records => {
+      for (const record of records) {
+        if (record.type === 'attributes') {
+          if (record.target.tagName === 'LINK') { scheduleUpdate(); return; }
+          continue;
+        }
+        for (const node of record.addedNodes) if (iconLink(node)) { scheduleUpdate(); return; }
+        for (const node of record.removedNodes) if (iconLink(node)) { scheduleUpdate(); return; }
+      }
+    }).observe(document.head, {
       subtree: true, childList: true, attributes: true, attributeFilter: ['href', 'rel', 'media'],
     });
   }, { once: true });

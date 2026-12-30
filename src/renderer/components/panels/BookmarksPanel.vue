@@ -98,7 +98,7 @@ watch(
 );
 watch(panelOpen, open => {
   if (open) pruneSelection();
-});
+}, { immediate: true });
 watch(() => state.bookmarkLinkCheck.checking, (checking, previous) => {
   if (checking || !previous || !state.bookmarkLinkCheck.total) return;
   showLinkResults.value = true;

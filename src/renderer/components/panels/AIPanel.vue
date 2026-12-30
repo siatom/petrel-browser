@@ -68,7 +68,7 @@ watch(() => [state.panel, state.translationStatus] as const, async () => {
   } finally {
     if (request === revision) busy.value = '';
   }
-});
+}, { immediate: true });
 
 async function perform(action: 'save' | 'test'): Promise<void> {
   if (busy.value || !ready.value || !formRef.value?.reportValidity()) return;

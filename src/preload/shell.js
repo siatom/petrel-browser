@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('browser', {
   platform: process.platform,
   act: (action, value) => ipcRenderer.send('browser:action', action, value),
   onState: callback => ipcRenderer.on('browser:state', (_, state) => callback(state)),
+  initialState: () => ipcRenderer.invoke('browser:state'),
   onDownloads: callback => ipcRenderer.on('browser:downloads', (_, rows) => callback(rows)),
   onFocus: callback => ipcRenderer.on('browser:focus', () => callback()),
   onBookmarkCommand: callback => ipcRenderer.on('browser:bookmark-command', (_, command) => callback(command)),
@@ -17,5 +18,6 @@ contextBridge.exposeInMainWorld('browser', {
   onAddressClosed: callback => ipcRenderer.on('address:closed', (_event, reason) => callback(reason)),
   manageTranslation: (action, value) => ipcRenderer.invoke('translation:settings', action, value),
   manageAI: (action, value) => ipcRenderer.invoke('ai:settings', action, value),
+  manageAbout: (action, value) => ipcRenderer.invoke('about:manage', action, value),
   manageAria2: (action, value) => ipcRenderer.invoke('aria2:settings', action, value),
 });

@@ -1,5 +1,5 @@
 @import './base.css';
-#translation-panel, #ai-panel, #password-panel, #download-panel, #settings-panel, #bookmark-panel, #history-panel, #engines-panel {
+#translation-panel, #ai-panel, #password-panel, #download-panel, #settings-panel, #bookmark-panel, #history-panel, #engines-panel, #about-panel {
   height: 100%;
   width: 100%;
   overflow: auto;

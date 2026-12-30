@@ -26,7 +26,6 @@ const palettes = [
   {borderInlineStartColor: '#82909e', backgroundColor: 'rgba(125,139,155,.13)'}
 ];
 ipcRenderer.on('translation:palette', (_, index) => updatePalette(palettes[index]));
-ipcRenderer.invoke('translation:palette').then(index => updatePalette(palettes[index])).catch(() => {});
 
 const translations = new WeakMap()
 const controls = 'a,button,input:is([type=button],[type=submit],[type=reset]),label,summary,[role=button],[role=link],[role=tab],[role^=menuitem],[role=option],[role=switch],:is(nav,menu,[role=menu],[role=menubar],[role=navigation]) li'
@@ -36,6 +35,17 @@ const controlSources = new WeakMap()
 function controlText(source) {
   const text = source instanceof HTMLInputElement ? source.value : source.innerText
   return text.trim() || source.getAttribute("aria-label")?.trim() || source.title.trim()
+}
+
+let buttonStyleAdded = false
+
+function ensureButtonStyle() {
+  if (buttonStyleAdded) return
+  buttonStyleAdded = true
+  const style = document.createElement("style")
+  style.dataset.duanyiStyle = ""
+  style.textContent = ":has(> [data-duanyi-button]) { flex-wrap: wrap !important; row-gap: 6px; }"
+  ;(document.head || document.documentElement).append(style)
 }
 
 function showControl(source, host, line) {
@@ -60,6 +70,7 @@ function showControl(source, host, line) {
   if (source.matches("button") && source.parentElement.querySelectorAll("button").length > 1) {
     wrapper.dataset.duanyiButton = ""
     wrapper.style.flex = "0 0 auto"
+    ensureButtonStyle()
   }
   controlSources.set(host, source)
   source.before(wrapper)
@@ -113,34 +124,52 @@ function currentParagraph() {
   return host ? controlSources.get(host) ?? host.parentElement : paragraph(target)
 }
 
-window.addEventListener("mousemove", event => {
-  if (event.isTrusted) pointer = {x: event.clientX, y: event.clientY}
-}, true)
+let activated = false
 
-window.addEventListener("mouseout", event => {
-  if (event.relatedTarget) return
-  pointer = undefined
-  cancel()
-}, true)
+function activate() {
+  if (activated) return
+  activated = true
+  window.removeEventListener("keydown", onEarlyKeydown, true)
+  window.addEventListener("mousemove", event => {
+    if (event.isTrusted) pointer = {x: event.clientX, y: event.clientY}
+  }, true)
+  window.addEventListener("mouseout", event => {
+    if (event.relatedTarget) return
+    pointer = undefined
+    cancel()
+  }, true)
+  window.addEventListener("blur", cancel)
+  window.addEventListener("pointerdown", cancel, true)
+  window.addEventListener("wheel", cancel, {capture: true, passive: true})
+  window.addEventListener("keydown", event => {
+    if (!event.isTrusted || event.repeat) return
+    cancel()
+    if (event.key !== "Control" || event.altKey || event.shiftKey || event.metaKey) return
+    if (event.target.isContentEditable || event.target.closest?.("input:not([type=button],[type=submit],[type=reset]),textarea,select")) return
+    pending = currentParagraph()
+  }, true)
+  window.addEventListener("keyup", event => {
+    if (!event.isTrusted || event.key !== "Control") return
+    const source = pending
+    cancel()
+    if (source && source === currentParagraph()) toggle(source)
+  }, true)
+  ipcRenderer.invoke('translation:palette').then(index => updatePalette(palettes[index])).catch(() => {})
+}
 
-window.addEventListener("blur", cancel)
-window.addEventListener("pointerdown", cancel, true)
-window.addEventListener("wheel", cancel, {capture: true, passive: true})
-
-window.addEventListener("keydown", event => {
-  if (!event.isTrusted || event.repeat) return
-  cancel()
+function onEarlyKeydown(event) {
   if (event.key !== "Control" || event.altKey || event.shiftKey || event.metaKey) return
-  if (event.target.isContentEditable || event.target.closest?.("input:not([type=button],[type=submit],[type=reset]),textarea,select")) return
-  pending = currentParagraph()
-}, true)
+  activate()
+}
 
-window.addEventListener("keyup", event => {
-  if (!event.isTrusted || event.key !== "Control") return
-  const source = pending
-  cancel()
-  if (source && source === currentParagraph()) toggle(source)
-}, true)
+function scheduleActivate() {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(activate, { timeout: 2000 })
+  else setTimeout(activate, 250)
+}
+
+window.addEventListener("keydown", onEarlyKeydown, true)
+if (document.readyState === 'complete') scheduleActivate()
+else window.addEventListener('load', scheduleActivate, { once: true })
 
 async function toggle(source) {
   const previous = translations.get(source)

@@ -74,7 +74,7 @@ const toolsLabel = computed(() => ongoing.value ? '浏览器菜单，' + ongoing
       :aria-expanded="state.toolsOpen"
       @click="act('tools')"
     >
-      <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg>
       <b id="count" aria-hidden="true" :hidden="!ongoing">{{ ongoing }}</b>
     </button>
     <span class="load-progress" :class="{ active: loading }" aria-hidden="true"></span>

@@ -23,8 +23,7 @@ const renameValue = ref('');
 const renameOriginal = ref('');
 const renameWidth = ref(120);
 let resizeObserver: ResizeObserver | undefined;
-let resizeTarget = 0;
-let resizeTimer: number | undefined;
+let fitFrame = 0;
 
 const rootItems = computed(() => state.bookmarks.filter(item => !item.parentId));
 const favicons = computed(() => new Map((state.favicons ?? []).map(item => [item.url, item.favicon])));
@@ -145,41 +144,39 @@ onBookmarkCommand(command => {
   startRename(item, target);
 });
 
+function scheduleFit(): void {
+  if (fitFrame) return;
+  fitFrame = requestAnimationFrame(() => {
+    fitFrame = 0;
+    fit();
+  });
+}
+
 watch(
   () => [state.bookmarks, state.favicons, state.bookmarkBarVisible] as const,
   async () => {
     await nextTick();
-    fit();
+    scheduleFit();
   },
 );
 
-function fitForResize(attempt = 0): void {
-  if (stripRef.value && window.innerWidth !== resizeTarget && attempt < 100) {
-    resizeTimer = window.setTimeout(() => fitForResize(attempt + 1), 10);
-    return;
-  }
-  fit();
-}
-
-function onShellResize(width: number): void {
-  resizeTarget = width;
-  window.clearTimeout(resizeTimer);
-  fitForResize();
+function onShellResize(): void {
+  scheduleFit();
 }
 
 onMounted(() => {
   fit();
   onResize(onShellResize);
-  window.addEventListener('resize', fit);
+  window.addEventListener('resize', scheduleFit);
   if (stripRef.value) {
-    resizeObserver = new ResizeObserver(fit);
+    resizeObserver = new ResizeObserver(scheduleFit);
     resizeObserver.observe(stripRef.value);
   }
 });
 
 onBeforeUnmount(() => {
-  window.clearTimeout(resizeTimer);
-  window.removeEventListener('resize', fit);
+  cancelAnimationFrame(fitFrame);
+  window.removeEventListener('resize', scheduleFit);
   resizeObserver?.disconnect();
 });
 </script>

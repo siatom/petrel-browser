@@ -39,6 +39,13 @@ function openHistory(filename) {
     WHERE visitedAt >= ? ORDER BY visitedAt DESC, id DESC LIMIT 500
   `);
   const recent = database.prepare('SELECT * FROM visits ORDER BY visitedAt DESC, id DESC LIMIT ? OFFSET ?');
+  const recentSearch = database.prepare(`
+    SELECT * FROM (
+      SELECT * FROM visits ORDER BY visitedAt DESC, id DESC LIMIT 2000
+    )
+    WHERE instr(lower(title), lower(?)) > 0 OR instr(lower(url), lower(?)) > 0
+    ORDER BY visitedAt DESC, id DESC LIMIT ?
+  `);
   const search = database.prepare(`
     SELECT * FROM visits
     WHERE instr(lower(title), lower(?)) > 0 OR instr(lower(url), lower(?)) > 0
@@ -152,6 +159,7 @@ function openHistory(filename) {
       const rows = query ? search.all(query, query, size + 1, offset) : recent.all(size + 1, offset);
       return { rows: rows.slice(0, size), hasMore: rows.length > size };
     },
+    suggest: (query, limit = 50) => query ? recentSearch.all(query, query, limit) : recent.all(limit, 0),
     url: id => lookup.get(id)?.url,
     remove: id => remove.run(id),
     removeMany(ids) {
