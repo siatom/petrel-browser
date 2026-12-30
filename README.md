@@ -2,7 +2,7 @@
 
 <img src="assets/branding/petrel-icon.png" alt="Petrel" width="96">
 
-基于 Electron、Vue 3 和 TypeScript 的桌面浏览器，使用 Chromium 渲染网页，提供标签页、书签管理、下载管理、历史记录、密码管理和 AI 翻译功能。当前提供 Windows x64 安装包构建配置。
+基于 Electron、Vue 3 和 TypeScript 的桌面浏览器，使用 Chromium 渲染网页，提供标签页、书签管理、下载管理、历史记录、密码管理和 AI 翻译功能。支持 Windows x64、macOS（x64 / arm64）和 Linux x64 安装包构建配置。
 
 ## 功能
 
@@ -17,7 +17,7 @@
 - 密码：保存、查看和删除登录凭据，使用 Electron `safeStorage` 加密存储。
 - AI 翻译：配置模型提供商、API 地址、API Key 和模型，支持 OpenAI 兼容接口、Anthropic、Gemini 和 Ollama 协议，以及目标语言和译文配色设置。
 - 外观：浅色、深色和跟随系统主题。
-- 默认浏览器：在设置中将 Petrel 注册为 Windows 默认浏览器候选，并打开系统“默认应用”设置；从系统链接启动时在当前窗口打开网页。
+- 默认浏览器：在 Windows 设置中将 Petrel 注册为默认浏览器候选，并打开系统“默认应用”设置；从系统链接启动时在当前窗口打开网页。macOS 和 Linux 暂不支持在应用内设置默认浏览器。
 
 ## 本地开发
 
@@ -67,7 +67,7 @@ pnpm start
 
 ## 常用快捷键
 
-以下为 Windows 快捷键。
+以下为 Windows 快捷键；macOS 上将 `Ctrl` 替换为 `Command`，历史记录使用 `Command+Y`（`Command+H` 保留给隐藏应用），后退和前进使用 `Command+[` / `Command+]`，全屏使用 `Control+Command+F`，浏览器菜单使用 `F10`，清除浏览数据使用 `Command+Shift+Delete`（或 `Command+Shift+Backspace`）。
 
 | 快捷键 | 操作 |
 | --- | --- |
@@ -97,13 +97,23 @@ pnpm typecheck
 pnpm build
 ```
 
-在 Windows 上构建 x64 NSIS 安装包：
+按当前平台构建安装包：
+
+```bash
+pnpm package
+```
+
+也可以指定目标平台：
 
 ```bash
 pnpm package:win
+pnpm package:mac
+pnpm package:linux
 ```
 
-输出目录为 `out/`，安装包名称为 `Petrel-Setup-<版本>-x64.exe`。
+输出目录为 `out/`。Windows 产物为 `Petrel-Setup-<版本>-x64.exe`，macOS 产物为 `Petrel-<版本>-x64.dmg` 和 `Petrel-<版本>-arm64.dmg`（需在 macOS 上构建），Linux 产物为 `Petrel-<版本>-x86_64.AppImage` 和 `Petrel-<版本>-amd64.deb`（x64 宿主机）。执行 `pnpm install:local` 可安装当前平台刚构建的安装包。
+
+Linux 下密码、AI 配置和翻译设置依赖系统密钥环（GNOME Keyring 或 KWallet）；未配置密钥环时这些功能不可用。macOS 未签名安装包首次打开时需在“系统设置 → 隐私与安全性”中允许运行。
 
 ## 项目结构
 
