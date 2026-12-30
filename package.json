@@ -17,7 +17,11 @@
     "install:local": "pnpm package && node scripts/install.mjs"
   },
   "keywords": [],
-  "author": "",
+  "homepage": "https://github.com/siatom/petrel-browser",
+  "author": {
+    "name": "siatom",
+    "email": "xianggui7895@gmail.com"
+  },
   "license": "MIT",
   "type": "commonjs",
   "productName": "Petrel",
