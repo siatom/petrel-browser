@@ -10,7 +10,11 @@
     "typecheck": "vue-tsc --noEmit",
     "build": "vite build",
     "start": "electron . --dev",
-    "package:win": "pnpm build && electron-builder --win nsis --x64 --publish never"
+    "package": "pnpm build && node scripts/package.mjs",
+    "package:win": "pnpm build && node scripts/package.mjs win",
+    "package:mac": "pnpm build && node scripts/package.mjs mac",
+    "package:linux": "pnpm build && node scripts/package.mjs linux",
+    "install:local": "pnpm package && node scripts/install.mjs"
   },
   "keywords": [],
   "author": "",
