@@ -6,6 +6,49 @@ const { randomUUID } = require('node:crypto');
 const MAGIC = Buffer.from('PBE1');
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
+// A6 会话摘要持久化白名单：只保留结构化字段 + 覆盖边界，限制条数与单条长度，防止损坏/超长数据落盘。
+const SUMMARY_GOAL_LIMIT = 400;
+const SUMMARY_ITEM_LIMIT = 400;
+const SUMMARY_ITEMS_LIMIT = 8;
+const SUMMARY_CONSTRAINTS_LIMIT = 16;
+const SUMMARY_ID_LIMIT = 128;
+
+function cleanSummaryList(value, maxItems) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const text = item.trim().slice(0, SUMMARY_ITEM_LIMIT);
+    if (!text) continue;
+    out.push(text);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+/**
+ * 校验并归一化待持久化/读取的会话摘要（向后兼容：旧会话没有 summary 时返回 null，不报错）。
+ * 没有有效覆盖边界 covers 或没有任何结构化字段时返回 null（调用方应丢弃该摘要）。
+ */
+function sanitizeStoredSummary(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const covers = Number.isInteger(value.covers) && value.covers > 0 ? value.covers : 0;
+  if (!covers) return null;
+  const updatedAt = Number(value.updatedAt);
+  const summary = {
+    goal: typeof value.goal === 'string' ? value.goal.trim().slice(0, SUMMARY_GOAL_LIMIT) : '',
+    actions: cleanSummaryList(value.actions, SUMMARY_ITEMS_LIMIT),
+    facts: cleanSummaryList(value.facts, SUMMARY_ITEMS_LIMIT),
+    constraints: cleanSummaryList(value.constraints, SUMMARY_CONSTRAINTS_LIMIT),
+    open: cleanSummaryList(value.open, SUMMARY_ITEMS_LIMIT),
+    covers,
+    coversId: typeof value.coversId === 'string' ? value.coversId.slice(0, SUMMARY_ID_LIMIT) : '',
+    updatedAt: Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : 0,
+  };
+  if (!summary.goal && !summary.actions.length && !summary.facts.length && !summary.constraints.length && !summary.open.length) return null;
+  return summary;
+}
+
 function electronSafeStorage() {
   try {
     const electron = require('electron');
@@ -209,7 +252,18 @@ function createAgentStore(dataDir) {
     for (const name of names) {
       if (!name.endsWith('.bin')) continue;
       const value = await readJson(path.join(conversationsDir, name), null);
-      if (value && typeof value === 'object' && !Array.isArray(value)) conversations.push(value);
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        // A6：旧会话没有 summary 字段时保持原样；摘要字段非法时只丢弃摘要，不影响会话其余内容。
+        if (value.summary !== undefined) {
+          const cleaned = { ...value };
+          const summary = sanitizeStoredSummary(value.summary);
+          if (summary) cleaned.summary = summary;
+          else delete cleaned.summary;
+          conversations.push(cleaned);
+        } else {
+          conversations.push(value);
+        }
+      }
     }
     return {
       skills: Array.isArray(skillsRaw?.skills) ? skillsRaw.skills : [],
@@ -244,7 +298,15 @@ function createAgentStore(dataDir) {
   function saveConversation(conversation) {
     const id = conversation?.id;
     if (typeof id !== 'string' || !SAFE_ID.test(id)) return;
-    enqueue(conversationFile(id), { type: 'write', data: conversation });
+    let data = conversation;
+    // A6：摘要只按白名单字段落盘；非法摘要直接剔除（旧会话没有 summary 时不添加该字段）。
+    if (conversation && typeof conversation === 'object' && conversation.summary !== undefined) {
+      const summary = sanitizeStoredSummary(conversation.summary);
+      data = { ...conversation };
+      if (summary) data.summary = summary;
+      else delete data.summary;
+    }
+    enqueue(conversationFile(id), { type: 'write', data });
   }
 
   function deleteConversation(id) {
@@ -276,4 +338,4 @@ function createAgentStore(dataDir) {
   };
 }
 
-module.exports = { createAgentStore };
+module.exports = { createAgentStore, sanitizeStoredSummary };

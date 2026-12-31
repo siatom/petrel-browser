@@ -1260,5 +1260,6 @@
   "agent.security.audit.reset": "恢复默认策略设置",
   "agent.error.invalidTokenBudget": "任务 token 上限需为 {min}–{max} 之间的整数",
   "agent.error.invalidDegradeThreshold": "自动降级阈值需为 {minMs}–{maxMs} 毫秒，连续采样次数需为 {minSamples}–{maxSamples} 之间的整数",
-  "agent.error.invalidPolicyOrigin": "站点地址无效，仅支持 http/https 站点"
+  "agent.error.invalidPolicyOrigin": "站点地址无效，仅支持 http/https 站点",
+"agent.compact.fallbackNotice": "更早的 {rounds} 轮对话因会话摘要暂不可用已被省略，请以下面的原始用户目标与最近对话为准。"
 }

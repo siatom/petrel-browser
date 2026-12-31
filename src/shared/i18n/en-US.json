@@ -1260,5 +1260,6 @@
   "agent.security.audit.reset": "Restored default policy settings",
   "agent.error.invalidTokenBudget": "Task token limit must be an integer between {min} and {max}",
   "agent.error.invalidDegradeThreshold": "Auto-degrade threshold must be {minMs}–{maxMs} ms and consecutive samples must be an integer between {minSamples} and {maxSamples}",
-  "agent.error.invalidPolicyOrigin": "Invalid site address: only http/https sites are supported"
+  "agent.error.invalidPolicyOrigin": "Invalid site address: only http/https sites are supported",
+"agent.compact.fallbackNotice": "The earlier {rounds} turns were omitted because conversation summarization is temporarily unavailable. Rely on the original user goal and the most recent turns below."
 }

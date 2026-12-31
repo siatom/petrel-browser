@@ -8,7 +8,7 @@ const {
   loadAgentSettings, parseMaxSteps, parseContextWindow, saveAgentSettings,
 } = require('./agent-settings');
 const { createNetworkCapture } = require('./network-capture');
-const { redactData, redactToolOutput } = require('./redact');
+const { redactData, redactToolOutput, redactTextWithPlaceholders, createRedactionContext } = require('./redact');
 const {
   resolveActionDecision,
   actionGrantKey,
@@ -41,6 +41,16 @@ const {
 const { createEgressGate } = require('./agent-egress');
 const { createAuditLog, AUDIT_DECISIONS } = require('./agent-audit');
 const { planBudget, trimToBudget, createTaskBudget } = require('./agent-budget');
+const {
+  createCompactor,
+  buildSummaryPrompt,
+  compactMessages,
+  fallbackTrim,
+  normalizeSummary,
+  messageTokens,
+  SUMMARY_SYSTEM_PROMPT,
+  DEFAULT_KEEP_TURNS,
+} = require('./agent-compact');
 const { TOKEN_BUDGET } = require('../shared/agent-budget');
 const { buildSkillsSection, composeSystemPrompt, promptPrefixHash } = require('./agent-prompt');
 const { selectTools } = require('./agent-tool-router');
@@ -53,6 +63,12 @@ const MAX_MESSAGES = 200;
 const MAX_CONVERSATIONS = 50;
 const STORED_MESSAGE_LIMIT = 12000;
 const STORED_TOOL_LIMIT = 8000;
+// A6 会话压缩：摘要请求超时（毫秒）、摘要字符上限/下限、单次任务运行最多生成摘要次数、历史预算触发阈值。
+const COMPACT_TIMEOUT_MS = 20000;
+const COMPACT_MAX_SUMMARY_CHARS = 1200;
+const COMPACT_MIN_SUMMARY_CHARS = 300;
+const COMPACT_MAX_PER_RUN = 2;
+const COMPACT_THRESHOLD = 0.9;
 // 未配置上下文窗口且模型名无法识别时的回退值。
 const FALLBACK_CONTEXT_WINDOW = 128000;
 // 常见模型的上下文窗口（token），按前缀/关键字匹配，未知模型回退默认值。
@@ -967,6 +983,8 @@ function serializeConversation(item) {
     updatedAt: item.updatedAt,
     usage: item.usage ? { ...item.usage } : undefined,
     context: item.context ? { ...item.context } : undefined,
+    // A6 会话摘要持久化：摘要字段 + 覆盖边界（旧会话无该字段时保持 undefined，不写入）。
+    summary: item.summary ? { ...item.summary } : undefined,
     messages: item.messages.slice(-MAX_MESSAGES).map(message => ({
       ...message,
       content: truncate(message.content ?? '', message.role === 'tool' ? STORED_TOOL_LIMIT : STORED_MESSAGE_LIMIT),
@@ -974,8 +992,10 @@ function serializeConversation(item) {
   };
 }
 
-function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, policyFile, runtimeMode, auditFile, auditEncryption, onChange, onDelta, onConfirm }) {
+function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, policyFile, runtimeMode, auditFile, auditEncryption, onChange, onDelta, onConfirm, compactTimeoutMs }) {
   const store = dataDir ? createAgentStore(dataDir) : null;
+  // A6 摘要请求超时：缺省 20s；允许注入（测试用），非法值回退默认。
+  const compactTimeout = Number.isInteger(compactTimeoutMs) && compactTimeoutMs > 0 ? compactTimeoutMs : COMPACT_TIMEOUT_MS;
   const network = createNetworkCapture();
   // C2 工具结果外置存储：每个 Agent 实例一个，reset()/deleteChat() 时清空，stopRun 不清理。
   const artifactStore = createArtifactStore();
@@ -1009,6 +1029,8 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
   let lastPreprocessMs = 0;
   let lastRoute = null;
   let lastPrefixHash = '';
+  // A6 会话压缩统计（最近一次运行；不含摘要原文，摘要本身存放在 conversation.summary）。
+  let compaction = emptyCompactionState();
   let ready = !store;
   let running = false;
   let streaming = false;
@@ -1206,6 +1228,9 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
         const lastUsage = [...restored.messages].reverse().find(message => message.role === 'assistant' && message.usage);
         if (lastUsage) restored.context = { tokens: lastUsage.usage.inputTokens, model: '' };
       }
+      // A6 旧会话恢复：没有 summary 字段或字段非法时保持无摘要（向后兼容），不影响其余内容。
+      const restoredSummary = restoreStoredSummary(item.summary);
+      if (restoredSummary) restored.summary = restoredSummary;
       if (restored.messages.length) loaded.push(restored);
     }
     loaded.sort((a, b) => b.updatedAt - a.updatedAt);
@@ -1687,6 +1712,13 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
         lastRoute: lastRoute ? { tools: lastRoute.tools.slice(), hash: lastRoute.hash, prefixHash: lastPrefixHash } : null,
         trimmed: lastBudgetStats?.trimmed ?? null,
       },
+      // A6 会话压缩状态：摘要是否生效/覆盖边界/最近一次运行的次数与回退原因（不含摘要原文）。
+      compaction: {
+        ...compaction,
+        active: Boolean(conv?.summary),
+        covers: Number.isInteger(conv?.summary?.covers) ? conv.summary.covers : 0,
+        updatedAt: Number(conv?.summary?.updatedAt) || 0,
+      },
       context: {
         tokens: contextTokens,
         window,
@@ -1769,10 +1801,43 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
     return { system, stablePrefix, context: contextStats, route };
   }
 
-  // C3 请求组装：预算规划 → 工具路由 → 系统提示 → 历史映射 → 预算裁剪；记录路由/上下文/预算统计。
-  function buildRequest(model) {
-    const startedAt = process.hrtime.bigint();
-    const modelName = typeof model === 'string' ? model : (model?.model ?? '');
+  // -------------------------------------------------------------------------
+  // A6 会话压缩与滚动摘要
+  // -------------------------------------------------------------------------
+
+  function emptyCompactionState() {
+    return {
+      compactions: 0,
+      succeeded: 0,
+      failed: 0,
+      fallback: false,
+      limited: false,
+      lastReason: '',
+      lastError: '',
+      maxPerRun: COMPACT_MAX_PER_RUN,
+      maxSummaryChars: COMPACT_MAX_SUMMARY_CHARS,
+      removed: 0,
+      foldedTools: 0,
+      summaryTokens: 0,
+      fallbackTrimmed: 0,
+      savedTokens: 0,
+    };
+  }
+
+  function resetCompactionState() {
+    compaction = emptyCompactionState();
+  }
+
+  // 摘要自身的历史预算：不超过 historyMaxTokens 的一半（按 1 字符≈1 token 保守估计），限制在 300~1200 字符。
+  function summaryCharBudget(plan) {
+    const historyMax = Number(plan?.historyMaxTokens);
+    if (!(historyMax > 0)) return COMPACT_MAX_SUMMARY_CHARS;
+    const half = Math.floor(historyMax * 0.5);
+    return Math.max(COMPACT_MIN_SUMMARY_CHARS, Math.min(COMPACT_MAX_SUMMARY_CHARS, half));
+  }
+
+  // C1 预算规划（请求组装与压缩判定共用同一 plan，避免两处窗口/预算口径不一致）。
+  function planForModel(modelName) {
     const window = contextWindowFor(modelName, contextWindow);
     const taskMaxInputTokens = policySettings?.budgets?.taskMaxInputTokens ?? TOKEN_BUDGET.task.defaultMaxInputTokens;
     const plan = planBudget({
@@ -1781,6 +1846,226 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
       config: { taskMaxInputTokens },
       overrides: { taskMaxInputTokens },
     });
+    return { window, taskMaxInputTokens, plan };
+  }
+
+  // 恢复/校验摘要：只接受结构化字段 + 正整数覆盖边界 covers（缺失或非法一律视为无摘要，向后兼容旧会话）。
+  function restoreStoredSummary(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const covers = Number.isInteger(raw.covers) && raw.covers > 0 ? raw.covers : 0;
+    if (!covers) return null;
+    const fields = normalizeSummary(raw, { maxChars: COMPACT_MAX_SUMMARY_CHARS });
+    if (!fields.goal && !fields.actions.length && !fields.facts.length && !fields.constraints.length && !fields.open.length) return null;
+    return {
+      goal: fields.goal,
+      actions: fields.actions,
+      facts: fields.facts,
+      constraints: fields.constraints,
+      open: fields.open,
+      covers,
+      coversId: typeof raw.coversId === 'string' ? raw.coversId : '',
+      updatedAt: Number(raw.updatedAt) || 0,
+    };
+  }
+
+  function sumMessageTokens(list) {
+    let total = 0;
+    for (let i = 0; i < list.length; i++) total += messageTokens(list[i]);
+    return total;
+  }
+
+  // 摘要生成（A6 + S11）：输入本地脱敏 → 外发闸门（beforeSend）→ 独立超时 + 运行取消联动 → 输出再脱敏。
+  // 失败/超时/被闸门拒绝以带 code 的错误抛出，由 createCompactor 转成回退信号（不向上抛）。
+  async function summarizeConversation(input, service, model, signal) {
+    const slice = Array.isArray(input?.messages) ? input.messages : [];
+    if (!slice.length) {
+      const err = new Error('nothing-to-summarize');
+      err.code = 'compact-unavailable';
+      throw err;
+    }
+    if (!service || typeof service.chat !== 'function') {
+      const err = new Error('ai-service-unavailable');
+      err.code = 'compact-unavailable';
+      throw err;
+    }
+    const prompt = buildSummaryPrompt(slice, input?.previousSummary ?? null, { maxChars: COMPACT_MAX_SUMMARY_CHARS });
+    // 本地脱敏：摘要输入中的密钥/PII 先替换为占位符，模型看不到敏感原文。
+    const redactedPrompt = redactTextWithPlaceholders(prompt, createRedactionContext());
+    const request = {
+      system: SUMMARY_SYSTEM_PROMPT,
+      messages: [{ role: 'user', content: redactedPrompt }],
+      tools: [],
+      // S11 外发闸门：较早对话（可能含页面内容）外发前同样经过策略判定/脱敏/确认，拒绝或超时按失败回退。
+      beforeSend: view => egressGate.beforeSend(view, {
+        origin: currentOrigin(),
+        incognito: currentIncognito(),
+        runtimeMode: agentRuntimeMode,
+      }),
+    };
+    const controller = new AbortController();
+    const onAbort = () => controller.abort();
+    if (signal) {
+      if (signal.aborted) controller.abort();
+      else signal.addEventListener('abort', onAbort, { once: true });
+    }
+    let timer = null;
+    const timeout = new Promise(resolve => {
+      timer = setTimeout(() => {
+        controller.abort();
+        resolve({ __compactTimeout: true });
+      }, compactTimeout);
+      timer.unref?.();
+    });
+    let result;
+    try {
+      result = await Promise.race([service.chat(model, request, controller.signal), timeout]);
+    } catch (err) {
+      const error = new Error(err?.message || String(err));
+      error.code = 'compact-unavailable';
+      throw error;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    }
+    if (result && result.__compactTimeout === true) {
+      const err = new Error('summary-timeout');
+      err.code = 'compact-timeout';
+      throw err;
+    }
+    if (!result || result.error) {
+      const err = new Error(result?.error ? String(result.error) : 'summary-failed');
+      err.code = 'compact-unavailable';
+      throw err;
+    }
+    const content = typeof result.content === 'string' ? result.content : '';
+    // 输出侧再脱敏（防御模型回显敏感原文）；后续由 parseSummary 归一化字段。
+    return redactTextWithPlaceholders(content, createRedactionContext());
+  }
+
+  // 单次运行（一次 send）一个编排器：运行内摘要次数上限 + 同一构建周期缓存（不每步重复生成）。
+  function createRunCompactor(service, model, signal) {
+    const plan = planForModel(model?.model ?? '').plan;
+    return createCompactor({
+      summarize: input => summarizeConversation(input, service, model, signal),
+      maxSummaryChars: summaryCharBudget(plan),
+      maxPerRun: COMPACT_MAX_PER_RUN,
+      keepTurns: DEFAULT_KEEP_TURNS,
+      threshold: COMPACT_THRESHOLD,
+    });
+  }
+
+  // 每步请求组装前的压缩决策：仅在历史 token 超过 historyMaxTokens*0.9 且存在未摘要的更早轮次时生成摘要；
+  // 成功则写回 conversation.summary（滚动合并，约束并集去重）并安排持久化；失败/超时/达上限只记录回退信号。
+  async function prepareCompaction(compactor, model, id) {
+    if (!compactor) return;
+    const conv = currentConversation();
+    if (!conv) return;
+    const { plan } = planForModel(model?.model ?? '');
+    const previous = restoreStoredSummary(conv.summary);
+    let result = null;
+    try {
+      result = await compactor.prepare({
+        messages,
+        previousSummary: previous,
+        budgetInfo: {
+          historyMaxTokens: plan.historyMaxTokens,
+          recentFullRounds: plan.recentFullToolRounds,
+        },
+      });
+    } catch {
+      result = null;
+    }
+    if (cancelled || id !== runId) return;
+    const stats = compactor.snapshot();
+    compaction = {
+      ...compaction,
+      compactions: stats.compactions,
+      succeeded: stats.succeeded,
+      failed: stats.failed,
+      fallback: stats.fallback || !result,
+      limited: stats.limited,
+      lastReason: result ? result.reason : 'error',
+      lastError: result && result.error ? String(result.error) : stats.lastError,
+      maxPerRun: stats.maxPerRun,
+      maxSummaryChars: summaryCharBudget(plan),
+    };
+    if (result && result.generated && result.summary) {
+      const next = restoreStoredSummary(result.summary);
+      if (next) {
+        conv.summary = next;
+        dirtyIds.add(conv.id);
+        scheduleSave();
+        // 摘要成功会替换更早轮次：记录一条预算类审计（不含摘要原文与敏感内容）。
+        recordAudit({
+          kind: 'budget',
+          decision: 'allow',
+          reason: 'context-compact',
+          outcome: 'allowed',
+          tokens: { input: 0 },
+          summary: '会话历史已压缩为滚动摘要（覆盖 ' + next.covers + ' 条较早消息）',
+        });
+      }
+    } else if (result && (result.fallback || result.limited)) {
+      recordAudit({
+        kind: 'budget',
+        decision: 'allow',
+        reason: result.limited ? 'context-compact-limit' : 'context-compact-fallback',
+        outcome: 'allowed',
+        tokens: { input: 0 },
+        summary: '会话摘要生成不可用（' + String(result.reason || 'error') + '），本步回退为轻量裁剪',
+      });
+    }
+  }
+
+  // 请求侧压缩：有有效摘要时把已覆盖前缀替换为摘要消息；摘要不可用/失败/达上限时回退轻量裁剪。
+  function compactHistory() {
+    const conv = currentConversation();
+    const summary = conv ? restoreStoredSummary(conv.summary) : null;
+    const maxChars = compaction.maxSummaryChars || COMPACT_MAX_SUMMARY_CHARS;
+    const result = compactMessages(messages, summary, { keepTurns: DEFAULT_KEEP_TURNS, maxChars });
+    if (result.compacted) {
+      const beforeTokens = sumMessageTokens(messages);
+      const afterTokens = sumMessageTokens(result.messages);
+      compaction.removed = result.removed;
+      compaction.foldedTools = result.foldedTools;
+      compaction.summaryTokens = result.summaryTokens;
+      compaction.fallbackTrimmed = 0;
+      compaction.savedTokens = Math.max(0, beforeTokens - afterTokens);
+      return result;
+    }
+    if (compaction.fallback || compaction.limited) {
+      const trimmed = fallbackTrim(messages, { keepTurns: DEFAULT_KEEP_TURNS, notice: t('agent.compact.fallbackNotice') });
+      if (trimmed.trimmed) {
+        const beforeTokens = sumMessageTokens(messages);
+        const afterTokens = sumMessageTokens(trimmed.messages);
+        compaction.removed = trimmed.dropped;
+        compaction.foldedTools = 0;
+        compaction.summaryTokens = 0;
+        compaction.fallbackTrimmed = trimmed.dropped;
+        compaction.savedTokens = Math.max(0, beforeTokens - afterTokens);
+        return {
+          messages: trimmed.messages,
+          compacted: true,
+          removed: trimmed.dropped,
+          foldedTools: 0,
+          summaryTokens: 0,
+          summaryMessage: trimmed.noticeMessage,
+        };
+      }
+    }
+    compaction.removed = 0;
+    compaction.foldedTools = 0;
+    compaction.summaryTokens = 0;
+    compaction.fallbackTrimmed = 0;
+    compaction.savedTokens = 0;
+    return result;
+  }
+
+  // C3 请求组装：预算规划 → 工具路由 → 系统提示 → 历史映射 → 预算裁剪；记录路由/上下文/预算统计。
+  function buildRequest(model) {
+    const startedAt = process.hrtime.bigint();
+    const modelName = typeof model === 'string' ? model : (model?.model ?? '');
+    const { window, plan } = planForModel(modelName);
     const lastUser = [...messages].reverse().find(item => item.role === 'user');
     const lastUserText = lastUser ? String(lastUser.content ?? '').slice(0, 2000) : '';
     const available = agentRuntimeMode === 'readonly' ? READONLY_TOOL_NAMES : TOOL_NAMES;
@@ -1797,9 +2082,12 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
     lastContextStats = prompt.context;
     lastPrefixHash = promptPrefixHash(stablePrefix);
     lastRoute = { tools: route.tools.slice(), hash: route.hash };
+    // A6 会话压缩：只影响发给模型的请求消息，运行时 messages 与界面历史保持原样。
+    const source = compactHistory().messages;
     const list = [];
-    for (const message of messages) {
+    for (const message of source) {
       if (message.role === 'user') list.push({ role: 'user', content: message.content });
+      else if (message.role === 'summary') list.push({ role: 'summary', summary: true, content: String(message.content ?? '') });
       else if (message.role === 'assistant') {
         list.push({
           role: 'assistant',
@@ -2049,6 +2337,8 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
   async function runLoop(service, model, id) {
     const controller = new AbortController();
     activeController = controller;
+    // A6 单次运行一个压缩编排器：运行内摘要次数上限（默认 2）与同一构建周期缓存。
+    const compactor = createRunCompactor(service, model, controller.signal);
     const limit = maxSteps;
     let stopDelta = () => {};
     // A1 事件缓冲：仅运行期间订阅（激活事件环形缓冲），结束后取消订阅，空闲时零开销。
@@ -2099,6 +2389,9 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
           }
           if (!deltaTimer) deltaTimer = setTimeout(flushDelta, 80);
         };
+        // A6 会话压缩：超历史预算阈值时先异步生成/滚动合并摘要（缓存命中不重复生成），再组装请求。
+        await prepareCompaction(compactor, model, id);
+        if (cancelled || id !== runId) break;
         const request = buildRequest(model);
         // S11 出站闸门：ai.js 在真正发送前调用 beforeSend 视图钩子；拒绝/超时/阻断以 { error } 返回。
         request.beforeSend = view => egressGate.beforeSend(view, {
@@ -2375,7 +2668,15 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
             while (start < messages.length && messages[start].role !== 'user') start++;
             messages = messages.slice(start);
             const conv = currentConversation();
-            if (conv) conv.messages = messages;
+            if (conv) {
+              conv.messages = messages;
+              // 硬裁剪后摘要的覆盖边界失效：清除旧摘要并让压缩缓存失效，避免错位套用。
+              if (conv.summary) {
+                delete conv.summary;
+                dirtyIds.add(conv.id);
+              }
+            }
+            compactor.forget();
           }
           touchConversation();
           emit();
@@ -2458,6 +2759,7 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
       currentRouteTools = new Set(TOOL_NAMES);
       syncTaskBudget();
       taskBudget.reset();
+      resetCompactionState();
       const id = ++runId;
       emit();
       void runLoop(service, model, id);
@@ -2514,6 +2816,7 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
       currentId = '';
       error = '';
       artifactStore.clear();
+      resetCompactionState();
       flush();
       emit();
       return { state: snapshot() };
@@ -2527,6 +2830,7 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
       currentId = conv.id;
       messages = conv.messages;
       error = '';
+      resetCompactionState();
       flush();
       emit();
       return { state: snapshot() };
@@ -2546,6 +2850,7 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
       dirtyIds.delete(id);
       if (store) store.deleteConversation(id);
       error = '';
+      resetCompactionState();
       flush();
       emit();
       return { state: snapshot() };
