@@ -118,7 +118,7 @@ function paragraph(target) {
   }
 }
 
-let pointer
+const pointer = { x: 0, y: 0, active: false }
 let pending
 
 function cancel() {
@@ -126,7 +126,7 @@ function cancel() {
 }
 
 function currentParagraph() {
-  if (!pointer) return
+  if (!pointer.active) return
   const target = document.elementFromPoint(pointer.x, pointer.y)
   if (!target) return
   const wrapper = target.closest('[data-duanyi-control]')
@@ -142,11 +142,14 @@ function activate() {
   activated = true
   window.removeEventListener("keydown", onEarlyKeydown, true)
   window.addEventListener("mousemove", event => {
-    if (event.isTrusted) pointer = {x: event.clientX, y: event.clientY}
+    if (!event.isTrusted) return
+    pointer.x = event.clientX
+    pointer.y = event.clientY
+    pointer.active = true
   }, true)
   window.addEventListener("mouseout", event => {
     if (event.relatedTarget) return
-    pointer = undefined
+    pointer.active = false
     cancel()
   }, true)
   window.addEventListener("blur", cancel)

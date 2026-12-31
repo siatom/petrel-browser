@@ -22,7 +22,7 @@ const { createAdblockPopup } = require('./adblock-popup');
 const { createAdBlock } = require('./adblock');
 const { createFullscreenExit } = require('./fullscreen-exit');
 const { readerState, canReadPage } = require('./reader');
-const { defaultFontSettings, normalizeFontSettings, loadFontSettings, saveFontSettings, fontWebPreferences, cdpFontSizes, cdpFontFamilies } = require('./font-settings');
+const { defaultFontSettings, isDefaultFontSettings, normalizeFontSettings, loadFontSettings, saveFontSettings, fontWebPreferences, cdpFontSizes, cdpFontFamilies } = require('./font-settings');
 const { defaultDownloadSettings, normalizeDownloadSettings, loadDownloadSettings, saveDownloadSettings, isDirectory } = require('./download-settings');
 const { ancestors, updateBookmarks, mergeBookmarks, syncBookmarkIcons, bookmarkIconOrigins, associateBookmarkIcons } = require('./bookmarks');
 const { bookmarkItems, openBookmarkPopup } = require('./bookmark-popup');
@@ -130,6 +130,7 @@ let translationStatus = 'loading';
 let translationError = '';
 const translationRequests = new Map();
 let publishTimer;
+let adblockPublishTimer;
 let lastPublishedBookmarks;
 let lastPublishedTopSites;
 let lastPublishedTabs = new Map();
@@ -143,6 +144,9 @@ let showFallbackTimer;
 let windowShown = false;
 const prewarmTimers = [];
 const emptyTopSites = [];
+const publishedFields = new Map();
+const tabStateTtl = 2000;
+const emptyAdblockState = { enabled: true, updating: false, updatedAt: 0, message: '', rules: [], customUrls: [] };
 
 function passwordStatusText() {
   return passwordStatus ? t('passwords.status.' + passwordStatus) : '';
@@ -424,10 +428,13 @@ function send(channel, data) {
   if (window && !window.isDestroyed()) window.webContents.send(channel, data);
 }
 
-function sendDownloads() {
+function sendDownloads(checkMissing = false) {
   if (!downloads) return;
-  for (const { row } of downloads.values()) {
-    if (row.state === 'completed' && row.path) row.missing = !fs.existsSync(row.path);
+  // 文件是否存在只在面板打开等显式刷新时检查，避免下载进度刷新时对全部历史记录做同步 stat。
+  if (checkMissing) {
+    for (const { row } of downloads.values()) {
+      if (row.state === 'completed' && row.path) row.missing = !fs.existsSync(row.path);
+    }
   }
   send('browser:downloads', [...downloads.values()].map(({ row }) => row));
 }
@@ -474,7 +481,7 @@ function shallowEqual(left, right) {
   return keys.every(key => left[key] === right[key]);
 }
 
-function tabState(tab) {
+function computeTabState(tab) {
   const { id, view, error } = tab;
   const page = view?.webContents;
   const pageUrl = page?.getURL() ?? '';
@@ -494,20 +501,57 @@ function tabState(tab) {
   };
 }
 
+// 标签状态按脏标记缓存：事件处理器调用 touchTab 标脏，另加 TTL 兜底避免漏标导致长期过期。
+function tabState(tab) {
+  const cached = tab.stateCache;
+  if (cached && !tab.stateDirty && Date.now() - cached.at < tabStateTtl) return cached.value;
+  const value = computeTabState(tab);
+  tab.stateCache = { value, at: Date.now() };
+  tab.stateDirty = false;
+  return value;
+}
+
+function touchTab(tab) {
+  if (tab) tab.stateDirty = true;
+}
+
+function touchTabs() {
+  for (const tab of tabs.values()) tab.stateDirty = true;
+}
+
 function aboutSnapshot() {
   if (aboutUpdater) return aboutUpdater.state();
   return {
     version: app.getVersion(), githubUrl: 'https://github.com/siatom/petrel-browser', autoCheck: true,
     status: 'idle', latestVersion: '', releaseUrl: '', assetName: '', canInstall: false, progress: 0, message: '',
   };
-}function buildStateMessage(full = false) {
+}
+
+function fieldChanged(key, value, full) {
+  if (full) {
+    publishedFields.set(key, value);
+    return true;
+  }
+  const previous = publishedFields.get(key);
+  if (previous !== undefined) {
+    if (previous === value) return false;
+    if (previous && value && typeof previous === 'object' && typeof value === 'object' &&
+        Array.isArray(previous) === Array.isArray(value) && shallowEqual(previous, value)) return false;
+  }
+  publishedFields.set(key, value);
+  return true;
+}
+
+function buildStateMessage(full = false) {
+  if (full) touchTabs();
   const state = [...tabs.values()].map(tabState);
   const offer = passwordOffer && { origin: passwordOffer.origin, username: passwordOffer.username };
   const topSites = currentTopSites();
   const controls = pageControls.state();
   const activeTab = tabs.get(active);
   const find = !panel && activeTab?.findOpen ? { query: activeTab.findQuery, ...activeTab.findResult } : null;
-  const message = {
+  // 标量/轻量字段逐项比对，只下发发生变化的部分，避免每次发布都跨进程传输整包配置。
+  const fields = {
     language: i18n.getLanguage(),
     languagePreference: i18n.getPreference(),
     systemLanguage: i18n.getSystemDefault(),
@@ -522,8 +566,12 @@ function aboutSnapshot() {
     passwordStatus: passwordStatusText(), passwordReady: Boolean(passwords),
     translationStatus: translationStatusText(),
     about: aboutSnapshot(),
-    adblock: adBlocker ? adBlocker.state() : { enabled: true, updating: false, updatedAt: 0, message: '', rules: [], customUrls: [] },
+    adblock: adBlocker ? adBlocker.state() : emptyAdblockState,
   };
+  const message = {};
+  for (const [key, value] of Object.entries(fields)) {
+    if (fieldChanged(key, value, full)) message[key] = value;
+  }
   const order = state.map(tab => tab.id).join(',');
   if (full) {
     message.tabs = state;
@@ -587,7 +635,8 @@ function publish() {
     publishTimer = undefined;
   }
   if (!window || window.isDestroyed()) return;
-  send('browser:state', buildStateMessage(false));
+  const message = buildStateMessage(false);
+  if (Object.keys(message).length) send('browser:state', message);
   toolsMenu?.update();
   siteControls?.update();
   adblockPopup?.update();
@@ -753,7 +802,8 @@ async function checkBookmarkUrls() {
   } catch {
     bookmarkMessage = t('bookmark.error.checkFailed');
   } finally {
-    bookmarkLinkCheck.checking = false;
+    // 生成新快照，保证字段级 diff 能识别 checking 从 true 变为 false。
+    bookmarkLinkCheck = { ...bookmarkLinkCheck, checking: false };
     publish();
   }
 }
@@ -875,6 +925,7 @@ async function refreshPageIcon(tab, sources) {
     }
   }
   tab.favicon = favicon;
+  touchTab(tab);
   let changed = false;
   const next = bookmarks.map(item => {
     if (!item.url || item.favicon === favicon || !bookmarkIconOrigins(item.url, item.iconUrl).includes(origin)) return item;
@@ -922,6 +973,10 @@ function layout() {
     const { id, view, home, error } = tab;
     if (!view) continue;
     const visible = id === active && !panel && !home && !error && (tab.hasContent || !tab.pendingUrl);
+    // 只有可见性或尺寸真正变化时才调用原生接口，避免每次导航/停载都刷一遍全部标签。
+    const boundsKey = visible ? `${top}:${width}:${Math.max(0, height - top)}` : '';
+    if (tab.layoutKey === boundsKey) continue;
+    tab.layoutKey = boundsKey;
     view.setVisible(visible);
     if (visible) view.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top) });
   }
@@ -943,6 +998,7 @@ function select(id) {
 function navigate(tab, url) {
   if (!tab || !url) return;
   addressSuggestions.close('dismiss');
+  touchTab(tab);
   if (/^petrel:/i.test(url)) {
     const name = internalPage(url);
     if (name) {
@@ -1021,7 +1077,10 @@ function restoreTab() {
   const saved = closedTabs.pop();
   if (!saved) return;
   const tab = createTab(saved.url, true, false);
-  if (tab.view) tab.view.webContents.setAudioMuted(saved.muted);
+  if (tab.view) {
+    tab.view.webContents.setAudioMuted(saved.muted);
+    touchTab(tab);
+  }
   const ordered = [...tabs.values()].filter(item => item !== tab);
   ordered.splice(Math.min(saved.index, ordered.length), 0, tab);
   tabs.clear();
@@ -1099,6 +1158,7 @@ function buildTabMenu(id) {
       click: () => {
         if (!tabs.has(id) || !tab.view) return;
         tab.view.webContents.setAudioMuted(!tab.view.webContents.isAudioMuted());
+        touchTab(tab);
         publish();
       },
     }),
@@ -1276,6 +1336,7 @@ function applyTheme() {
   window.setBackgroundColor(dark ? '#1d2320' : '#f5f4ee');
   for (const { view } of tabs.values()) view?.setBackgroundColor(dark ? '#1d2320' : '#f5f4ee');
   if (!isMac) window.setTitleBarOverlay({ color: dark ? '#171d1a' : '#eae9e1', symbolColor: dark ? '#e4ebe4' : '#353c32' });
+  touchTabs();
   publish();
 }
 
@@ -1293,8 +1354,10 @@ function setTheme(mode) {
   applyTheme();
 }
 
-function applyFontSettingsToPage(page) {
+function applyFontSettingsToPage(page, force = false) {
   if (!page || page.isDestroyed()) return;
+  // 默认字体已由 webPreferences 生效，避免每次 dom-ready 都 attach CDP 并强制 reflow。
+  if (!force && isDefaultFontSettings(fontSettings)) return;
   const previous = fontApplyQueues.get(page) ?? Promise.resolve();
   const next = previous.catch(() => {}).then(async () => {
     if (page.isDestroyed()) return;
@@ -1329,7 +1392,7 @@ function setFontSettings(value) {
   }
   fontSettings = next;
   for (const { view } of tabs.values()) {
-    if (view) void applyFontSettingsToPage(view.webContents);
+    if (view) void applyFontSettingsToPage(view.webContents, true);
   }
   publish();
 }
@@ -1484,6 +1547,7 @@ function togglePanel(name, open = panel !== name) {
   addressSuggestions.close('dismiss');
   const tab = tabs.get(active);
   if (!tab) return;
+  touchTab(tab);
   if (open) {
     if (!internalPages.has(name)) return;
     if (name === 'settings') void refreshDefaultBrowser();
@@ -1516,6 +1580,7 @@ function togglePanel(name, open = panel !== name) {
 
 function panelBack(tab) {
   if (!tab?.panel) return false;
+  touchTab(tab);
   if (tab.panelHistory.length) {
     tab.panelForward.push(tab.panel);
     tab.panel = tab.panelHistory.pop();
@@ -1537,6 +1602,7 @@ function panelBack(tab) {
 
 function panelForward(tab) {
   if (!tab?.panel || !tab.panelForward.length) return false;
+  touchTab(tab);
   tab.panelHistory.push(tab.panel);
   tab.panel = tab.panelForward.pop();
   if (tab.id === active) {
@@ -1560,6 +1626,7 @@ function toggleReader() {
   if (!page || !canReadPage(tab, page, panel) || tab.readerAvailable === false) return;
   if (tab.readerActive) {
     tab.readerActive = false;
+    touchTab(tab);
     page.send('reader:command', { action: 'close' });
     publish();
   } else {
@@ -1609,6 +1676,7 @@ function recordAdblockRequest({ webContentsId, url }) {
     return;
   }
   if (!/^https?:$/.test(parsed.protocol)) return;
+  touchTab(tab);
   tab.adblockCount++;
   const existing = tab.adblockItems.get(url);
   if (existing) {
@@ -1622,7 +1690,17 @@ function recordAdblockRequest({ webContentsId, url }) {
       count: 1,
     });
   }
-  schedulePublish();
+  scheduleAdblockPublish();
+}
+
+// 拦截计数只用于角标展示，合并到 250ms 再发布，避免广告密集页面加载期持续重建全量状态。
+function scheduleAdblockPublish() {
+  if (adblockPublishTimer) return;
+  adblockPublishTimer = setTimeout(() => {
+    adblockPublishTimer = undefined;
+    publish();
+  }, 250);
+  adblockPublishTimer.unref?.();
 }
 
 function adblockPopupState() {
@@ -1658,7 +1736,7 @@ function openAdblockPopup(value) {
 }
 
 function updateFullscreenExit() {
-  if (!window || window.isDestroyed() || !window.isFullScreen()) {
+  if (!window || window.isDestroyed() || !window.isFullScreen() || !window.isFocused()) {
     fullscreenExit?.hide();
     return;
   }
@@ -1677,7 +1755,7 @@ function updateFullscreenExit() {
 
 function startFullscreenWatch() {
   stopFullscreenWatch();
-  fullscreenWatcher = setInterval(updateFullscreenExit, 60);
+  fullscreenWatcher = setInterval(updateFullscreenExit, 100);
 }
 
 function stopFullscreenWatch() {
@@ -1754,6 +1832,7 @@ function shortcuts(event, input) {
     if (panel) togglePanel(panel, false);
     else if (tabs.get(active)?.findOpen) closeFind();
     else if (tabs.get(active)?.readerActive) {
+      touchTab(tabs.get(active));
       tabs.get(active).readerActive = false;
       page?.send('reader:command', { action: 'close' });
       publish();
@@ -1904,8 +1983,12 @@ function ensureView(tab) {
     tab.findResult = { activeMatchOrdinal: result.matches ? result.activeMatchOrdinal : 0, matches: result.matches };
     if (tab.id === active) schedulePublish();
   });
-  page.on('did-start-loading', schedulePublish);
+  page.on('did-start-loading', () => {
+    touchTab(tab);
+    schedulePublish();
+  });
   page.on('did-stop-loading', () => {
+    touchTab(tab);
     tab.skipVisitUrl = null;
     tab.pendingUrl = '';
     if (!tab.hasContent && !httpUrl(page.getURL())) tab.home = true;
@@ -1914,6 +1997,7 @@ function ensureView(tab) {
   });
   page.on('did-start-navigation', (_event, target, sameDocument, mainFrame) => {
     if (!mainFrame || sameDocument) return;
+    touchTab(tab);
     tab.readerActive = false;
     tab.readerAvailable = undefined;
     tab.adblockCount = 0;
@@ -1924,10 +2008,12 @@ function ensureView(tab) {
   });
   page.on('did-redirect-navigation', (_event, target, _sameDocument, mainFrame) => {
     if (!mainFrame) return;
+    touchTab(tab);
     tab.pendingUrl = httpUrl(target) || '';
     schedulePublish();
   });
   page.on('did-navigate', (_event, target) => {
+    touchTab(tab);
     tab.readerActive = false;
     tab.readerAvailable = undefined;
     updateTabLocation(tab, target, internalPage);
@@ -1960,6 +2046,7 @@ function ensureView(tab) {
   });
   page.on('did-navigate-in-page', (_event, target, mainFrame) => {
     if (!mainFrame) return;
+    touchTab(tab);
     if (tab.readerActive) {
       tab.readerActive = false;
       tab.readerAvailable = undefined;
@@ -1970,6 +2057,7 @@ function ensureView(tab) {
     schedulePublish();
   });
   page.on('page-title-updated', (_event, title) => {
+    touchTab(tab);
     updateVisitTitle(tab, title);
     schedulePublish();
   });
@@ -1992,6 +2080,7 @@ function ensureView(tab) {
     }
   });
   page.on('did-finish-load', () => {
+    touchTab(tab);
     if (tab.findOpen && tab.findQuery) page.findInPage(tab.findQuery, { forward: true, findNext: true });
     updateVisitTitle(tab, page.getTitle());
     schedulePublish();
@@ -2008,6 +2097,7 @@ function ensureView(tab) {
     }
   });
   function showLoadError(target) {
+    touchTab(tab);
     tab.pendingUrl = '';
     tab.iconRequest = undefined;
     if (tab.iconTimer) {
@@ -2062,6 +2152,7 @@ function handleReaderEvent(event, payload) {
   if (!payload || typeof payload !== 'object') return;
   const tab = [...tabs.values()].find(item => item.view?.webContents === event.sender);
   if (!tab || event.senderFrame !== event.sender.mainFrame) return;
+  touchTab(tab);
   if (payload.action === 'opened') {
     tab.readerActive = payload.active === true;
     if (tab.readerActive) tab.readerAvailable = true;
@@ -2111,6 +2202,7 @@ function handle(event, action, value) {
         for (const item of tabs.values()) {
           item.adblockCount = 0;
           item.adblockItems.clear();
+          touchTab(item);
         }
       }
       adBlocker?.setEnabled(enabled);
@@ -2238,7 +2330,7 @@ function handle(event, action, value) {
     case 'cancel': downloads.get(value)?.cancel?.(); break;
     case 'download-pause': downloads.get(value)?.pause?.(); break;
     case 'download-resume': downloads.get(value)?.resume?.(); break;
-    case 'downloads-sync': sendDownloads(); break;
+    case 'downloads-sync': sendDownloads(true); break;
     case 'downloads-clear': {
       for (const [id, entry] of downloads) {
         if (entry.row.state !== 'active' && entry.row.state !== 'paused') downloads.delete(id);

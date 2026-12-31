@@ -134,15 +134,28 @@ function bookmarkIconOrigins(value, redirectedUrl) {
 }
 
 function syncBookmarkIcons(items, history, dark) {
-  const cached = new Map();
-  const saved = new Map();
+  const originList = [];
+  const seen = new Set();
   for (const item of items) {
     if (!item.url) continue;
-    const origins = bookmarkIconOrigins(item.url, item.iconUrl);
-    for (const origin of origins) {
-      if (!cached.has(origin)) cached.set(origin, history?.icon(origin, dark));
+    for (const origin of bookmarkIconOrigins(item.url, item.iconUrl)) {
+      if (seen.has(origin)) continue;
+      seen.add(origin);
+      originList.push(origin);
     }
-    if (item.favicon && !saved.has(origins[0])) saved.set(origins[0], item.favicon);
+  }
+  let cached;
+  if (typeof history?.icons === 'function') {
+    cached = history.icons(originList, dark);
+  } else {
+    cached = new Map();
+    for (const origin of originList) cached.set(origin, history?.icon?.(origin, dark));
+  }
+  const saved = new Map();
+  for (const item of items) {
+    if (!item.url || !item.favicon) continue;
+    const origin = bookmarkIconOrigins(item.url, item.iconUrl)[0];
+    if (!saved.has(origin)) saved.set(origin, item.favicon);
   }
   let changed = false;
   const next = items.map(item => {

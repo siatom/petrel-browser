@@ -10,6 +10,13 @@ function defaultFontSettings() {
   return { size: 16, standard: '', serif: '', sansSerif: '', monospace: '', math: '' };
 }
 
+function isDefaultFontSettings(settings) {
+  const base = defaultFontSettings();
+  const source = settings && typeof settings === 'object' ? settings : {};
+  return source.size === base.size && !source.standard && !source.serif && !source.sansSerif &&
+    !source.monospace && !source.math;
+}
+
 function cleanFamily(value) {
   return typeof value === 'string' ? value.replace(/[\r\n]+/g, ' ').trim().slice(0, 120) : '';
 }
@@ -70,6 +77,6 @@ function cdpFontFamilies(settings) {
 }
 
 module.exports = {
-  defaultFontSettings, normalizeFontSettings, loadFontSettings, saveFontSettings,
+  defaultFontSettings, isDefaultFontSettings, normalizeFontSettings, loadFontSettings, saveFontSettings,
   fontWebPreferences, cdpFontSizes, cdpFontFamilies,
 };

@@ -51,6 +51,35 @@ function openHistory(filename) {
     WHERE instr(lower(title), lower(?)) > 0 OR instr(lower(url), lower(?)) > 0
     ORDER BY visitedAt DESC, id DESC LIMIT ? OFFSET ?
   `);
+  // FTS5 trigram 索引加速全表搜索；运行环境不支持 FTS5 时回退 instr 扫描。
+  let ftsSearch = null;
+  try {
+    const existed = Boolean(database.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'visits_fts'").get());
+    database.exec(`
+      CREATE VIRTUAL TABLE IF NOT EXISTS visits_fts USING fts5(title, url, content='visits', content_rowid='id', tokenize='trigram');
+      CREATE TRIGGER IF NOT EXISTS visits_fts_ai AFTER INSERT ON visits BEGIN
+        INSERT INTO visits_fts(rowid, title, url) VALUES (new.id, new.title, new.url);
+      END;
+      CREATE TRIGGER IF NOT EXISTS visits_fts_ad AFTER DELETE ON visits BEGIN
+        INSERT INTO visits_fts(visits_fts, rowid, title, url) VALUES ('delete', old.id, old.title, old.url);
+      END;
+      CREATE TRIGGER IF NOT EXISTS visits_fts_au AFTER UPDATE OF title, url ON visits BEGIN
+        INSERT INTO visits_fts(visits_fts, rowid, title, url) VALUES ('delete', old.id, old.title, old.url);
+        INSERT INTO visits_fts(rowid, title, url) VALUES (new.id, new.title, new.url);
+      END;
+    `);
+    if (!existed) database.exec("INSERT INTO visits_fts(visits_fts) VALUES('rebuild')");
+    ftsSearch = database.prepare(`
+      SELECT * FROM visits
+      WHERE id IN (SELECT rowid FROM visits_fts WHERE visits_fts MATCH ?)
+      ORDER BY visitedAt DESC, id DESC LIMIT ? OFFSET ?
+    `);
+  } catch {
+    ftsSearch = null;
+  }
+  function ftsPhrase(query) {
+    return '"' + query.replace(/"/g, '""') + '"';
+  }
   const lookup = database.prepare('SELECT url FROM visits WHERE id = ?');
   const remove = database.prepare('DELETE FROM visits WHERE id = ?');
   const clearRange = database.prepare('DELETE FROM visits WHERE visitedAt >= ? AND instr(url, ?) = 1');
@@ -60,6 +89,15 @@ function openHistory(filename) {
     database.exec('ALTER TABLE site_icons ADD COLUMN darkFavicon TEXT');
   }
   const icon = database.prepare('SELECT CASE WHEN ? THEN coalesce(darkFavicon, favicon) ELSE favicon END AS favicon FROM site_icons WHERE origin = ?');
+  const batchIconStmts = new Map();
+  function batchIconStmt(count) {
+    let statement = batchIconStmts.get(count);
+    if (!statement) {
+      statement = database.prepare(`SELECT origin, CASE WHEN ? THEN coalesce(darkFavicon, favicon) ELSE favicon END AS favicon FROM site_icons WHERE origin IN (${Array.from({ length: count }, () => '?').join(',')})`);
+      batchIconStmts.set(count, statement);
+    }
+    return statement;
+  }
   const saveIcon = database.prepare(`
     INSERT INTO site_icons (origin, favicon, visitId)
     SELECT ?, ?, id FROM visits WHERE id = ?
@@ -114,6 +152,16 @@ function openHistory(filename) {
 
   return {
     icon: (origin, dark) => icon.get(Number(dark), origin)?.favicon,
+    icons(origins, dark) {
+      const list = [...new Set(origins)];
+      const result = new Map();
+      const flag = Number(dark);
+      for (let index = 0; index < list.length; index += 400) {
+        const chunk = list.slice(index, index + 400);
+        for (const row of batchIconStmt(chunk.length).all(flag, ...chunk)) result.set(row.origin, row.favicon);
+      }
+      return result;
+    },
     saveIcon(origin, favicon, visitId, dark) {
       const result = dark ? saveDarkIcon.run(origin, favicon, favicon, visitId) : saveIcon.run(origin, favicon, visitId);
       if (result.changes) prune.run();
@@ -156,7 +204,18 @@ function openHistory(filename) {
     },
     list: (query, offset) => {
       const size = 50;
-      const rows = query ? search.all(query, query, size + 1, offset) : recent.all(size + 1, offset);
+      let rows;
+      if (!query) {
+        rows = recent.all(size + 1, offset);
+      } else if (ftsSearch && [...query].length >= 3) {
+        try {
+          rows = ftsSearch.all(ftsPhrase(query), size + 1, offset);
+        } catch {
+          rows = search.all(query, query, size + 1, offset);
+        }
+      } else {
+        rows = search.all(query, query, size + 1, offset);
+      }
       return { rows: rows.slice(0, size), hasMore: rows.length > size };
     },
     suggest: (query, limit = 50) => query ? recentSearch.all(query, query, limit) : recent.all(limit, 0),

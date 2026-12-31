@@ -39,6 +39,12 @@ if (process.isMainFrame && ['http:', 'https:'].includes(location.protocol)) {
     '[role="contentinfo"]', '[role="banner"]', '[role="search"]', '[role="dialog"]',
   ].join(', ');
   const NOISE_TAGS = new Set(NOISE_SELECTOR.split(',').map(part => part.trim()).filter(part => /^[a-z]+$/.test(part)));
+  const PROBE_NOISE_SELECTOR = [
+    'script', 'style', 'noscript', 'template', 'svg', 'canvas', 'iframe', 'object', 'embed',
+    'video', 'audio', 'nav', 'aside', 'footer', 'header', 'form', 'button', 'input', 'select',
+    'textarea', '[hidden]', '[aria-hidden="true"]', '[role="navigation"]', '[role="complementary"]',
+    '[role="contentinfo"]', '[role="banner"]', '[role="search"]', '[role="dialog"]',
+  ].join(', ');
   const ALLOWED_TAGS = new Set([
     'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'blockquote', 'pre', 'code',
     'em', 'strong', 'b', 'i', 'u', 's', 'del', 'ins', 'mark', 'sub', 'sup', 'small', 'figure',
@@ -827,13 +833,29 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
     for (const candidate of document.body.querySelectorAll('article, main, [role="main"]')) {
       if (textLength(candidate) >= 40) return true;
     }
+    const paragraphs = document.body.querySelectorAll('p');
     let total = 0;
-    for (const paragraph of document.body.querySelectorAll('p')) {
-      if (paragraph.closest(NOISE_SELECTOR)) continue;
+    // 限制探测样本量，避免长文/大 DOM 页面在每个加载周期做全量遍历。
+    for (let index = 0; index < paragraphs.length && index < 200; index++) {
+      const paragraph = paragraphs[index];
+      if (paragraph.closest(PROBE_NOISE_SELECTOR)) continue;
       total += textLength(paragraph);
       if (total >= 40) return true;
     }
-    return (document.body.innerText || '').trim().length >= 20;
+    // 原来的 body.innerText 兜底会强制整页布局；改为有界广度优先扫描叶子块。
+    const queue = [document.body];
+    let scanned = 0;
+    for (let head = 0; head < queue.length && scanned < 400; head++) {
+      const element = queue[head];
+      scanned++;
+      if (element.children.length) {
+        if (queue.length < 1024) for (const child of element.children) queue.push(child);
+        continue;
+      }
+      if (element.closest(PROBE_NOISE_SELECTOR)) continue;
+      if (textLength(element) >= 20) return true;
+    }
+    return false;
   }
 
   function probeAvailability() {

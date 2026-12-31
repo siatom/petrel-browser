@@ -32,6 +32,7 @@ async function openPasswords(file) {
   }
 
   let entries = [];
+  let listCache;
   let queue = Promise.resolve();
 
   async function commit(next) {
@@ -65,13 +66,14 @@ async function openPasswords(file) {
       const next = getNext();
       await commit(next);
       entries = next;
+      listCache = undefined;
     });
     queue = pending.catch(() => {});
     return pending;
   }
 
   return {
-    list: () => entries.map(({ id, origin, username }) => ({ id, origin, username })),
+    list: () => listCache ?? (listCache = entries.map(({ id, origin, username }) => ({ id, origin, username }))),
     read: id => entries.find(item => item.id === id)?.password,
     matches: ({ origin, username, password }) => entries.some(item =>
       item.username === username && item.password === password && sameSite(item.origin, origin)),

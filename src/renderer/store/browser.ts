@@ -103,10 +103,14 @@ export function onResize(callback: (width: number) => void): void {
 function applyState(next: BrowserStateUpdate): void {
   if (next.tabs) state.tabs = next.tabs;
   if (next.tabUpdates) {
+    const indexById = new Map(state.tabs.map((tab, index) => [tab.id, index]));
     for (const update of next.tabUpdates) {
-      const index = state.tabs.findIndex(tab => tab.id === update.id);
-      if (index >= 0) state.tabs[index] = update;
-      else state.tabs.push(update);
+      const index = indexById.get(update.id);
+      if (index !== undefined) state.tabs[index] = update;
+      else {
+        indexById.set(update.id, state.tabs.length);
+        state.tabs.push(update);
+      }
     }
   }
   const { tabs: _tabs, tabUpdates: _tabUpdates, ...rest } = next;

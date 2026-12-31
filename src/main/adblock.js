@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { ipcMain } = require('electron');
 const { ElectronBlocker } = require('@ghostery/adblocker-electron');
-const { t } = require('./i18n');
+const { t, getLanguage } = require('./i18n');
 
 const fetchTimeout = 20000;
 const cacheMaxAge = 7 * 24 * 60 * 60 * 1000;
@@ -110,6 +110,7 @@ function createAdBlock({ cacheFile, settingsFile, onRequest, onChange }) {
   let updatedAt = 0;
   let message = '';
   let settings = defaultSettings();
+  let stateCache;
   const wiredSessions = new WeakSet();
   const metaFile = cacheFile + '.json';
 
@@ -272,8 +273,14 @@ function createAdBlock({ cacheFile, settingsFile, onRequest, onChange }) {
     }
   }
 
+  // 状态快照按输入签名缓存，未变化时返回同一引用，配合主进程字段级 diff 跳过重复下发。
   function state() {
-    return {
+    const signature = JSON.stringify({
+      language: getLanguage(), enabled: settings.enabled, updating, updatedAt, message,
+      rules: settings.rules, customUrls: settings.customUrls,
+    });
+    if (stateCache?.signature === signature) return stateCache.value;
+    const value = {
       enabled: settings.enabled,
       updating,
       updatedAt,
@@ -286,6 +293,8 @@ function createAdBlock({ cacheFile, settingsFile, onRequest, onChange }) {
       })),
       customUrls: [...settings.customUrls],
     };
+    stateCache = { signature, value };
+    return value;
   }
 
   function setEnabled(value) {
