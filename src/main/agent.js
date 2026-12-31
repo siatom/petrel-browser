@@ -2,7 +2,11 @@ const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createAgentStore } = require('./agent-store');
-const { DEFAULT_MAX_STEPS, MIN_MAX_STEPS, MAX_MAX_STEPS, loadAgentSettings, parseMaxSteps, saveAgentSettings } = require('./agent-settings');
+const {
+  DEFAULT_MAX_STEPS, MIN_MAX_STEPS, MAX_MAX_STEPS,
+  DEFAULT_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW, MAX_CONTEXT_WINDOW,
+  loadAgentSettings, parseMaxSteps, parseContextWindow, saveAgentSettings,
+} = require('./agent-settings');
 const { createNetworkCapture } = require('./network-capture');
 const { t } = require('./i18n');
 
@@ -11,6 +15,62 @@ const MAX_MESSAGES = 200;
 const MAX_CONVERSATIONS = 50;
 const STORED_MESSAGE_LIMIT = 12000;
 const STORED_TOOL_LIMIT = 8000;
+// 未配置上下文窗口且模型名无法识别时的回退值。
+const FALLBACK_CONTEXT_WINDOW = 128000;
+// 常见模型的上下文窗口（token），按前缀/关键字匹配，未知模型回退默认值。
+const CONTEXT_WINDOWS = [
+  [/gpt-4\.1|gpt-5/i, 1048576],
+  [/gpt-4o|gpt-4-turbo|chatgpt-4o/i, 128000],
+  [/gpt-3\.5/i, 16385],
+  [/o[134](-mini|-pro)?($|-)/i, 200000],
+  [/claude/i, 200000],
+  [/gemini-1\.5|gemini-2|gemini-3/i, 1048576],
+  [/gemini/i, 32768],
+  [/deepseek/i, 128000],
+  [/qwen|qwq/i, 131072],
+  [/glm|chatglm/i, 131072],
+  [/kimi|moonshot/i, 131072],
+  [/grok/i, 131072],
+  [/llama-?3|llama-?4/i, 131072],
+  [/mistral|mixtral/i, 32768],
+];
+
+function contextWindowFor(model, override) {
+  if (Number.isInteger(override) && override > 0) return override;
+  const name = String(model ?? '');
+  if (!name) return FALLBACK_CONTEXT_WINDOW;
+  for (const [pattern, size] of CONTEXT_WINDOWS) {
+    if (pattern.test(name)) return size;
+  }
+  return FALLBACK_CONTEXT_WINDOW;
+}
+
+// 供应商未返回用量时的粗略估算：中文约 1 字 1 token，其他字符约 4 个 1 token。
+function estimateTokens(value) {
+  const text = typeof value === 'string' ? value : JSON.stringify(value ?? '');
+  if (!text) return 0;
+  let cjk = 0;
+  for (const char of text) {
+    if (/[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(char)) cjk++;
+  }
+  return Math.ceil(cjk + (text.length - cjk) / 4);
+}
+
+function estimateUsage(request, result) {
+  const inputTokens = estimateTokens(request?.system ?? '') +
+    estimateTokens(request?.messages ?? []) +
+    estimateTokens(request?.tools ?? []);
+  const outputTokens = estimateTokens(result?.content ?? '') + estimateTokens(result?.toolCalls ?? []);
+  return { inputTokens, outputTokens, estimated: true };
+}
+
+function normalizeUsage(usage) {
+  if (!usage || typeof usage !== 'object') return null;
+  const inputTokens = Math.max(0, Math.round(Number(usage.inputTokens) || 0));
+  const outputTokens = Math.max(0, Math.round(Number(usage.outputTokens) || 0));
+  if (!inputTokens && !outputTokens) return null;
+  return { inputTokens, outputTokens };
+}
 
 const SYSTEM_PROMPT = `你是 Petrel 浏览器（中文名：海燕）内置的 Agent 助手，负责帮助用户控制浏览器以及分析、操作当前网页。
 
@@ -25,7 +85,8 @@ const SYSTEM_PROMPT = `你是 Petrel 浏览器（中文名：海燕）内置的 
 8. 用户要求记住某个网站的操作方法时，使用 save_skill 将其保存为技能。
 9. 需要查看页面调用后端接口的请求和返回时，先用 get_network_requests 列出请求，再用 get_response_body 按 id 读取响应体。网络监听只在 Agent 运行期间开启，只能看到开启之后的请求；列表为空或缺少目标请求时，先执行点击、输入、刷新等页面操作，再重新调用 get_network_requests。
 10. 清除历史记录属于不可恢复操作：用户未在当前指令中明确说明清除范围时，先用 clear_history 的 range/site/after/before 参数向用户确认范围；用户已明确说明范围时直接执行，调用后如实告知删除了哪个范围、多少条记录。
-11. 使用与用户相同的语言回答，回答简洁清晰，操作完成后简要说明做了什么、结果如何。`;
+11. 使用与用户相同的语言回答，回答简洁清晰，操作完成后简要说明做了什么、结果如何。
+12. 当前网页是登录页面或操作需要登录时，优先调用 fill_saved_login 使用浏览器已保存的密码自动填充并登录，不要要求用户在对话中输入密码。该工具返回多个候选账号时，根据用户说明选择对应 username；用户未说明时先向用户确认使用哪个账号。当前网站没有保存的密码时，如实告知用户，并引导用户在登录后保存密码或到密码面板添加。`;
 
 const TOOLS = [
   {
@@ -288,6 +349,18 @@ const TOOLS = [
     },
   },
   {
+    name: 'fill_saved_login',
+    description: '使用浏览器已保存的密码自动填充当前网页的登录表单并可提交登录。密码只在浏览器内部使用，不会返回给你，也无需向用户索要密码。当前网站只保存了一个账号时自动选用；保存了多个账号时省略 username 会返回候选列表，需指定 username 后再次调用。',
+    parameters: {
+      type: 'object',
+      properties: {
+        username: { type: 'string', description: '要使用的已保存账号的用户名，省略时自动选择当前网站唯一的已保存凭据' },
+        submit: { type: 'boolean', description: '填充后是否提交登录，默认 true；只想填充不提交时传 false' },
+      },
+      required: [],
+    },
+  },
+  {
     name: 'scroll_page',
     description: '滚动当前网页。',
     parameters: {
@@ -504,6 +577,186 @@ function typeTextScript(args) {
   return { ok: true, submitted: Boolean(args.submit) };
 }
 
+// 登录表单识别规则与密码自动填充 preload 保持一致；凭据由主进程按当前页面来源校验后传入。
+function fillSavedLoginScript(args) {
+  const passwordValue = String(args?.password ?? '');
+  const usernameValue = typeof args?.username === 'string' ? args.username : '';
+  if (!passwordValue) return { error: '没有可用的密码' };
+  const clean = value => String(value ?? '').replace(/\s+/g, ' ').trim();
+  const isVisible = element => {
+    if (!(element instanceof Element) || !element.isConnected) return false;
+    const style = getComputedStyle(element);
+    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false;
+    const rect = element.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  };
+  const tokensOf = input => (input.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const isDisabled = input => input.disabled || input.readOnly || input.matches(':disabled');
+  const isNewPassword = input => tokensOf(input).includes('new-password');
+  const isEligiblePassword = input => input instanceof HTMLInputElement && input.type === 'password' &&
+    !isDisabled(input) && isVisible(input) && !isNewPassword(input) && !tokensOf(input).includes('one-time-code');
+  const usernameHint = /(?:^|[\s_-])(?:user(?:name)?|email|e-mail|login|account|identifier|phone|mobile|tel)(?:$|[\s_-])|账号|帐号|用户名|邮箱|手机/i;
+  const isUsernameField = input => {
+    if (!(input instanceof HTMLInputElement) || isDisabled(input) || !isVisible(input)) return false;
+    if (!['text', 'email', 'tel'].includes(input.type)) return false;
+    const tokens = tokensOf(input);
+    if (tokens.includes('username') || tokens.includes('email')) return true;
+    if (input.type === 'email') return true;
+    const hint = [input.name, input.id, input.placeholder, input.getAttribute('aria-label')].filter(Boolean).join(' ');
+    return usernameHint.test(hint);
+  };
+  const hasVisibleNewPassword = scope => Array.from(scope.querySelectorAll('input[type="password"]')).some(input => isNewPassword(input) && isVisible(input));
+  const fieldScope = input => {
+    const form = input.form ?? input.closest('form');
+    if (form) return form;
+    let container = input.parentElement;
+    let best = container ?? document;
+    while (container && container !== document.body && container !== document.documentElement) {
+      if (Array.from(container.querySelectorAll('input')).filter(isVisible).length > 8) break;
+      best = container;
+      container = container.parentElement;
+    }
+    return best;
+  };
+  const loginPasswordField = scope => {
+    const all = Array.from(scope.querySelectorAll('input[type="password"]'));
+    if (all.some(input => isNewPassword(input) && isVisible(input))) return null;
+    const visible = all.filter(isEligiblePassword);
+    return visible.length === 1 ? visible[0] : null;
+  };
+  const findUsernameIn = (scope, password) => {
+    const inputs = Array.from(scope.querySelectorAll('input')).filter(input =>
+      input instanceof HTMLInputElement && !isDisabled(input) && isVisible(input));
+    const index = password ? inputs.indexOf(password) : inputs.length;
+    const before = index >= 0 ? inputs.slice(0, index) : inputs;
+    return before.findLast(input => tokensOf(input).includes('username')) ??
+      before.findLast(input => isUsernameField(input)) ?? null;
+  };
+  const findLoginPassword = () => {
+    const fields = Array.from(document.querySelectorAll('input[type="password"]')).filter(isEligiblePassword);
+    for (const field of fields) {
+      if (loginPasswordField(fieldScope(field)) === field) return field;
+    }
+    return null;
+  };
+  const findSubmitButton = scope => {
+    const elements = Array.from(scope.querySelectorAll('button, input[type="submit"], input[type="button"], [role="button"]'))
+      .filter(element => isVisible(element) && !isDisabled(element));
+    if (!elements.length) return null;
+    const textOf = element => clean(element.innerText || element.value || element.getAttribute('aria-label') || element.getAttribute('title') || '');
+    const loginText = /(登录|登陆|登入|sign\s*in|log\s*in|login|submit|next|continue|下一步|继续)/i;
+    const socialText = /(google|apple|github|facebook|twitter|微信|wechat|qq|微博|扫码|二维码|验证码|短信)/i;
+    const usable = elements.filter(element => !socialText.test(textOf(element)));
+    const typedSubmit = element => (element.getAttribute('type') || '').toLowerCase() === 'submit';
+    return usable.find(element => typedSubmit(element) && loginText.test(textOf(element))) ??
+      usable.find(element => loginText.test(textOf(element))) ??
+      usable.find(element => typedSubmit(element)) ?? null;
+  };
+  // 无密码框的多步登录必须有明确的登录/下一步动作，避免把邮箱输入框误当登录账号填入搜索或订阅表单。
+  const looksLikeLoginStep = scope => {
+    if (!(scope instanceof Element) || scope.querySelector('input[type="search"]')) return false;
+    const loginAction = /(登录|登陆|登入|sign\s*in|log\s*in|login|next|continue|下一步|继续)/i;
+    const socialAction = /(google|apple|github|facebook|twitter|微信|wechat|qq|微博|扫码|二维码|验证码|短信)/i;
+    return Array.from(scope.querySelectorAll('button, input[type="submit"], input[type="button"], [role="button"]')).some(element => {
+      if (!isVisible(element) || isDisabled(element)) return false;
+      const label = clean(element.innerText || element.value || element.getAttribute('aria-label') || element.getAttribute('title') || '');
+      return label && !socialAction.test(label) && loginAction.test(label);
+    });
+  };
+  // 密码框所在表单明显是注册/重置密码（有对应按钮且没有登录按钮）时拒绝填充。
+  const isSignupScope = scope => {
+    if (!(scope instanceof Element)) return false;
+    const labels = Array.from(scope.querySelectorAll('button, input[type="submit"], input[type="button"], [role="button"]'))
+      .filter(element => isVisible(element) && !isDisabled(element))
+      .map(element => clean(element.innerText || element.value || element.getAttribute('aria-label') || element.getAttribute('title') || ''));
+    const signup = /(注册|sign\s*up|register|create\s+account|重置密码|reset\s+password)/i;
+    const login = /(登录|登陆|登入|sign\s*in|log\s*in|login)/i;
+    return labels.some(label => signup.test(label)) && !labels.some(label => login.test(label));
+  };
+  let passwordField = findLoginPassword();
+  let usernameField = null;
+  let scope = null;
+  if (passwordField) {
+    scope = passwordField.form ?? passwordField.closest('form') ?? fieldScope(passwordField);
+    if (isSignupScope(scope)) return { error: '当前表单更像是注册或重置密码表单，未使用已保存的密码填充' };
+    usernameField = findUsernameIn(scope, passwordField);
+  } else {
+    // 多步登录：页面尚无密码框时，只在显式用户名/邮箱输入框且存在登录/下一步动作时填充账号。
+    const candidates = Array.from(document.querySelectorAll('input')).filter(input => {
+      if (!isUsernameField(input)) return false;
+      const tokens = tokensOf(input);
+      const explicitUsername = tokens.includes('username');
+      if (!explicitUsername && !tokens.includes('email') && input.type !== 'email') return false;
+      const ownScope = fieldScope(input);
+      if (hasVisibleNewPassword(ownScope)) return false;
+      if (Array.from(ownScope.querySelectorAll('input[type="password"]')).some(isVisible)) return false;
+      if (!looksLikeLoginStep(ownScope)) return false;
+      return true;
+    });
+    if (candidates.length) {
+      usernameField = candidates[0];
+      scope = fieldScope(usernameField);
+    }
+  }
+  if (!passwordField && !usernameField) return { error: '未在当前页面找到可填充的登录表单，请确认页面已显示登录框' };
+  const setValue = (input, value) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    if (setter) setter.call(input, value); else input.value = value;
+    input.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertReplacementText', data: value }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const root = document.documentElement;
+  const filled = [];
+  // 标记填充过程，避免密码自动填充 preload 在聚焦输入框时弹出候选面板。
+  root.setAttribute('data-petrel-agent-fill', '1');
+  try {
+    if (usernameField && usernameValue) {
+      usernameField.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      usernameField.focus({ preventScroll: true });
+      setValue(usernameField, usernameValue);
+      filled.push('username');
+    }
+    if (passwordField) {
+      passwordField.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      passwordField.focus({ preventScroll: true });
+      setValue(passwordField, passwordValue);
+      filled.push('password');
+    }
+  } finally {
+    root.removeAttribute('data-petrel-agent-fill');
+  }
+  let submitted = false;
+  if (args?.submit !== false) {
+    const target = passwordField ?? usernameField;
+    const form = target.form ?? target.closest('form');
+    const submitButton = findSubmitButton(form ?? scope ?? fieldScope(target));
+    if (submitButton) {
+      submitButton.click();
+      submitted = true;
+    } else if (form && typeof form.requestSubmit === 'function') {
+      form.requestSubmit();
+      submitted = true;
+    } else {
+      target.focus({ preventScroll: true });
+      const init = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
+      target.dispatchEvent(new KeyboardEvent('keydown', init));
+      target.dispatchEvent(new KeyboardEvent('keypress', init));
+      target.dispatchEvent(new KeyboardEvent('keyup', init));
+      submitted = true;
+    }
+  }
+  return {
+    ok: true,
+    filled,
+    submitted,
+    mode: passwordField ? 'password' : 'username-only',
+    usernameFieldFound: Boolean(usernameField),
+    passwordFieldFound: Boolean(passwordField),
+    url: location.href,
+    ...(passwordField ? {} : { message: '当前页面仅检测到用户名输入框（分步登录），已填入用户名；提交并等待页面进入密码步骤后，再次调用 fill_saved_login 填入密码。' }),
+  };
+}
+
 function scrollPageScript(args) {
   const amount = Math.min(Math.max(Number(args.amount) || 600, 50), 5000);
   const direction = args.direction || 'down';
@@ -589,6 +842,8 @@ function serializeConversation(item) {
     title: item.title || '',
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
+    usage: item.usage ? { ...item.usage } : undefined,
+    context: item.context ? { ...item.context } : undefined,
     messages: item.messages.slice(-MAX_MESSAGES).map(message => ({
       ...message,
       content: truncate(message.content ?? '', message.role === 'tool' ? STORED_TOOL_LIMIT : STORED_MESSAGE_LIMIT),
@@ -603,7 +858,9 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
   let conversations = [];
   let currentId = '';
   let skills = [];
-  let maxSteps = settingsFile ? loadAgentSettings(settingsFile).maxSteps : DEFAULT_MAX_STEPS;
+  const initialSettings = settingsFile ? loadAgentSettings(settingsFile) : null;
+  let maxSteps = initialSettings ? initialSettings.maxSteps : DEFAULT_MAX_STEPS;
+  let contextWindow = initialSettings ? initialSettings.contextWindow : DEFAULT_CONTEXT_WINDOW;
   let ready = !store;
   let running = false;
   let streaming = false;
@@ -651,11 +908,36 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
         messages: item.messages
           .filter(message => message && typeof message.id === 'string' && ['user', 'assistant', 'tool'].includes(message.role))
           .map(message => {
-            if (message.role !== 'assistant' || !Array.isArray(message.toolCalls)) return message;
+            if (message.role !== 'assistant') return message;
+            const next = { ...message };
+            const usage = normalizeUsage(message.usage);
+            if (usage) next.usage = usage;
+            else delete next.usage;
+            if (!Array.isArray(message.toolCalls)) return next;
             // 上次运行未正常结束时，把残留的运行中工具标记为已取消，避免界面一直转圈。
-            return { ...message, toolCalls: message.toolCalls.map(call => call?.status === 'running' ? { ...call, status: 'cancelled' } : call) };
+            return { ...next, toolCalls: message.toolCalls.map(call => call?.status === 'running' ? { ...call, status: 'cancelled' } : call) };
           }),
       };
+      const storedUsage = item.usage && typeof item.usage === 'object' ? item.usage : null;
+      if (storedUsage) {
+        restored.usage = {
+          inputTokens: Math.max(0, Number(storedUsage.inputTokens) || 0),
+          outputTokens: Math.max(0, Number(storedUsage.outputTokens) || 0),
+          calls: Math.max(0, Number(storedUsage.calls) || 0),
+        };
+      }
+      const storedContext = item.context && typeof item.context === 'object' ? item.context : null;
+      if (storedContext) {
+        restored.context = {
+          tokens: Math.max(0, Number(storedContext.tokens) || 0),
+          model: typeof storedContext.model === 'string' ? storedContext.model : '',
+        };
+      }
+      // 旧数据没有会话级统计时，从最后一条带用量的回复还原上下文占用。
+      if (!restored.context) {
+        const lastUsage = [...restored.messages].reverse().find(message => message.role === 'assistant' && message.usage);
+        if (lastUsage) restored.context = { tokens: lastUsage.usage.inputTokens, model: '' };
+      }
       if (restored.messages.length) loaded.push(restored);
     }
     loaded.sort((a, b) => b.updatedAt - a.updatedAt);
@@ -797,6 +1079,11 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
   }
 
   function snapshot() {
+    const conv = currentConversation();
+    const usage = conv?.usage ?? { inputTokens: 0, outputTokens: 0, calls: 0 };
+    const model = conv?.context?.model || selectedModel()?.model || '';
+    const window = contextWindowFor(model, contextWindow);
+    const contextTokens = Math.max(0, Number(conv?.context?.tokens) || 0);
     return {
       running,
       streaming,
@@ -804,6 +1091,7 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
       selection: selectedModel(),
       models: availableModels(),
       maxSteps,
+      contextWindow,
       page: browser.pageInfo ? browser.pageInfo() : null,
       conversations: conversations
         .filter(item => item.messages.length)
@@ -812,10 +1100,22 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
           title: item.title,
           updatedAt: item.updatedAt,
           count: item.messages.filter(message => message.role !== 'tool').length,
+          tokens: (item.usage?.inputTokens ?? 0) + (item.usage?.outputTokens ?? 0),
         }))
         .sort((a, b) => b.updatedAt - a.updatedAt),
       currentId: currentId || null,
       skills: skills.map(item => ({ ...item })),
+      usage: {
+        inputTokens: usage.inputTokens ?? 0,
+        outputTokens: usage.outputTokens ?? 0,
+        calls: usage.calls ?? 0,
+      },
+      context: {
+        tokens: contextTokens,
+        window,
+        rate: window > 0 ? Math.min(1, contextTokens / window) : 0,
+        model,
+      },
       messages: messages
         .filter(message => message.role !== 'tool')
         .map(message => ({
@@ -823,6 +1123,9 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
           role: message.role,
           content: message.content,
           createdAt: message.createdAt,
+          usage: message.usage
+            ? { inputTokens: message.usage.inputTokens, outputTokens: message.usage.outputTokens, estimated: Boolean(message.usage.estimated) }
+            : undefined,
           toolCalls: message.toolCalls?.map(call => ({
             id: call.id,
             name: call.name,
@@ -921,6 +1224,57 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
     return errorResult('未知页面工具: ' + name);
   }
 
+  // 从浏览器密码库选择当前网站保存的凭据，在页面内完成填充和提交；密码明文不会进入工具结果。
+  async function fillSavedLogin(args) {
+    const page = browser.page ? browser.page() : null;
+    if (!page || page.isDestroyed()) return errorResult(t('agent.error.noPage'));
+    if (typeof browser.savedLogins !== 'function' || typeof browser.savedLoginCredential !== 'function') {
+      return errorResult(t('agent.error.passwordsUnavailable'));
+    }
+    const listing = browser.savedLogins();
+    if (listing?.error) return errorResult(listing.error);
+    const candidates = Array.isArray(listing?.candidates) ? listing.candidates : [];
+    const publicCandidates = candidates.map(({ username, origin }) => ({ username, origin }));
+    if (!candidates.length) return errorResult(t('agent.error.noSavedPassword'));
+    const wanted = typeof args?.username === 'string' ? args.username.trim() : '';
+    let target = null;
+    if (wanted) {
+      const lower = wanted.toLowerCase();
+      target = candidates.find(item => item.username === wanted) ??
+        candidates.find(item => item.username.toLowerCase() === lower);
+      if (!target) {
+        return json({
+          ok: false,
+          reason: 'username_not_found',
+          message: '当前网站没有保存该用户名的密码，请从 candidates 中选择账号后重试。',
+          candidates: publicCandidates,
+        });
+      }
+    } else if (candidates.length === 1) {
+      target = candidates[0];
+    } else {
+      return json({
+        ok: false,
+        reason: 'multiple_credentials',
+        message: '当前网站保存了多个账号的密码，请通过 username 参数指定要使用的账号；用户未说明时先向用户确认。',
+        candidates: publicCandidates,
+      });
+    }
+    const credential = browser.savedLoginCredential(target.id);
+    if (!credential) return errorResult(t('agent.error.savedPasswordUnavailable'));
+    try {
+      const result = await pageExec(page, fillSavedLoginScript, {
+        username: credential.username,
+        password: credential.password,
+        submit: args?.submit !== false,
+      });
+      if (result?.error) return errorResult(result.error);
+      return json({ ...result, username: credential.username, origin: credential.origin });
+    } catch (err) {
+      return errorResult(err?.message || String(err));
+    }
+  }
+
   function saveSkill(value) {
     if (!ready) return { error: t('agent.error.notReady') };
     const input = value && typeof value === 'object' ? value : {};
@@ -1004,6 +1358,8 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
         case 'scroll_page':
         case 'run_page_script':
           return await runPageTool(name, args ?? {});
+        case 'fill_saved_login':
+          return await fillSavedLogin(args ?? {});
         case 'get_network_requests':
           return json(network.list(args ?? {}));
         case 'get_response_body': {
@@ -1066,7 +1422,8 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
             }, 50);
           }
         };
-        const result = await service.chat(model, buildRequest(), controller.signal, onDelta);
+        const request = buildRequest();
+        const result = await service.chat(model, request, controller.signal, onDelta);
         if (streamTimer) {
           clearTimeout(streamTimer);
           streamTimer = undefined;
@@ -1094,10 +1451,20 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
           result: '',
           isError: false,
         }));
+        const usage = normalizeUsage(result.usage) ?? estimateUsage(request, result);
+        const conv = currentConversation();
+        if (conv) {
+          if (!conv.usage) conv.usage = { inputTokens: 0, outputTokens: 0, calls: 0 };
+          conv.usage.inputTokens += usage.inputTokens;
+          conv.usage.outputTokens += usage.outputTokens;
+          conv.usage.calls += 1;
+          conv.context = { tokens: usage.inputTokens, model: model.model };
+        }
         let assistant = streamMessage;
         if (assistant) {
           assistant.content = result.content || assistant.content;
           assistant.toolCalls = toolCalls;
+          assistant.usage = usage;
         } else {
           assistant = {
             id: randomUUID(),
@@ -1105,6 +1472,7 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
             content: result.content || '',
             createdAt: Date.now(),
             toolCalls,
+            usage,
           };
           messages.push(assistant);
         }
@@ -1274,9 +1642,28 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
       maxSteps = steps;
       if (settingsFile) {
         try {
-          saveAgentSettings(settingsFile, { maxSteps });
+          saveAgentSettings(settingsFile, { maxSteps, contextWindow });
         } catch {
           maxSteps = previous;
+          return { error: t('agent.error.saveSettingsFailed') };
+        }
+      }
+      emit();
+      return { state: snapshot() };
+    },
+    setContextWindow(value) {
+      const size = parseContextWindow(value);
+      if (size === null) {
+        return { error: t('agent.error.invalidContextWindow', { min: MIN_CONTEXT_WINDOW, max: MAX_CONTEXT_WINDOW }) };
+      }
+      if (size === contextWindow) return { state: snapshot() };
+      const previous = contextWindow;
+      contextWindow = size;
+      if (settingsFile) {
+        try {
+          saveAgentSettings(settingsFile, { maxSteps, contextWindow });
+        } catch {
+          contextWindow = previous;
           return { error: t('agent.error.saveSettingsFailed') };
         }
       }

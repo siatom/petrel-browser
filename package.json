@@ -1,6 +1,6 @@
 {
   "name": "petrel-browser",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "packageManager": "pnpm@12.21.0",
   "description": "A lightweight Chromium desktop browser.",
   "main": "src/main/index.js",
@@ -8,6 +8,7 @@
     "dev": "node scripts/dev.mjs",
     "dev:renderer": "vite",
     "typecheck": "vue-tsc --noEmit",
+    "test:login-autofill": "electron tests/login-autofill.test.cjs",
     "build": "vite build",
     "start": "electron . --dev",
     "package": "pnpm build && node scripts/package.mjs",

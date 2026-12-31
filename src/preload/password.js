@@ -368,7 +368,7 @@ function initAutofill() {
   }
 
   document.addEventListener('focusin', event => {
-    if (suppressFocus) return;
+    if (suppressFocus || document.documentElement.hasAttribute('data-petrel-agent-fill')) return;
     const target = event.target;
     if (!(target instanceof Element)) return;
     if (host && event.composedPath().includes(host)) return;

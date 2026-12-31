@@ -46,6 +46,8 @@ const status = ref('');
 const statusKind = ref('');
 const stepsError = ref('');
 const stepsBusy = ref(false);
+const contextError = ref('');
+const contextBusy = ref(false);
 const agent = ref<AgentState | null>(null);
 let originalEndpoint = '';
 let revision = 0;
@@ -135,6 +137,35 @@ async function changeMaxSteps(event: Event): Promise<void> {
     restore();
   } finally {
     stepsBusy.value = false;
+  }
+}
+
+async function changeContextWindow(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const restore = () => { input.value = agent.value?.contextWindow ? String(agent.value.contextWindow) : ''; };
+  if (contextBusy.value) return;
+  contextError.value = '';
+  const raw = input.value.trim();
+  const value = raw === '' ? 0 : Number(raw);
+  if (!Number.isInteger(value) || (value !== 0 && (value < 1024 || value > 10000000))) {
+    contextError.value = t('agent.error.invalidContextWindow', { min: 1024, max: 10000000 });
+    restore();
+    return;
+  }
+  contextBusy.value = true;
+  try {
+    const result = await bridge.manageAgent('set-context-window', value);
+    if (result.error) {
+      contextError.value = result.error;
+      restore();
+      return;
+    }
+    if (result.state) agent.value = result.state;
+  } catch {
+    contextError.value = t('common.actionFailed');
+    restore();
+  } finally {
+    contextBusy.value = false;
   }
 }
 
@@ -610,6 +641,25 @@ onBeforeUnmount(() => {
         </div>
         <p id="ai-agent-max-steps-hint" class="ai-agent-steps-hint">{{ t('aiPanel.agent.maxStepsHint') }}</p>
         <p v-if="stepsError" class="ai-agent-error" role="alert">{{ stepsError }}</p>
+        <div class="ai-agent-row">
+          <label for="ai-agent-context-window">{{ t('aiPanel.agent.contextWindow') }}</label>
+          <input
+            id="ai-agent-context-window"
+            class="ai-steps-input"
+            type="number"
+            min="1024"
+            max="10000000"
+            step="1024"
+            inputmode="numeric"
+            :value="agent?.contextWindow || ''"
+            :placeholder="t('aiPanel.agent.contextWindowPlaceholder')"
+            :disabled="contextBusy"
+            aria-describedby="ai-agent-context-window-hint"
+            @change="changeContextWindow"
+          >
+        </div>
+        <p id="ai-agent-context-window-hint" class="ai-agent-steps-hint">{{ t('aiPanel.agent.contextWindowHint') }}</p>
+        <p v-if="contextError" class="ai-agent-error" role="alert">{{ contextError }}</p>
       </div>
       <div class="settings-card ai-features">
         <div><h2>{{ t('aiPanel.translation.title') }}</h2><p>{{ t('aiPanel.translation.description') }}</p></div>

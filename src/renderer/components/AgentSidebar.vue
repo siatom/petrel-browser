@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { act, state } from '../store/browser';
-import { bridge, type AgentState, type AgentToolCall, type AgentConversation, type AgentSkill } from '../api/bridge';
+import { bridge, type AgentState, type AgentToolCall, type AgentConversation, type AgentSkill, type AgentUsage } from '../api/bridge';
 import { shortcutLabel } from '../utils/platform';
 import { renderMarkdown } from '../utils/markdown';
 import { t } from '../i18n';
@@ -15,11 +15,14 @@ const emptyState = (): AgentState => ({
   selection: null,
   models: [],
   maxSteps: 20,
+  contextWindow: 0,
   page: null,
   conversations: [],
   currentId: null,
   skills: [],
   messages: [],
+  usage: { inputTokens: 0, outputTokens: 0, calls: 0 },
+  context: { tokens: 0, window: 128000, rate: 0, model: '' },
 });
 
 const session = ref<AgentState>(emptyState());
@@ -198,6 +201,48 @@ function formatTime(value: number): string {
   return `${date.getMonth() + 1}/${date.getDate()}`;
 }
 
+function formatTokens(value: number): string {
+  const count = Math.max(0, Number(value) || 0);
+  if (count < 1000) return String(Math.round(count));
+  if (count < 1000000) {
+    return (count / 1000).toFixed(count < 10000 ? 1 : 0).replace(/\.0$/, '') + 'k';
+  }
+  return (count / 1000000).toFixed(1).replace(/\.0$/, '') + 'M';
+}
+
+function percentText(rate: number): string {
+  const pct = Math.max(0, Math.min(1, Number(rate) || 0)) * 100;
+  if (pct > 0 && pct < 0.1) return '<0.1%';
+  return (pct < 10 ? pct.toFixed(1) : pct.toFixed(0)).replace(/\.0$/, '') + '%';
+}
+
+function usageTip(usage: AgentUsage): string {
+  const tip = t('agent.usage.tip', { input: usage.inputTokens.toLocaleString(), output: usage.outputTokens.toLocaleString() });
+  return usage.estimated ? tip + ' ' + t('agent.usage.estimated') : tip;
+}
+
+const contextPercent = computed(() => percentText(session.value.context?.rate ?? 0));
+const contextLevel = computed(() => {
+  const rate = session.value.context?.rate ?? 0;
+  if (rate >= 0.9) return 'high';
+  if (rate >= 0.7) return 'warn';
+  return 'normal';
+});
+const RING_RADIUS = 7.5;
+const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
+const contextRingOffset = computed(() => {
+  const rate = Math.max(0, Math.min(1, session.value.context?.rate ?? 0));
+  return RING_LENGTH * (1 - rate);
+});
+const contextTitle = computed(() => t('agent.context.tip', {
+  used: formatTokens(session.value.context.tokens),
+  window: formatTokens(session.value.context.window),
+  percent: contextPercent.value,
+  input: formatTokens(session.value.usage.inputTokens),
+  output: formatTokens(session.value.usage.outputTokens),
+  calls: session.value.usage.calls,
+}));
+
 async function openChat(conv: AgentConversation): Promise<void> {
   if (session.value.running) return;
   if (conv.id === session.value.currentId) {
@@ -332,6 +377,27 @@ onBeforeUnmount(() => {
         <span>{{ t('agent.title') }}</span>
       </div>
       <div class="agent-head-actions">
+        <span
+          v-if="session.context.tokens > 0"
+          class="agent-ring"
+          :data-level="contextLevel"
+          :title="contextTitle"
+          role="img"
+          :aria-label="contextTitle"
+        >
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <circle class="agent-ring-track" cx="10" cy="10" :r="RING_RADIUS" />
+            <circle
+              class="agent-ring-value"
+              cx="10"
+              cy="10"
+              :r="RING_RADIUS"
+              :stroke-dasharray="RING_LENGTH"
+              :stroke-dashoffset="contextRingOffset"
+            />
+          </svg>
+          <span class="agent-ring-text">{{ contextPercent }}</span>
+        </span>
         <button type="button" class="icon" :title="t('agent.history')" :aria-label="t('agent.history')" :aria-expanded="drawer === 'history'" @click="toggleDrawer('history')">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
         </button>
@@ -397,6 +463,11 @@ onBeforeUnmount(() => {
             </button>
             <pre v-if="expanded[call.id]" class="agent-tool-result">{{ call.result || '…' }}</pre>
           </div>
+          <div v-if="message.usage" class="agent-usage" :title="usageTip(message.usage)">
+            <span class="agent-usage-in">{{ t('agent.usage.input') }} {{ formatTokens(message.usage.inputTokens) }}</span>
+            <span class="agent-usage-out">{{ t('agent.usage.output') }} {{ formatTokens(message.usage.outputTokens) }}</span>
+            <span v-if="message.usage.estimated" class="agent-usage-est">{{ t('agent.usage.estimatedTag') }}</span>
+          </div>
         </div>
       </template>
       <div v-if="session.running && !session.streaming" class="agent-thinking" role="status">
@@ -451,7 +522,7 @@ onBeforeUnmount(() => {
             <template v-else>
               <button type="button" class="agent-conv-main" :disabled="session.running" @click="openChat(conv)">
                 <span class="agent-conv-title">{{ conv.title || t('agent.untitled') }}</span>
-                <span class="agent-conv-meta">{{ formatTime(conv.updatedAt) }} · {{ conv.count }}</span>
+                <span class="agent-conv-meta">{{ formatTime(conv.updatedAt) }} · {{ conv.count }}<template v-if="conv.tokens"> · {{ formatTokens(conv.tokens) }}</template></span>
               </button>
               <button type="button" class="icon agent-row-action" :title="t('agent.rename')" :aria-label="t('agent.rename')" @click="startRename(conv)">
                 <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
@@ -622,6 +693,19 @@ onBeforeUnmount(() => {
 .agent-dot:nth-child(3) { animation-delay: .3s; }
 @keyframes agent-bounce { 0%, 60%, 100% { opacity: .3; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-3px); } }
 @keyframes agent-spin { to { transform: rotate(360deg); } }
+.agent-usage { display: flex; align-items: center; gap: 8px; padding: 0 2px; color: var(--muted); font-size: 10px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.agent-usage-est { opacity: .75; }
+.agent-ring { display: inline-flex; align-items: center; gap: 4px; flex: none; margin-right: 4px; padding: 2px 4px; border-radius: 7px; color: var(--muted); font-size: 10px; line-height: 1; font-variant-numeric: tabular-nums; }
+.agent-ring:hover { background: var(--hover); }
+.agent-ring svg { flex: none; width: 16px; height: 16px; transform: rotate(-90deg); }
+.agent-ring circle { fill: none; stroke-width: 2.6; }
+.agent-ring-track { stroke: var(--field); }
+.agent-ring-value { stroke: var(--green); stroke-linecap: round; transition: stroke-dashoffset .25s ease; }
+.agent-ring[data-level="warn"] .agent-ring-value { stroke: light-dark(#b7791f, #e0b252); }
+.agent-ring[data-level="high"] .agent-ring-value { stroke: var(--danger); }
+.agent-ring-text { color: var(--muted); }
+.agent-ring[data-level="warn"] .agent-ring-text { color: light-dark(#b7791f, #e0b252); }
+.agent-ring[data-level="high"] .agent-ring-text { color: var(--danger); }
 .agent-error { flex: none; margin: 0; padding: 8px 14px; border-top: 1px solid var(--line); background: var(--danger-bg); color: var(--danger); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .agent-composer { display: flex; align-items: flex-end; gap: 6px; flex: none; padding: 10px 12px 12px; border-top: 1px solid var(--line); background: var(--canvas); }
 .agent-input { flex: 1; min-width: 0; max-height: 140px; resize: none; overflow-y: hidden; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--input); color: var(--text); font-size: 13px; line-height: 1.55; }
@@ -676,6 +760,6 @@ onBeforeUnmount(() => {
 .agent-skill-sites { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) {
   .agent-dot, .agent-tool[data-status="running"] .agent-tool-state .lucide-icon, .agent-text.is-streaming::after { animation: none; }
-  .agent-tool-chevron, .agent-switch, .agent-switch-dot { transition: none; }
+  .agent-tool-chevron, .agent-switch, .agent-switch-dot, .agent-ring-value { transition: none; }
 }
 </style>

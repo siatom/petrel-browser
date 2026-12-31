@@ -1794,6 +1794,22 @@ function toggleAgent(open = !agentOpen) {
 const agentBrowser = {
   pageInfo: agentPageInfo,
   page: agentPage,
+  // 仅返回当前页面来源可用的已保存账号（不含密码），供 Agent 选择后按来源校验读取凭据。
+  savedLogins() {
+    const page = agentPage();
+    if (!page) return { error: t('agent.error.noPage') };
+    const tab = [...tabs.values()].find(item => item.view?.webContents === page);
+    if (tab?.incognito) return { error: t('agent.error.incognitoPassword') };
+    if (!passwords) return { error: t('agent.error.passwordsUnavailable') };
+    return { candidates: passwords.autofillCandidates(page.getURL()) };
+  },
+  savedLoginCredential(id) {
+    const page = agentPage();
+    if (!page || typeof id !== 'string') return null;
+    const tab = [...tabs.values()].find(item => item.view?.webContents === page);
+    if (tab?.incognito || !passwords) return null;
+    return passwords.autofillCredential(id, page.getURL());
+  },
   snapshot() {
     const adblock = adBlocker?.state();
     return {
@@ -2124,6 +2140,7 @@ async function manageAgent(event, action, value) {
   if (action === 'reset') return agent.reset();
   if (action === 'select-model') return agent.selectModel(value);
   if (action === 'set-max-steps') return agent.setMaxSteps(value);
+  if (action === 'set-context-window') return agent.setContextWindow(value);
   if (action === 'open-chat') return agent.openChat(value);
   if (action === 'delete-chat') return agent.deleteChat(value);
   if (action === 'rename-chat') return agent.renameChat(value);

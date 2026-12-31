@@ -94,6 +94,19 @@ export interface AgentModelOption {
   model: string;
 }
 
+export interface AgentUsage {
+  inputTokens: number;
+  outputTokens: number;
+  estimated?: boolean;
+}
+
+export interface AgentContextUsage {
+  tokens: number;
+  window: number;
+  rate: number;
+  model: string;
+}
+
 export interface AgentToolCall {
   id: string;
   name: string;
@@ -108,6 +121,7 @@ export interface AgentMessage {
   role: 'user' | 'assistant';
   content: string;
   createdAt: number;
+  usage?: AgentUsage;
   toolCalls?: AgentToolCall[];
 }
 
@@ -122,6 +136,7 @@ export interface AgentConversation {
   title: string;
   updatedAt: number;
   count: number;
+  tokens: number;
 }
 
 export interface AgentSkill {
@@ -142,11 +157,14 @@ export interface AgentState {
   selection: { providerId: string; model: string } | null;
   models: AgentModelOption[];
   maxSteps: number;
+  contextWindow: number;
   page: AgentPageInfo | null;
   conversations: AgentConversation[];
   currentId: string | null;
   skills: AgentSkill[];
   messages: AgentMessage[];
+  usage: { inputTokens: number; outputTokens: number; calls: number };
+  context: AgentContextUsage;
 }
 
 export interface AgentManageResult {

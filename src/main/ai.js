@@ -170,6 +170,24 @@ function parseToolArguments(value) {
   return {};
 }
 
+function normalizeUsage(input, output) {
+  const inputTokens = Math.max(0, Math.round(Number(input) || 0));
+  const outputTokens = Math.max(0, Math.round(Number(output) || 0));
+  if (!inputTokens && !outputTokens) return undefined;
+  return { inputTokens, outputTokens };
+}
+
+function extractUsage(protocol, data) {
+  if (!data || typeof data !== 'object') return undefined;
+  if (protocol === 'anthropic') return normalizeUsage(data.usage?.input_tokens, data.usage?.output_tokens);
+  if (protocol === 'gemini') {
+    const meta = data.usageMetadata;
+    return normalizeUsage(meta?.promptTokenCount, meta?.candidatesTokenCount);
+  }
+  if (protocol === 'ollama') return normalizeUsage(data.prompt_eval_count, data.eval_count);
+  return normalizeUsage(data.usage?.prompt_tokens, data.usage?.completion_tokens);
+}
+
 function chatToolResult(protocol, data) {
   let content = '';
   let toolCalls = [];
@@ -202,7 +220,7 @@ function chatToolResult(protocol, data) {
   }
   toolCalls = toolCalls.filter(call => typeof call.name === 'string' && call.name);
   if (!content && !toolCalls.length) return { error: t('ai.error.emptyResponse') };
-  return { content, toolCalls };
+  return { content, toolCalls, usage: extractUsage(protocol, data) };
 }
 
 async function readLines(response, onLine) {
@@ -235,6 +253,14 @@ async function readChatStream(response, protocol, onDelta) {
   const toolCalls = [];
   const openaiCalls = new Map();
   const anthropicBlocks = new Map();
+  let usage;
+  // 各协议的用量字段出现时机不同，按已拿到的值增量合并。
+  const mergeUsage = (input, output) => {
+    usage = normalizeUsage(
+      input !== undefined ? input : usage?.inputTokens,
+      output !== undefined ? output : usage?.outputTokens,
+    );
+  };
   const pushDelta = text => {
     if (typeof text !== 'string' || !text) return;
     content += text;
@@ -257,7 +283,11 @@ async function readChatStream(response, protocol, onDelta) {
       return;
     }
     if (protocol === 'anthropic') {
-      if (data.type === 'content_block_start') {
+      if (data.type === 'message_start') {
+        mergeUsage(data.message?.usage?.input_tokens, data.message?.usage?.output_tokens);
+      } else if (data.type === 'message_delta') {
+        mergeUsage(data.usage?.input_tokens, data.usage?.output_tokens);
+      } else if (data.type === 'content_block_start') {
         const block = data.content_block ?? {};
         if (block.type === 'text') pushDelta(block.text ?? '');
         else if (block.type === 'tool_use') {
@@ -280,6 +310,9 @@ async function readChatStream(response, protocol, onDelta) {
       return;
     }
     if (protocol === 'gemini') {
+      if (data.usageMetadata) {
+        mergeUsage(data.usageMetadata.promptTokenCount, data.usageMetadata.candidatesTokenCount);
+      }
       const parts = data.candidates?.[0]?.content?.parts ?? [];
       for (const part of parts) {
         if (part.thought) continue;
@@ -291,6 +324,9 @@ async function readChatStream(response, protocol, onDelta) {
       return;
     }
     if (protocol === 'ollama') {
+      if (data.prompt_eval_count !== undefined || data.eval_count !== undefined) {
+        mergeUsage(data.prompt_eval_count, data.eval_count);
+      }
       const message = data.message ?? {};
       if (typeof message.content === 'string') pushDelta(message.content);
       for (const call of message.tool_calls ?? []) {
@@ -298,6 +334,7 @@ async function readChatStream(response, protocol, onDelta) {
       }
       return;
     }
+    if (data.usage) mergeUsage(data.usage.prompt_tokens, data.usage.completion_tokens);
     const delta = data.choices?.[0]?.delta ?? {};
     if (typeof delta.content === 'string') pushDelta(delta.content);
     else if (Array.isArray(delta.content)) {
@@ -321,7 +358,7 @@ async function readChatStream(response, protocol, onDelta) {
   if (streamError) return { error: streamError };
   const validCalls = toolCalls.filter(call => typeof call.name === 'string' && call.name);
   if (!content.trim() && !validCalls.length) return { error: t('ai.error.emptyResponse') };
-  return { content: content.trim(), toolCalls: validCalls };
+  return { content: content.trim(), toolCalls: validCalls, usage };
 }
 
 async function chatAI(settings, request, signal, onDelta) {
@@ -438,6 +475,8 @@ async function chatAI(settings, request, signal, onDelta) {
   } else {
     if (key) headers.Authorization = 'Bearer ' + key;
     body = { model, stream: streaming, messages: openaiMessages() };
+    // OpenAI 兼容接口需显式开启才会在流式末尾返回用量统计。
+    if (streaming) body.stream_options = { include_usage: true };
     if (tools.length) {
       body.tools = openaiTools();
       body.tool_choice = 'auto';
@@ -448,10 +487,16 @@ async function chatAI(settings, request, signal, onDelta) {
     const timeout = AbortSignal.timeout(90000);
     const combined = signal ? AbortSignal.any([timeout, signal]) : timeout;
     if (streaming && protocol !== 'ollama') headers.Accept = 'text/event-stream';
-    const response = await fetch(url, {
+    const send = () => fetch(url, {
       method: 'POST', redirect: 'error', credentials: 'omit', signal: combined,
       headers, body: JSON.stringify(body),
     });
+    let response = await send();
+    // 少数兼容网关不认识 stream_options，去掉后重试一次以保持兼容。
+    if (!response.ok && response.status === 400 && body.stream_options) {
+      delete body.stream_options;
+      response = await send();
+    }
     if (!response.ok) {
       const hints = { 400: 'ai.http.400', 401: 'ai.http.401', 403: 'ai.http.403', 404: 'ai.http.404', 429: 'ai.http.429' };
       return { error: t('ai.error.http', { message: hints[response.status] ? t(hints[response.status]) : t('ai.error.requestFailed'), status: response.status }) };
