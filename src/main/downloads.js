@@ -226,7 +226,7 @@ function uniqueDestination(directory, name) {
   return existsSync(candidate) ? '' : candidate;
 }
 
-function createDownloads({ dialog, window, session, downloadsPath, file, aria2Command, downloadOptions, publish }) {
+function createDownloads({ dialog, window, session, downloadsPath, file, aria2Command, downloadOptions, publish, onStart, onDone }) {
   const downloads = new Map();
   for (const row of loadRows(file)) {
     downloads.set(row.id, {
@@ -355,6 +355,10 @@ function createDownloads({ dialog, window, session, downloadsPath, file, aria2Co
     };
     downloads.set(id, entry);
     persist();
+    // A4 事件上游：可选回调（index.js 注入，用于发布 download:start / download:done 摘要事件）；异常不影响下载流程。
+    if (typeof onStart === 'function') {
+      try { onStart(row); } catch {}
+    }
     let usingNative = true;
     let nativeState = 'progressing';
     let nativeBytes = 0;
@@ -367,6 +371,9 @@ function createDownloads({ dialog, window, session, downloadsPath, file, aria2Co
       entry.cancel = entry.pause = entry.resume = null;
       persist();
       update();
+      if (typeof onDone === 'function') {
+        try { onDone(row); } catch {}
+      }
     }
 
     async function finishNative(state) {
