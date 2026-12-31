@@ -44,6 +44,27 @@ export interface PerformanceState {
   cacheMessage: string;
 }
 
+export type SecurityDnsMode = 'off' | 'automatic' | 'secure';
+export type SecurityDnsProvider = 'cloudflare' | 'google' | 'quad9' | 'alidns' | 'dnspod' | 'custom';
+
+export interface SecurityState {
+  httpsFirst: boolean;
+  dnsMode: SecurityDnsMode;
+  dnsProvider: SecurityDnsProvider;
+  dnsCustomUrl: string;
+  sendDnt: boolean;
+  blockThirdPartyCookies: boolean;
+  clearOnExit: boolean;
+  clearCacheOnExit: boolean;
+  clearCookiesOnExit: boolean;
+  clearHistoryOnExit: boolean;
+  passwordAutofill: boolean;
+  passwordSavePrompt: boolean;
+  encryptionAvailable: boolean;
+  savedPasswords: number;
+  message: string;
+}
+
 export interface DefaultBrowserState {
   supported: boolean;
   isDefault: boolean;
@@ -236,6 +257,7 @@ export interface BrowserState {
   font: FontState;
   ui: UiAppearanceState;
   performance: PerformanceState;
+  security: SecurityState;
   defaultBrowser: DefaultBrowserState;
   about: AboutState;
   adblock: AdblockSettingsState;

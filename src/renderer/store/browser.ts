@@ -25,6 +25,12 @@ export const state = reactive<BrowserState>({
     tabSleep: true, tabSleepMinutes: 15, sleepingTabs: 0, sleepingSavedMB: 0, memoryMB: 0, cpuPercent: 0, processCount: 0,
     cacheSize: 0, cacheClearing: false, message: '', cacheMessage: '',
   },
+  security: {
+    httpsFirst: true, dnsMode: 'off', dnsProvider: 'cloudflare', dnsCustomUrl: '', sendDnt: true,
+    blockThirdPartyCookies: false, clearOnExit: false, clearCacheOnExit: true, clearCookiesOnExit: true,
+    clearHistoryOnExit: false, passwordAutofill: true, passwordSavePrompt: true,
+    encryptionAvailable: false, savedPasswords: 0, message: '',
+  },
   defaultBrowser: { supported: false, isDefault: false, registered: false, readonly: false, ready: false, message: '' },
   about: {
     version: '', githubUrl: 'https://github.com/siatom/petrel-browser', autoCheck: true, status: 'idle',
@@ -56,7 +62,7 @@ export const state = reactive<BrowserState>({
 
 export const downloads = reactive<{ rows: DownloadRow[] }>({ rows: [] });
 
-export type SettingsSection = 'appearance' | 'font' | 'performance' | 'ai' | 'translation' | 'engines' | 'adblock' | 'downloads' | 'defaultBrowser' | 'about';
+export type SettingsSection = 'appearance' | 'font' | 'security' | 'performance' | 'ai' | 'translation' | 'engines' | 'adblock' | 'downloads' | 'defaultBrowser' | 'about';
 export const settingsView = reactive<{ section: SettingsSection }>({ section: 'appearance' });
 
 export function openSettings(section: SettingsSection = 'appearance'): void {

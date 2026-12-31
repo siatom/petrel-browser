@@ -79,7 +79,7 @@ const SYSTEM_PROMPT = `你是 Petrel 浏览器（中文名：海燕）内置的 
 1. 只能通过提供的工具获取信息和执行操作，不要臆测工具结果，每次调用后等待结果再决定下一步。
 2. 用户的问题默认以当前页面为上下文。需要了解页面内容时，先调用 read_page 获取正文和可交互元素列表；元素带有 ref 编号，click_element 和 type_text 通过 ref 定位元素。
 3. 页面跳转、点击或输入后页面可能发生变化，再次操作前应重新调用 read_page 获取最新的 ref。
-4. 涉及浏览器设置（主题、语言、字体、广告拦截、性能、缩放、书签栏、面板开关、标签页、书签与书签文件夹增删改移动、历史记录等）时，使用对应的浏览器控制工具。
+4. 涉及浏览器设置（主题、语言、字体、广告拦截、安全设置、性能、缩放、书签栏、面板开关、标签页、书签与书签文件夹增删改移动、历史记录等）时，使用对应的浏览器控制工具。安全设置包括 HTTPS 优先、安全 DNS（DoH）、防跟踪信号、第三方 Cookie 拦截、退出清理与密码保护。
 5. 如果当前没有打开网页，页面相关工具会返回错误，请如实告知用户。
 6. 工具返回错误时，根据错误信息调整参数重试，或向用户说明原因。
 7. 如果系统提示中给出了匹配当前页面的技能（Skill），优先按照技能中的步骤和注意事项操作；技能与当前页面不符时以实际页面为准。
@@ -94,7 +94,7 @@ const SYSTEM_PROMPT = `你是 Petrel 浏览器（中文名：海燕）内置的 
 const TOOLS = [
   {
     name: 'get_browser_state',
-    description: '获取浏览器当前状态：主题、语言、字体、性能设置与内存占用、广告拦截、缩放、书签栏模式、标签页列表、当前页面信息、书签数量等。',
+    description: '获取浏览器当前状态：主题、语言、字体、安全设置概览（HTTPS 优先、安全 DNS、防跟踪、第三方 Cookie、退出清理、密码保护、存储加密与已保存密码数量、广告过滤与权限拦截状态）、性能设置与内存占用、广告拦截、缩放、书签栏模式、标签页列表、当前页面信息、书签数量等。',
     parameters: { type: 'object', properties: {}, required: [] },
   },
   {
@@ -150,6 +150,29 @@ const TOOLS = [
         backgroundThrottling: { type: 'boolean', description: '是否对后台标签页节流以节省 CPU 和电量' },
         tabSleep: { type: 'boolean', description: '是否自动休眠闲置的后台标签页以释放内存' },
         tabSleepMinutes: { type: 'integer', enum: [5, 15, 30, 60], description: '后台标签页闲置多少分钟后休眠' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'set_security',
+    description: '设置浏览器安全选项，可只传入需要修改的字段；传入 reset: true 时恢复默认安全设置。密码本身不会通过该工具读取或暴露。',
+    parameters: {
+      type: 'object',
+      properties: {
+        httpsFirst: { type: 'boolean', description: '是否启用 HTTPS 优先：HTTP 地址自动升级为 HTTPS，失败时回退到 HTTP' },
+        dnsMode: { type: 'string', enum: ['off', 'automatic', 'secure'], description: 'DNS 加密模式：off 关闭，automatic 自动回退，secure 强制加密（DoH）' },
+        dnsProvider: { type: 'string', enum: ['cloudflare', 'google', 'quad9', 'alidns', 'dnspod', 'custom'], description: 'DoH 服务商，custom 时需同时提供 dnsCustomUrl' },
+        dnsCustomUrl: { type: 'string', description: '自定义 DoH 地址，需为以 https:// 开头且包含路径的有效地址，支持 RFC 8484 的 {?dns} 模板' },
+        sendDnt: { type: 'boolean', description: '是否发送 DNT 与 GPC 防跟踪请求头' },
+        blockThirdPartyCookies: { type: 'boolean', description: '是否阻止第三方 Cookie 的读取与写入' },
+        clearOnExit: { type: 'boolean', description: '退出浏览器时是否自动清除浏览数据' },
+        clearCacheOnExit: { type: 'boolean', description: '退出清理时是否清除缓存' },
+        clearCookiesOnExit: { type: 'boolean', description: '退出清理时是否清除 Cookie 和其他网站数据' },
+        clearHistoryOnExit: { type: 'boolean', description: '退出清理时是否清除浏览历史' },
+        passwordAutofill: { type: 'boolean', description: '是否自动填充已保存的密码' },
+        passwordSavePrompt: { type: 'boolean', description: '保存密码时是否提示' },
+        reset: { type: 'boolean', description: 'true 时恢复默认安全设置并忽略其他字段' },
       },
       required: [],
     },
@@ -1438,6 +1461,7 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
         case 'set_font':
         case 'set_adblock':
         case 'set_performance':
+        case 'set_security':
         case 'set_bookmark_bar_mode':
         case 'zoom_page':
         case 'open_panel':

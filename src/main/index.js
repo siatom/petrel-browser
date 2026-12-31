@@ -31,6 +31,8 @@ const { defaultFontSettings, isDefaultFontSettings, normalizeFontSettings, loadF
 const { listSystemFonts } = require('./font-list');
 const { defaultUiSettings, normalizeUiSettings, loadUiSettings, saveUiSettings } = require('./ui-settings');
 const { TAB_SLEEP_MINUTES, defaultPerformanceSettings, normalizePerformanceSettings, loadPerformanceSettings, savePerformanceSettings } = require('./performance-settings');
+const { defaultSecuritySettings, normalizeSecurityPatch } = require('./security-settings');
+const { createSecurity } = require('./security');
 const { canSleepTab, idleSleepTabIds, resolveSleepUrl, wakeUrl, rendererMemoryMB, sleepingMemoryMB } = require('./tab-sleep');
 const { defaultDownloadSettings, normalizeDownloadSettings, loadDownloadSettings, saveDownloadSettings, isDirectory } = require('./download-settings');
 const { ancestors, updateBookmarks, mergeBookmarks, syncBookmarkIcons, bookmarkIconOrigins, associateBookmarkIcons, bookmarkFolderList, bookmarkFolderPath, resolveBookmarkFolder } = require('./bookmarks');
@@ -101,7 +103,12 @@ const internalPageIcons = new Map([
 ]);
 let window;
 let profile;
-const privateSessions = createPrivateSessions(internalPage, { onSession: session => adBlocker?.attachSession(session) });
+const privateSessions = createPrivateSessions(internalPage, {
+  onSession: session => {
+    adBlocker?.attachSession(session);
+    security?.attachSession(session);
+  },
+});
 let downloads;
 let active;
 let nextId = 0;
@@ -131,6 +138,7 @@ let siteControls;
 let adblockPopup;
 let findPopup;
 let adBlocker;
+let security;
 let fullscreenExit;
 let fullscreenWatcher;
 let addressSuggestions;
@@ -419,6 +427,7 @@ async function manageDownloadSettings(event, action, value) {
 }
 
 function offerPassword(event, value) {
+  if (!security?.settings().passwordSavePrompt) return;
   const page = tabs.get(active)?.view?.webContents;
   const frame = event.senderFrame;
   if (tabs.get(active)?.incognito || !passwords || !page || event.sender !== page || frame !== page.mainFrame || panel || !frame) return;
@@ -448,11 +457,13 @@ function passwordAutofillFrame(event) {
 }
 
 function passwordAutofillCandidates(event) {
+  if (!security?.settings().passwordAutofill) return [];
   const frame = passwordAutofillFrame(event);
   return frame ? passwords.autofillCandidates(frame.url) : [];
 }
 
 function passwordAutofillCredential(event, id) {
+  if (!security?.settings().passwordAutofill) return null;
   const frame = passwordAutofillFrame(event);
   return frame && typeof id === 'string' ? passwords.autofillCredential(id, frame.url) : null;
 }
@@ -645,6 +656,35 @@ function aboutSnapshot() {
   };
 }
 
+function securitySnapshot() {
+  const base = security ? security.snapshot() : { ...defaultSecuritySettings(), encryptionAvailable: false, message: '' };
+  return { ...base, savedPasswords: passwords?.list().length ?? 0 };
+}
+
+// 提供给海燕 Agent 的安全概览：当前生效的防护开关、DNS 配置与加密存储状态。
+function agentSecurityState() {
+  const base = security ? security.snapshot() : { ...defaultSecuritySettings(), encryptionAvailable: false, message: '' };
+  const adblock = adBlocker?.state();
+  return {
+    httpsFirst: base.httpsFirst,
+    dnsMode: base.dnsMode,
+    dnsProvider: base.dnsProvider,
+    dnsCustomUrl: base.dnsCustomUrl,
+    sendDnt: base.sendDnt,
+    blockThirdPartyCookies: base.blockThirdPartyCookies,
+    clearOnExit: base.clearOnExit,
+    clearCacheOnExit: base.clearCacheOnExit,
+    clearCookiesOnExit: base.clearCookiesOnExit,
+    clearHistoryOnExit: base.clearHistoryOnExit,
+    passwordAutofill: base.passwordAutofill,
+    passwordSavePrompt: base.passwordSavePrompt,
+    encryptionAvailable: base.encryptionAvailable,
+    savedPasswords: passwords?.list().length ?? 0,
+    adblockEnabled: adblock?.enabled ?? false,
+    permissionsBlocked: true,
+  };
+}
+
 function fieldChanged(key, value, full) {
   if (full) {
     publishedFields.set(key, value);
@@ -686,6 +726,7 @@ function buildStateMessage(full = false) {
     translationStatus: translationStatusText(),
     about: aboutSnapshot(),
     adblock: adBlocker ? adBlocker.state() : emptyAdblockState,
+    security: securitySnapshot(),
   };
   const message = {};
   for (const [key, value] of Object.entries(fields)) {
@@ -1129,6 +1170,7 @@ function navigate(tab, url) {
   if (!tab || !url) return;
   addressSuggestions.close('dismiss');
   touchTab(tab);
+  tab.httpsOriginal = '';
   if (/^petrel:/i.test(url)) {
     const name = internalPage(url);
     if (name) {
@@ -1165,16 +1207,40 @@ function navigate(tab, url) {
     tab.panelHistory = [];
     tab.panelForward = [];
   }
+  // 启用 HTTPS 优先时先尝试安全连接，并记录原始 HTTP 地址用于加载失败时回退。
+  const upgraded = security?.upgradeUrl(url) ?? '';
+  const target = upgraded || url;
+  tab.httpsOriginal = upgraded ? url : '';
   tab.error = '';
-  tab.pendingUrl = url;
+  tab.pendingUrl = target;
   if (tab.id === active) panel = null;
   if (wasPanel || wasError || !tab.view) ensureView(tab);
   layout();
   tab.view.webContents.focus();
-  const loaded = tab.view.webContents.loadURL(url);
+  const loaded = tab.view.webContents.loadURL(target);
   loaded.catch(() => {});
   publish();
   return loaded;
+}
+
+// 安全连接的 HTTPS 升级在加载失败时回退到原始 HTTP 地址，并记住该主机避免反复重试。
+function fallbackHttpsLoad(tab, failedUrl) {
+  if (!tab.httpsOriginal || !security) return false;
+  const original = tab.httpsOriginal;
+  let from;
+  let to;
+  try {
+    from = new URL(original);
+    to = new URL(failedUrl);
+  } catch {
+    return false;
+  }
+  if (to.protocol !== 'https:' || to.hostname !== from.hostname) return false;
+  tab.httpsOriginal = '';
+  security.noteHttpsFailure(failedUrl);
+  tab.pendingUrl = original;
+  tab.view.webContents.loadURL(original).catch(() => {});
+  return true;
 }
 
 function disposeTab(tab) {
@@ -1777,10 +1843,13 @@ function wakeTab(tab) {
   tab.sleepUrl = '';
   tab.sleepTitle = '';
   tab.lastActiveAt = Date.now();
-  tab.pendingUrl = url || '';
+  const upgraded = url ? security?.upgradeUrl(url) ?? '' : '';
+  const target = upgraded || url;
+  tab.httpsOriginal = upgraded ? url : '';
+  tab.pendingUrl = target || '';
   ensureView(tab);
   touchTab(tab);
-  if (url) tab.view.webContents.loadURL(url).catch(() => {});
+  if (target) tab.view.webContents.loadURL(target).catch(() => {});
 }
 
 function sleepIdleTabs() {
@@ -2194,6 +2263,7 @@ const agentBrowser = {
         rules: adblock.rules.map(rule => ({ id: rule.id, name: rule.name, enabled: rule.enabled })),
         customUrlCount: adblock.customUrls.length,
       } : null,
+      security: agentSecurityState(),
       bookmarkBarMode,
       zoomFactor: pageControls.state().zoomFactor,
       panel,
@@ -2256,6 +2326,21 @@ const agentBrowser = {
           performance,
           ...(performance.restartRequired ? { note: '硬件加速更改需要重启浏览器后生效' } : {}),
         };
+      }
+      case 'set_security': {
+        if (!security) return { error: '安全设置当前不可用' };
+        const parsed = normalizeSecurityPatch(input, security.settings());
+        if (parsed.error) return { error: parsed.error };
+        if (parsed.reset) {
+          security.reset();
+          const message = security.snapshot().message;
+          if (message) return { error: message };
+          return { ok: true, security: agentSecurityState() };
+        }
+        security.update(parsed.patch);
+        const message = security.snapshot().message;
+        if (message) return { error: message };
+        return { ok: true, security: agentSecurityState() };
       }
       case 'set_bookmark_bar_mode': {
         if (!['home', 'always', 'never'].includes(input.mode)) return { error: 'mode 只能是 home、always 或 never' };
@@ -2912,7 +2997,17 @@ function ensureView(tab) {
     if (target) createTab(target, disposition !== 'background-tab', tab.incognito);
     return { action: 'deny' };
   });
-  page.on('will-navigate', (event, url) => { if (!httpUrl(url) && !internalPage(url)) event.preventDefault(); });
+  page.on('will-navigate', (event, url) => {
+    if (!httpUrl(url) && !internalPage(url)) {
+      event.preventDefault();
+      return;
+    }
+    const upgraded = httpUrl(url) ? security?.upgradeUrl(url) : '';
+    if (upgraded) {
+      event.preventDefault();
+      navigate(tab, url);
+    }
+  });
   page.on('will-redirect', (event, url) => { if (!httpUrl(url) && !internalPage(url)) event.preventDefault(); });
   page.on('before-input-event', shortcuts);
   page.on('found-in-page', (_event, result) => {
@@ -2951,6 +3046,7 @@ function ensureView(tab) {
   });
   page.on('did-navigate', (_event, target) => {
     touchTab(tab);
+    tab.httpsOriginal = '';
     tab.readerActive = false;
     tab.readerAvailable = undefined;
     updateTabLocation(tab, target, internalPage);
@@ -3054,6 +3150,7 @@ function ensureView(tab) {
   }
   page.on('did-fail-load', (_event, code, _description, target, mainFrame) => {
     if (!mainFrame || code === -3) return;
+    if (fallbackHttpsLoad(tab, target)) return;
     showLoadError(target);
   });
   page.on('render-process-gone', () => {
@@ -3064,17 +3161,19 @@ function ensureView(tab) {
 }
 
 function createTab(url, foreground = true, incognito = Boolean(url && tabs.get(active)?.incognito)) {
+  const internal = Boolean(url && /^petrel:/i.test(url));
+  const upgraded = url && !internal ? security?.upgradeUrl(url) ?? '' : '';
+  const target = upgraded || url;
   const id = ++nextId;
   const tab = {
-    id, view: null, incognito, session: incognito ? privateSessions.acquire() : profile, home: !url, hasContent: false,
-    error: '', pendingUrl: httpUrl(url) || '', findOpen: false, findQuery: '',
+    id, view: null, incognito, session: incognito ? privateSessions.acquire() : profile, home: !target, hasContent: false,
+    error: '', pendingUrl: httpUrl(target) || '', httpsOriginal: upgraded ? url : '', findOpen: false, findQuery: '',
     sleeping: false, sleepUrl: '', sleepTitle: '', sleepMemoryMB: 0, lastActiveAt: Date.now(),
     panelHistory: [], panelForward: [],
     findResult: { activeMatchOrdinal: 0, matches: 0 }, readerActive: false, readerAvailable: undefined,
     adblockCount: 0, adblockItems: new Map(),
   };
   tabs.set(id, tab);
-  const internal = Boolean(url && /^petrel:/i.test(url));
   if (url && !internal) ensureView(tab);
   if (foreground) select(id);
   if (url) {
@@ -3083,7 +3182,7 @@ function createTab(url, foreground = true, incognito = Boolean(url && tabs.get(a
       return tab;
     }
     layout();
-    tab.view.webContents.loadURL(url).catch(() => {});
+    tab.view.webContents.loadURL(target).catch(() => {});
     publish();
   }
   return tab;
@@ -3132,6 +3231,14 @@ function handle(event, action, value) {
     case 'performance-set': setPerformanceSettings(value); break;
     case 'performance-refresh': if (panel === 'settings') void refreshPerformanceCache(); break;
     case 'performance-clear-cache': if (panel === 'settings') void clearPerformanceCache(); break;
+    case 'security-set': security?.update(value); break;
+    case 'security-reset': security?.reset(); break;
+    case 'security-refresh':
+      if (panel === 'settings') void security?.refreshEncryption().then(() => publish());
+      break;
+    case 'security-clear-data':
+      if (panel === 'settings') openDataDialog(null);
+      break;
     case 'performance-relaunch':
       if (performanceSettings.hardwareAcceleration !== hardwareAccelerationAtLaunch) {
         app.relaunch();
@@ -3460,6 +3567,18 @@ app.whenReady().then(() => {
     onChange: () => publish(),
   });
   adBlocker.init(profile);
+  security = createSecurity({
+    settingsFile: path.join(app.getPath('userData'), 'security-settings.json'),
+    onChange: () => {
+      if (!security?.settings().passwordSavePrompt && passwordOffer) {
+        clearOffer();
+        layout();
+      }
+      publish();
+    },
+  });
+  security.attachSession(profile);
+  void security.refreshEncryption().then(() => publish());
   window = new BrowserWindow({
     title: 'Petrel', width: 1200, height: 800, minWidth: 680, minHeight: 470, show: false,
     icon: windowIcon,
@@ -3690,14 +3809,30 @@ app.whenReady().then(() => {
     });
   });
 });
+// 退出时按安全设置清理指定的本地浏览数据，复用“删除浏览数据”的同一套清理逻辑。
+async function clearDataOnExit() {
+  const settings = security?.settings();
+  if (!settings?.clearOnExit || !profile) return;
+  const selection = [];
+  if (settings.clearCacheOnExit) selection.push('cache');
+  if (settings.clearCookiesOnExit) selection.push('sites');
+  if (settings.clearHistoryOnExit && browsingHistory) selection.push('history');
+  if (!selection.length) return;
+  await clearBrowsingData(selection, profile, browsingHistory, downloads, closedTabs, null, 0, null);
+}
+
 let quitFlushed = false;
 app.on('before-quit', event => {
   if (quitFlushed) return;
   quitFlushed = true;
   event.preventDefault();
   let timer;
-  const timeout = new Promise(resolve => { timer = setTimeout(resolve, 2000); });
-  Promise.race([Promise.resolve(agent?.flush?.()).catch(() => {}), timeout]).finally(() => {
+  const timeout = new Promise(resolve => { timer = setTimeout(resolve, 3000); });
+  const tasks = [
+    Promise.resolve(agent?.flush?.()).catch(() => {}),
+    clearDataOnExit().catch(() => console.error('Failed to clear browsing data on exit')),
+  ];
+  Promise.race([Promise.allSettled(tasks), timeout]).finally(() => {
     clearTimeout(timer);
     app.quit();
   });

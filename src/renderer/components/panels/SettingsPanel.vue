@@ -5,6 +5,7 @@ import type { SettingsSection } from '../../store/browser';
 import DownloadSettings from './DownloadSettings.vue';
 import EngineSettings from './EngineSettings.vue';
 import PerformanceSettings from './PerformanceSettings.vue';
+import SecuritySettings from './SecuritySettings.vue';
 import PageWidthToggle from '../PageWidthToggle.vue';
 import { bridge } from '../../api/bridge';
 import type { BookmarkBarMode, ThemeMode, UiFontSize } from '../../api/bridge';
@@ -19,6 +20,7 @@ type CategoryId = SettingsSection;
 const categories = computed<{ id: CategoryId; label: string }[]>(() => [
   { id: 'appearance', label: t('settings.category.appearance') },
   { id: 'font', label: t('settings.category.font') },
+  { id: 'security', label: t('settings.category.security') },
   { id: 'performance', label: t('settings.category.performance') },
   { id: 'ai', label: t('settings.category.ai') },
   { id: 'translation', label: t('settings.category.translation') },
@@ -386,6 +388,10 @@ function applyCustomUrls(): void {
               <path d="M9 20h6"/>
               <path d="M12 4v16"/>
             </svg>
+            <svg v-else-if="item.id === 'security'" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>
+              <path d="m9 12 2 2 4-4"/>
+            </svg>
             <svg v-else-if="item.id === 'performance'" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="m12 14 4-4"/>
               <path d="M3.34 19a10 10 0 1 1 17.32 0"/>
@@ -599,6 +605,7 @@ function applyCustomUrls(): void {
               <p v-if="state.ui.message" class="settings-meta" role="status">{{ state.ui.message }}</p>
             </div>
           </div>
+          <SecuritySettings v-show="activeCategory === 'security'" :active="panelOpen && activeCategory === 'security'" />
           <PerformanceSettings v-show="activeCategory === 'performance'" :active="panelOpen && activeCategory === 'performance'" />
           <div v-show="activeCategory === 'ai'" id="settings-section-ai" class="settings-section" role="tabpanel" :aria-label="t('settings.category.ai')">
             <AISettings v-if="aiVisited" :active="panelOpen && activeCategory === 'ai'" id-prefix="settings-ai-" />
