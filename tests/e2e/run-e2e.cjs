@@ -477,8 +477,18 @@ async function waitSavedStatus() {
   }, 5000);
 }
 
+// S13 策略模式选项（排除 A8 运行模式分组 .as-runtime-options，两者共用 .as-mode-option 外观类）。
+const POLICY_MODES = `${SECTION} .as-mode-options:not(.as-runtime-options) .as-mode-option`;
+function readRuntimeModes() {
+  return pageEval(`Array.from(document.querySelectorAll('${SECTION} .as-runtime-options .as-mode-option')).map(btn => ({
+    title: (btn.querySelector('.as-mode-title') ? btn.querySelector('.as-mode-title').textContent : '').trim(),
+    checked: btn.getAttribute('aria-checked') === 'true',
+    active: btn.classList.contains('is-active'),
+    disabled: btn.disabled,
+  }))`);
+}
 function readModes() {
-  return pageEval(`Array.from(document.querySelectorAll('${SECTION} .as-mode-option')).map(btn => ({
+  return pageEval(`Array.from(document.querySelectorAll('${POLICY_MODES}')).map(btn => ({
     title: (btn.querySelector('.as-mode-title') ? btn.querySelector('.as-mode-title').textContent : '').trim(),
     checked: btn.getAttribute('aria-checked') === 'true',
     active: btn.classList.contains('is-active'),
@@ -488,7 +498,7 @@ function readModes() {
 
 async function clickMode(title) {
   const clicked = await pageEval(`(() => {
-    const btn = Array.from(document.querySelectorAll('${SECTION} .as-mode-option')).find(el =>
+    const btn = Array.from(document.querySelectorAll('${POLICY_MODES}')).find(el =>
       (el.querySelector('.as-mode-title') ? el.querySelector('.as-mode-title').textContent : '').trim() === ${JSON.stringify(title)});
     if (!btn || btn.disabled) return false;
     btn.click();
@@ -821,18 +831,24 @@ async function runTests() {
   // 三、权限中心设置生效
   // -------------------------------------------------------------------------
 
-  await test('权限中心：打开设置“AI 权限与隐私”分区，展示策略模式/敏感数据类别/站点规则/审计日志/任务 Token 预算/性能开关/恢复默认', async () => {
+  await test('权限中心：打开设置“AI 权限与隐私”分区，展示策略模式/运行模式/敏感数据类别/站点规则/审计日志/任务 Token 预算/性能开关/恢复默认', async () => {
     await openAgentSecurityPanel();
     assert.ok((await pageEval(`(() => { const el = document.querySelector('${SECTION}'); return Boolean(el) && getComputedStyle(el).display !== 'none'; })()`)) === true, '权限分区应可见');
 
     const headings = await pageEval(`Array.from(document.querySelectorAll('${SECTION} .settings-card h2')).map(el => el.textContent.trim())`);
-    assert.deepEqual(headings, ['策略模式', '敏感数据类别', '站点规则', '审计日志', '任务 Token 预算', '性能开关', '恢复默认']);
+    assert.deepEqual(headings, ['策略模式', '运行模式', '敏感数据类别', '站点规则', '审计日志', '任务 Token 预算', '性能开关', '恢复默认']);
 
     // 初始（策略文件预置为 standard）：两个模式选项，当前激活“标准模式”。
     const modes = await readModes();
     assert.deepEqual(modes.map(item => item.title), ['严格模式', '标准模式']);
     assert.equal(modes.find(item => item.active).title, '标准模式');
     assert.equal(modes.find(item => item.checked).title, '标准模式');
+
+    // A8 运行模式分组（只读/标准/代理），默认激活标准模式；与策略模式分组互不干扰。
+    const runtimeModes = await readRuntimeModes();
+    assert.deepEqual(runtimeModes.map(item => item.title), ['只读模式', '标准模式', '代理模式']);
+    assert.equal(runtimeModes.find(item => item.active).title, '标准模式');
+    assert.equal(runtimeModes.find(item => item.checked).title, '标准模式');
 
     // 类别开关覆盖契约里的全部 L2 类别；初始全部允许。
     const categorySwitches = await pageEval(`document.querySelectorAll('${SECTION} section[aria-label="敏感数据类别"] .settings-switch input[type="checkbox"]').length`);
