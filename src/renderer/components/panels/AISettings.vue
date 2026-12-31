@@ -83,6 +83,8 @@ const status = ref('');
 const statusKind = ref('');
 const pendingRemove = ref<AIProvider | null>(null);
 const pendingReset = ref(false);
+const providerDragType = 'application/x-petrel-ai-provider';
+const draggingId = ref('');
 
 const resetDialog = computed(() => {
   if (!pendingReset.value) return null;
@@ -122,35 +124,30 @@ const editorTitle = computed(() => {
   return t('aiPanel.editor.addTitle');
 });
 
-// 主流预设按固定顺序平铺，未配置的预设也展示为可配置卡片；额外保存的自定义接口/重复预设追加在后。
+// 已配置的提供商始终置顶（按持久化的 providers 顺序，可拖动排序）；未配置的主流预设按固定顺序排在下方；
+// 自定义接口入口固定在最后。
 const tiles = computed<ProviderTile[]>(() => {
   const list = providersList.value;
-  const claimed = new Set<string>();
-  const result: ProviderTile[] = [];
+  const result: ProviderTile[] = list.map(provider => ({
+    key: 'provider:' + provider.id,
+    preset: provider.preset || 'custom',
+    name: provider.name,
+    protocol: provider.protocol,
+    endpoint: provider.endpoint,
+    models: provider.models,
+    provider,
+  }));
+  const configuredPresets = new Set(list.map(item => item.preset));
   for (const preset of providerPresets) {
-    if (preset.id === 'custom') continue;
-    const provider = list.find(item => item.preset === preset.id && !claimed.has(item.id)) ?? null;
-    if (provider) claimed.add(provider.id);
+    if (preset.id === 'custom' || configuredPresets.has(preset.id)) continue;
     result.push({
       key: 'preset:' + preset.id,
       preset: preset.id,
-      name: provider ? provider.name : presetName(preset),
-      protocol: (provider ? provider.protocol : preset.protocol) as AIProtocol,
-      endpoint: provider ? provider.endpoint : preset.endpoint,
-      models: provider ? provider.models : (preset.model ? [preset.model] : []),
-      provider,
-    });
-  }
-  for (const provider of list) {
-    if (claimed.has(provider.id)) continue;
-    result.push({
-      key: 'provider:' + provider.id,
-      preset: provider.preset || 'custom',
-      name: provider.name,
-      protocol: provider.protocol,
-      endpoint: provider.endpoint,
-      models: provider.models,
-      provider,
+      name: presetName(preset),
+      protocol: preset.protocol as AIProtocol,
+      endpoint: preset.endpoint,
+      models: preset.model ? [preset.model] : [],
+      provider: null,
     });
   }
   result.push({
@@ -268,6 +265,78 @@ function removeTile(tile: ProviderTile): void {
   if (tile.provider) removeProvider(tile.provider);
 }
 
+// 拖动排序（参考搜索引擎设置页）：仅已配置提供商可拖动，且只在已配置分组内重排。
+function onDragStart(event: DragEvent, tile: ProviderTile): void {
+  if (!tile.provider || busy.value || !ready.value) {
+    event.preventDefault();
+    return;
+  }
+  draggingId.value = tile.provider.id;
+  event.dataTransfer?.setData(providerDragType, tile.provider.id);
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+}
+
+function onDragOver(event: DragEvent, tile: ProviderTile): void {
+  if (!tile.provider || !event.dataTransfer?.types.includes(providerDragType)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'move';
+  const element = event.currentTarget as HTMLElement;
+  if (draggingId.value === tile.provider.id) {
+    delete element.dataset.drop;
+    return;
+  }
+  const rect = element.getBoundingClientRect();
+  element.dataset.drop = event.clientY - rect.top < rect.height / 2 ? 'before' : 'after';
+}
+
+function onDragLeave(event: DragEvent): void {
+  const element = event.currentTarget as HTMLElement;
+  if (!element.contains(event.relatedTarget as Node | null)) delete element.dataset.drop;
+}
+
+function onDrop(event: DragEvent, tile: ProviderTile): void {
+  const element = event.currentTarget as HTMLElement;
+  const source = event.dataTransfer?.getData(providerDragType) || '';
+  const position = element.dataset.drop;
+  delete element.dataset.drop;
+  if (!source || !position || !tile.provider) return;
+  event.preventDefault();
+  void moveProvider(source, tile.provider.id, position as 'before' | 'after');
+}
+
+function clearDrop(): void {
+  draggingId.value = '';
+  for (const element of document.querySelectorAll<HTMLElement>('.ai-provider-card[data-drop]')) delete element.dataset.drop;
+}
+
+async function moveProvider(sourceId: string, targetId: string, position: 'before' | 'after'): Promise<void> {
+  if (busy.value || !ready.value || sourceId === targetId) return;
+  const ids = providersList.value.map(item => item.id);
+  const from = ids.indexOf(sourceId);
+  if (from < 0) return;
+  ids.splice(from, 1);
+  const target = ids.indexOf(targetId);
+  if (target < 0) return;
+  ids.splice(position === 'before' ? target : target + 1, 0, sourceId);
+  status.value = '';
+  statusKind.value = '';
+  busy.value = 'reorder';
+  try {
+    const result = await bridge.manageAI('reorder-providers', { ids });
+    if (result.error) {
+      status.value = result.error;
+      statusKind.value = 'error';
+      return;
+    }
+    if (result.settings) applySettings(result.settings);
+  } catch {
+    status.value = t('common.actionFailed');
+    statusKind.value = 'error';
+  } finally {
+    if (busy.value === 'reorder') busy.value = '';
+  }
+}
+
 function editEndpoint(): void {
   const value = editor.value;
   if (!value || !value.key) return;
@@ -322,6 +391,7 @@ watch(() => [props.active, state.translationStatus] as const, async () => {
   providersList.value = [];
   translation.value = null;
   previousFocus = null;
+  draggingId.value = '';
   if (!props.active) return;
   busy.value = 'read';
   try {
@@ -505,9 +575,27 @@ async function confirmRemoveProvider(): Promise<void> {
             v-for="tile in tiles"
             :key="tile.key"
             class="ai-provider-card"
-            :class="{ 'is-enabled': tile.provider?.enabled, 'is-off': Boolean(tile.provider) && !tile.provider?.enabled, 'is-unconfigured': !tile.provider, 'is-add': tile.add }"
+            :class="{ 'is-enabled': tile.provider?.enabled, 'is-off': Boolean(tile.provider) && !tile.provider?.enabled, 'is-unconfigured': !tile.provider, 'is-add': tile.add, 'is-dragging': Boolean(tile.provider) && draggingId === tile.provider?.id }"
             :data-preset="tile.preset"
+            :data-key="tile.key"
+            :data-provider="tile.provider ? tile.provider.id : ''"
+            @dragover="onDragOver($event, tile)"
+            @dragleave="onDragLeave"
+            @drop="onDrop($event, tile)"
           >
+            <button
+              v-if="tile.provider"
+              type="button"
+              class="ai-drag-handle"
+              draggable="true"
+              :aria-label="t('aiPanel.action.drag', { provider: tile.name })"
+              :title="t('aiPanel.action.drag', { provider: tile.name })"
+              @dragstart="onDragStart($event, tile)"
+              @dragend="clearDrop"
+            >
+              <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></svg>
+            </button>
+            <span v-else class="ai-drag-spacer" aria-hidden="true"></span>
             <span class="ai-provider-avatar" aria-hidden="true">
               <svg v-if="tile.add" class="lucide-icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
               <template v-else>{{ tileInitial(tile) }}</template>
@@ -682,7 +770,15 @@ async function confirmRemoveProvider(): Promise<void> {
 .ai-list-heading h2 { margin: 0; }
 .ai-list-heading p { margin: 6px 0 0; color: var(--muted); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 1.7; }
 .ai-provider-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-.ai-provider-card { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--input); transition: border-color .15s ease, background .15s ease; }
+.ai-provider-card { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 12px 14px 12px 10px; border: 1px solid var(--line); border-radius: 11px; background: var(--input); transition: border-color .15s ease, background .15s ease; }
+.ai-provider-card.is-dragging { opacity: .55; }
+.ai-provider-card[data-drop="before"] { box-shadow: inset 0 2px 0 var(--green); }
+.ai-provider-card[data-drop="after"] { box-shadow: inset 0 -2px 0 var(--green); }
+.ai-drag-handle, .ai-drag-spacer { flex: none; width: 20px; height: 28px; }
+.ai-drag-handle { display: grid; place-items: center; padding: 0; border-radius: 6px; color: var(--muted); cursor: grab; }
+.ai-drag-handle:hover { background: var(--hover); color: var(--text); }
+.ai-drag-handle:active { cursor: grabbing; }
+.ai-drag-handle .lucide-icon { width: 16px; height: 16px; fill: currentColor; stroke: none; }
 .ai-provider-card.is-enabled { border-color: color-mix(in srgb, var(--green) 42%, var(--line)); }
 .ai-provider-card.is-off .ai-provider-main { opacity: .62; }
 .ai-provider-card.is-unconfigured, .ai-provider-card.is-add { border-style: dashed; background: transparent; }
@@ -745,7 +841,7 @@ async function confirmRemoveProvider(): Promise<void> {
 @keyframes ai-editor-fade { from { opacity: 0; } }
 @keyframes ai-editor-rise { from { opacity: 0; transform: translateY(6px) scale(.98); } }
 @media (max-width: 640px) {
-  .ai-provider-card { padding: 10px 12px; gap: 10px; }
+  .ai-provider-card { padding: 10px 12px 10px 8px; gap: 8px; }
   .ai-editor-dialog .translation-fields { grid-template-columns: 1fr; gap: 12px; }
   .translation-actions, .ai-editor-actions .translation-actions { justify-content: flex-end; }
   .ai-editor-actions { flex-direction: column; align-items: stretch; gap: 10px; }

@@ -1330,5 +1330,6 @@
   "aiPanel.tile.unconfiguredHint": "Not configured yet. Configure credentials, then start it.",
   "aiPanel.tile.customHint": "Add a custom endpoint, protocol and model list.",
   "aiPanel.tile.addBadge": "New",
-  "aiPanel.editor.configureTitle": "Configure {provider}"
+  "aiPanel.editor.configureTitle": "Configure {provider}",
+  "aiPanel.action.drag": "Drag to reorder {provider}"
 }

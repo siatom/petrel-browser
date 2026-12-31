@@ -1330,5 +1330,6 @@
   "aiPanel.tile.unconfiguredHint": "尚未配置，点击配置并填写访问凭据后启动。",
   "aiPanel.tile.customHint": "添加自定义接口地址、协议与模型列表。",
   "aiPanel.tile.addBadge": "新增",
-  "aiPanel.editor.configureTitle": "配置 {provider}"
+  "aiPanel.editor.configureTitle": "配置 {provider}",
+  "aiPanel.action.drag": "拖动排序 {provider}"
 }

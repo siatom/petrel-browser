@@ -772,6 +772,30 @@ async function chatAI(settings, request, signal, onDelta) {
   }
 }
 
+/**
+ * 按给定 id 顺序重排提供商列表（纯函数，供拖动排序使用）。
+ * ids 必须恰好是现有 providers id 的一个排列，否则抛错且不产生部分排序。
+ * @param {Array<{id: string}>} providers
+ * @param {string[]} ids
+ * @returns {Array<{id: string}>}
+ */
+function reorderProvidersById(providers, ids) {
+  if (!Array.isArray(ids) || ids.length !== providers.length) {
+    throw new Error(t('ai.error.invalidProviderAction'));
+  }
+  const byId = new Map(providers.map(item => [item.id, item]));
+  const seen = new Set();
+  const ordered = [];
+  for (const id of ids) {
+    if (typeof id !== 'string' || !id || seen.has(id)) throw new Error(t('ai.error.invalidProviderAction'));
+    const provider = byId.get(id);
+    if (!provider) throw new Error(t('ai.error.providerRemoved'));
+    seen.add(id);
+    ordered.push(provider);
+  }
+  return ordered;
+}
+
 async function openAI(file, legacyFile) {
   const store = await openEncryptedSettings(file, normalizeStore);
   const initial = store.read();
@@ -890,6 +914,14 @@ async function openAI(file, legacyFile) {
         return state;
       });
     },
+    reorderProviders(value) {
+      const ids = value?.ids;
+      if (!Array.isArray(ids)) throw new Error(t('ai.error.invalidProviderAction'));
+      return mutate(state => {
+        state.providers = reorderProvidersById(state.providers, ids);
+        return state;
+      });
+    },
     setTranslation(value) {
       const selection = value ? normalizeSelection(value) : null;
       return mutate(state => {
@@ -948,4 +980,4 @@ async function openAI(file, legacyFile) {
   };
 }
 
-module.exports = { openAI, chatAI, supportsVision };
+module.exports = { openAI, chatAI, supportsVision, reorderProvidersById };

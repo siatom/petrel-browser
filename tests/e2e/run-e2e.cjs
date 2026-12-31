@@ -296,6 +296,50 @@ async function manageAgent(action, value) {
   return { error: 'E2E 桩未实现的 agent 动作：' + action };
 }
 
+// AI 设置桩：默认无已配置提供商（与旧断言一致）；拖动排序用例可临时注入已配置提供商。
+const aiStub = {
+  providers: [],
+  translation: null,
+  reorderCalls: [],
+};
+
+function aiStubResult() {
+  return { settings: { providers: aiStub.providers, translation: aiStub.translation } };
+}
+
+function handleAiSettings(action, value) {
+  if (action === 'read') return aiStubResult();
+  if (action === 'reorder-providers') {
+    const ids = value && Array.isArray(value.ids) ? value.ids.slice() : value;
+    aiStub.reorderCalls.push(ids);
+    const byId = new Map(aiStub.providers.map(item => [item.id, item]));
+    if (!Array.isArray(ids) || ids.length !== aiStub.providers.length || ids.some(id => !byId.has(id))) return { error: 'invalid reorder' };
+    aiStub.providers = ids.map(id => byId.get(id));
+    return aiStubResult();
+  }
+  if (action === 'toggle-provider') {
+    aiStub.providers = aiStub.providers.map(item => item.id === value?.id ? { ...item, enabled: Boolean(value.enabled) } : item);
+    return aiStubResult();
+  }
+  if (action === 'remove-provider') {
+    aiStub.providers = aiStub.providers.filter(item => item.id !== value?.id);
+    return aiStubResult();
+  }
+  if (action === 'save') {
+    aiStub.providers = Array.isArray(value?.providers) ? value.providers : [];
+    aiStub.translation = value?.translation ?? null;
+    return aiStubResult();
+  }
+  if (action === 'save-provider') {
+    const provider = value && typeof value === 'object' ? value : {};
+    const existing = aiStub.providers.find(item => item.id === provider.id);
+    if (existing) Object.assign(existing, provider);
+    else aiStub.providers = [...aiStub.providers, { ...provider, id: provider.id || 'stub-' + aiStub.providers.length }];
+    return aiStubResult();
+  }
+  return aiStubResult();
+}
+
 function registerIpc() {
   ipcMain.handle('browser:state', () => initialBrowserState());
   ipcMain.on('browser:action', (event, action, value) => {
@@ -307,7 +351,7 @@ function registerIpc() {
   ipcMain.handle('agent:manage', async (event, action, value) => manageAgent(action, value));
   // 设置页其余分区/子组件挂载时会读取的外壳 IPC：返回安全的空数据，避免未注册报错。
   ipcMain.handle('font:list', async () => ({ fonts: [] }));
-  ipcMain.handle('ai:settings', async () => ({ settings: { providers: [], translation: null } }));
+  ipcMain.handle('ai:settings', async (event, action, value) => handleAiSettings(action, value));
   ipcMain.handle('translation:settings', async () => ({ settings: null, providers: [] }));
   ipcMain.handle('password:manage', async () => ({}));
   ipcMain.handle('history:manage', async () => ({ rows: [], hasMore: false }));
@@ -1068,6 +1112,93 @@ async function runTests() {
     // 审计日志已拆为独立页签：权限页签内不应再出现审计列表/摘要区域。
     const auditInSecurity = await pageEval(`(() => { const root = document.querySelector('${SECTION}'); return Boolean(root.querySelector('.as-audit-row, .as-audit-summary')); })()`);
     assert.equal(auditInSecurity, false, '权限中心页签内不应再包含审计日志');
+  });
+
+  await test('模型提供商：已配置的始终置顶（按持久化顺序），仅已配置卡片有拖动手柄，拖动重排调用 reorder-providers 并持久化新顺序', async () => {
+    // 注入 3 个已配置提供商（含一个自定义接口），随后切回「模型」页签触发重新读取。
+    const configured = [
+      { id: 'p-deepseek', preset: 'deepseek', name: 'DeepSeek', protocol: 'openai', endpoint: 'https://api.deepseek.com/v1/chat/completions', key: 'sk-test', models: ['deepseek-chat'], enabled: true },
+      { id: 'p-openai', preset: 'openai', name: 'OpenAI', protocol: 'openai', endpoint: 'https://api.openai.com/v1/chat/completions', key: 'sk-test', models: ['gpt-4o'], enabled: false },
+      { id: 'p-custom', preset: 'custom', name: '内网网关', protocol: 'openai', endpoint: 'https://ai.internal/v1/chat/completions', key: '', models: ['gw-model'], enabled: true },
+    ];
+    aiStub.providers = configured.map(item => ({ ...item }));
+    aiStub.reorderCalls.length = 0;
+    await clickAiTab('model');
+    await waitFor('已配置提供商置顶渲染', async () => (await pageEval(`document.querySelectorAll('#settings-section-ai #settings-ai-pane-model .ai-provider-card[data-provider]:not([data-provider=""])').length`)) === 3, 10000);
+    await sleep(120);
+
+    const layout = await pageEval(`(() => {
+      const pane = document.querySelector('#settings-section-ai #settings-ai-pane-model');
+      const cards = Array.from(pane.querySelectorAll('.ai-provider-card'));
+      return {
+        presets: cards.map(el => el.getAttribute('data-preset')),
+        providers: cards.map(el => el.getAttribute('data-provider')),
+        handles: cards.map(el => Boolean(el.querySelector('.ai-drag-handle'))),
+        spacers: cards.map(el => Boolean(el.querySelector('.ai-drag-spacer'))),
+        firstHandleLabel: cards[0] && cards[0].querySelector('.ai-drag-handle') ? cards[0].querySelector('.ai-drag-handle').getAttribute('aria-label') : '',
+        switchCount: cards.filter(el => el.querySelector('.ai-switch[role="switch"]')).length,
+        configuredSwitchStates: cards.slice(0, 3).map(el => {
+          const sw = el.querySelector('.ai-switch[role="switch"]');
+          return sw ? sw.getAttribute('aria-checked') : '';
+        }),
+      };
+    })()`);
+    assert.deepEqual(layout.providers.slice(0, 3), ['p-deepseek', 'p-openai', 'p-custom'], '已配置提供商应按持久化顺序置顶');
+    assert.deepEqual(layout.presets.slice(0, 3), ['deepseek', 'openai', 'custom'], '已配置提供商的预设顺序应与持久化顺序一致');
+    assert.deepEqual(
+      layout.presets.slice(3),
+      ['qwen', 'moonshot', 'zhipu', 'siliconflow', 'anthropic', 'gemini', 'ollama', 'custom'],
+      '未配置预设按固定顺序排在已配置之后，自定义入口固定最后',
+    );
+    assert.deepEqual(layout.handles.slice(0, 3), [true, true, true], '已配置卡片应带拖动手柄');
+    assert.equal(layout.handles.slice(3).some(Boolean), false, '未配置卡片与自定义入口不应有拖动手柄');
+    assert.deepEqual(layout.spacers.slice(0, 3), [false, false, false], '已配置卡片不应有占位符');
+    assert.equal(layout.spacers.slice(3).every(Boolean), true, '未配置卡片应保留占位符对齐');
+    assert.match(layout.firstHandleLabel, /拖动排序 DeepSeek/, '拖动手柄应有无障碍标签，实际 ' + layout.firstHandleLabel);
+    assert.equal(layout.switchCount, 10, '除自定义入口外每个卡片均带 switch（3 个已配置 + 7 个未配置预设）');
+    assert.deepEqual(layout.configuredSwitchStates, ['true', 'false', 'true'], '已配置卡片的 switch 应反映启停状态');
+
+    // 模拟拖动：把第一个已配置提供商（p-deepseek）拖到第三个（p-custom）之后。
+    const drag = await pageEval(`(() => {
+      const pane = document.querySelector('#settings-section-ai #settings-ai-pane-model');
+      const cards = Array.from(pane.querySelectorAll('.ai-provider-card[data-provider]:not([data-provider=""])'));
+      const sourceCard = cards[0];
+      const targetCard = cards[2];
+      const handle = sourceCard.querySelector('.ai-drag-handle');
+      if (!handle || !targetCard) return { ok: false };
+      const dt = new DataTransfer();
+      handle.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      const rect = targetCard.getBoundingClientRect();
+      const clientY = rect.top + rect.height - 2;
+      targetCard.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientY }));
+      const drop = targetCard.dataset.drop || '';
+      targetCard.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientY }));
+      handle.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      return { ok: true, drop, dragging: sourceCard.classList.contains('is-dragging') };
+    })()`);
+    assert.equal(drag.ok, true, '应找到拖动源与目标卡片');
+    assert.equal(drag.drop, 'after', '拖到目标卡片下半区应显示 after 插入指示');
+
+    await waitFor('拖动排序请求已发送', async () => aiStub.reorderCalls.length === 1, 5000);
+    assert.deepEqual(aiStub.reorderCalls[0], ['p-openai', 'p-custom', 'p-deepseek'], '应按拖动结果提交完整的新顺序');
+    assert.deepEqual(aiStub.providers.map(item => item.id), ['p-openai', 'p-custom', 'p-deepseek'], '新顺序应持久化到设置');
+    await waitFor('拖动后 DOM 顺序更新', async () => (await pageEval(`Array.from(document.querySelectorAll('#settings-section-ai #settings-ai-pane-model .ai-provider-card[data-provider]:not([data-provider=""])')).map(el => el.getAttribute('data-provider')).join(',')`)) === 'p-openai,p-custom,p-deepseek', 5000);
+    const afterDrag = await pageEval(`(() => {
+      const cards = Array.from(document.querySelectorAll('#settings-section-ai #settings-ai-pane-model .ai-provider-card'));
+      return {
+        providers: cards.map(el => el.getAttribute('data-provider')),
+        dropMarks: cards.filter(el => el.hasAttribute('data-drop')).length,
+        dragging: cards.filter(el => el.classList.contains('is-dragging')).length,
+      };
+    })()`);
+    assert.equal(afterDrag.dropMarks, 0, '放置完成后应清除插入指示');
+    assert.equal(afterDrag.dragging, 0, '拖动结束后应清除拖动中状态');
+
+    // 还原桩状态并切回「隐私与权限」页签，避免影响后续用例。
+    aiStub.providers = [];
+    aiStub.reorderCalls.length = 0;
+    await clickAiTab('security');
+    await waitSecurityReady();
   });
 
   await test('权限中心：切换“严格模式”立即生效并落盘，严格模式下 R1 本地操作（set_theme）也需确认且仅“拒绝/允许本次”', async () => {
