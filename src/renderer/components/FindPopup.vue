@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import type { FindPopupState } from '../api/bridge';
-import { setLanguage, t } from '../i18n';
-import { applyUiAppearance } from '../ui-appearance';
+import { t } from '../i18n';
+import { applyWindowAppearance } from '../bootstrap';
 
 const state = reactive<FindPopupState>({ query: '', activeMatchOrdinal: 0, matches: 0, dark: false });
 const panelRef = ref<HTMLElement>();
@@ -55,10 +55,8 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 window.findPopup.onState(next => {
-  setLanguage(next.language);
+  applyWindowAppearance({ dark: next.dark, language: next.language, ui: next.ui });
   Object.assign(state, next);
-  applyUiAppearance(next.ui);
-  document.documentElement.dataset.theme = next.dark ? 'dark' : 'light';
   const input = inputRef.value;
   if (input && document.activeElement !== input && input.value !== next.query) input.value = next.query;
   void nextTick(reportSize);

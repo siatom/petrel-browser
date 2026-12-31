@@ -35,6 +35,7 @@ const { canSleepTab, idleSleepTabIds, resolveSleepUrl, wakeUrl, rendererMemoryMB
 const { defaultDownloadSettings, normalizeDownloadSettings, loadDownloadSettings, saveDownloadSettings, isDirectory } = require('./download-settings');
 const { ancestors, updateBookmarks, mergeBookmarks, syncBookmarkIcons, bookmarkIconOrigins, associateBookmarkIcons, bookmarkFolderList, bookmarkFolderPath, resolveBookmarkFolder } = require('./bookmarks');
 const { bookmarkItems, openBookmarkPopup } = require('./bookmark-popup');
+const { hardenWindow, popupBootstrapUrl } = require('./popup-window');
 const { httpUrl, address } = require('./address');
 const { sendDoubao } = require('./doubao');
 const { registerInternalProtocol, updateTabLocation } = require('./internal-navigation');
@@ -119,6 +120,7 @@ let bookmarkLinkCheck = { checking: false, completed: 0, total: 0, results: [] }
 let bookmarkBarMode = 'home';
 let bookmarkPopup;
 let bookmarkPopupDrag = false;
+let popupRendererUrl;
 let bookmarkRenaming = false;
 let toolsOpen = false;
 let pageControls;
@@ -1472,7 +1474,7 @@ function showBookmarkPopup(value) {
     owner: window, items: bookmarkItems(bookmarks, id, id ? 0 : start), x, y,
     folders: value.folders.filter(folder => bookmarks.some(item => item.id === folder.id && !item.parentId)),
     bar, barItems, dragKey, folderId: id || '',
-    getUi: uiAppearanceSnapshot,
+    rendererUrl: popupRendererUrl('bookmark-popup.html'),
     getFolderItems: key => bookmarkItems(bookmarks, key, 0),
     onOpen: (url, newTab) => {
       if (!bookmarks.some(item => item.url === url)) return;
@@ -1915,7 +1917,7 @@ function openDataDialog(origin) {
     webPreferences: { sandbox: true, preload: path.join(__dirname, '../preload/shell.js') },
   });
   dataWindow = child;
-  child.setMenu(null);
+  hardenWindow(child);
   child.on('close', event => { if (clearingData) event.preventDefault(); });
   child.once('closed', () => {
     dataWindow = null;
@@ -3473,6 +3475,17 @@ app.whenReady().then(() => {
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   const devServer = !app.isPackaged && process.env.VITE_DEV_SERVER_URL;
+  // 独立窗口的地址统一附带主题、语言与界面字体参数，渲染端首帧即可正确显示。
+  const popupAppearance = () => ({
+    theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
+    language: i18n.getLanguage(),
+    ui: uiAppearanceSnapshot(),
+  });
+  popupRendererUrl = file => () => {
+    const href = devServer ? new URL('/' + file, devServer).href
+      : pathToFileURL(path.join(__dirname, '../../dist/renderer', file)).href;
+    return popupBootstrapUrl(href, popupAppearance());
+  };
   addressSuggestions = createAddressSuggestions({
     owner: window,
     getHistory: () => browsingHistory,
@@ -3481,8 +3494,7 @@ app.whenReady().then(() => {
     resolveAddress: address,
     navigate: url => navigate(tabs.get(active), url),
     getUi: uiAppearanceSnapshot,
-    rendererUrl: devServer ? new URL('/address-suggestions.html', devServer).href
-      : pathToFileURL(path.join(__dirname, '../../dist/renderer/address-suggestions.html')).href,
+    rendererUrl: popupRendererUrl('address-suggestions.html'),
   });
   pageControls = createPageControls({
     window,
@@ -3501,8 +3513,7 @@ app.whenReady().then(() => {
   });
   toolsMenu = createToolsMenu({
     owner: window,
-    rendererUrl: devServer ? new URL('/tools-menu.html', devServer).href
-      : pathToFileURL(path.join(__dirname, '../../dist/renderer/tools-menu.html')).href,
+    rendererUrl: popupRendererUrl('tools-menu.html'),
     getState: () => ({
       ...pageControls.state(),
       canFind: Boolean(!panel && tabs.get(active) && !tabs.get(active).home && !tabs.get(active).error),
@@ -3530,8 +3541,7 @@ app.whenReady().then(() => {
   });
   siteControls = createSiteControls({
     owner: window,
-    rendererUrl: devServer ? new URL('/site-controls.html', devServer).href
-      : pathToFileURL(path.join(__dirname, '../../dist/renderer/site-controls.html')).href,
+    rendererUrl: popupRendererUrl('site-controls.html'),
     getState: () => {
       const origin = currentSite();
       const dark = nativeTheme.shouldUseDarkColors;
@@ -3553,28 +3563,21 @@ app.whenReady().then(() => {
   });
   adblockPopup = createAdblockPopup({
     owner: window,
-    rendererUrl: devServer ? new URL('/adblock-popup.html', devServer).href
-      : pathToFileURL(path.join(__dirname, '../../dist/renderer/adblock-popup.html')).href,
+    rendererUrl: popupRendererUrl('adblock-popup.html'),
     getState: adblockPopupState,
   });
   findPopup = createFindPopup({
     owner: window,
-    rendererUrl: devServer ? new URL('/find-popup.html', devServer).href
-      : pathToFileURL(path.join(__dirname, '../../dist/renderer/find-popup.html')).href,
+    rendererUrl: popupRendererUrl('find-popup.html'),
     getState: findPopupState,
     getTop: findPopupTop,
     onFind: value => findInTab(value?.query, value?.forward !== false, value?.next === true),
     onClose: () => closeFind(),
     handleInput: shortcuts,
   });
-  const fullscreenExitUrl = devServer ? new URL('/fullscreen-exit.html', devServer) : pathToFileURL(path.join(__dirname, '../../dist/renderer/fullscreen-exit.html'));
   fullscreenExit = createFullscreenExit({
     owner: window,
-    rendererUrl: () => {
-      const url = new URL(fullscreenExitUrl.href);
-      url.searchParams.set('language', i18n.getLanguage());
-      return url.href;
-    },
+    rendererUrl: popupRendererUrl('fullscreen-exit.html'),
   });
   nativeTheme.on('updated', applyTheme);
   window.webContents.on('will-navigate', event => event.preventDefault());

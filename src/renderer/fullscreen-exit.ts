@@ -1,7 +1,7 @@
 import { createApp } from 'vue';
 import FullscreenExit from './components/FullscreenExit.vue';
 import './styles/base.css';
-import { setLanguage } from './i18n';
+import { applyQueryBootstrap } from './bootstrap';
 
-setLanguage(new URLSearchParams(location.search).get('language'));
+applyQueryBootstrap();
 createApp(FullscreenExit).mount('#app');

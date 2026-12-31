@@ -1,5 +1,5 @@
-const path = require('node:path');
-const { BrowserWindow, ipcMain } = require('electron');
+const { ipcMain } = require('electron');
+const { createPopupWindow, isTrustedPopupEvent } = require('./popup-window');
 
 const width = 54;
 const height = 54;
@@ -10,8 +10,7 @@ function createFullscreenExit({ owner, rendererUrl }) {
 
   const resolveUrl = () => (typeof rendererUrl === 'function' ? rendererUrl() : rendererUrl);
 
-  const trusted = event => popup && !popup.isDestroyed() &&
-    event.sender === popup.webContents && event.senderFrame === popup.webContents.mainFrame;
+  const trusted = event => isTrustedPopupEvent(popup, event);
 
   function handle(event, action) {
     if (!trusted(event) || action !== 'exit' || owner.isDestroyed()) return;
@@ -20,14 +19,7 @@ function createFullscreenExit({ owner, rendererUrl }) {
 
   function ensurePopup() {
     if (popup && !popup.isDestroyed()) return;
-    popup = new BrowserWindow({
-      parent: owner, show: false, frame: false, transparent: true, backgroundColor: '#00000000',
-      focusable: false, skipTaskbar: true, resizable: false, movable: false, hasShadow: false,
-      webPreferences: { sandbox: true, preload: path.join(__dirname, '../preload/fullscreen-exit.js') },
-    });
-    popup.setMenu(null);
-    popup.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    popup.webContents.on('will-navigate', event => event.preventDefault());
+    popup = createPopupWindow({ owner, preload: 'fullscreen-exit.js', focusable: false });
     popup.on('closed', () => {
       popup = undefined;
       bounds = undefined;

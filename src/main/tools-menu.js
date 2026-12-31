@@ -1,5 +1,5 @@
-const path = require('node:path');
-const { BrowserWindow, ipcMain } = require('electron');
+const { ipcMain } = require('electron');
+const { createPopupWindow, isTrustedPopupEvent } = require('./popup-window');
 
 const menuWidth = 300;
 const margin = 12;
@@ -11,8 +11,7 @@ function createToolsMenu({ owner, rendererUrl, getState, onAction, onOpenChange 
   let menuHeight = 0;
   let anchor = { x: 0, y: 0 };
 
-  const trusted = event => popup && !popup.isDestroyed() &&
-    event.sender === popup.webContents && event.senderFrame === popup.webContents.mainFrame;
+  const trusted = event => isTrustedPopupEvent(popup, event);
 
   function update() {
     if (!popup || popup.isDestroyed() || !ready || !open) return;
@@ -49,15 +48,7 @@ function createToolsMenu({ owner, rendererUrl, getState, onAction, onOpenChange 
   function ensurePopup() {
     if (popup && !popup.isDestroyed()) return;
     ready = false;
-    popup = new BrowserWindow({
-      parent: owner, show: false, frame: false, transparent: true, backgroundColor: '#00000000',
-      resizable: false, movable: false, minimizable: false, maximizable: false,
-      skipTaskbar: true, hasShadow: false,
-      webPreferences: { sandbox: true, preload: path.join(__dirname, '../preload/tools-menu.js') },
-    });
-    popup.setMenu(null);
-    popup.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    popup.webContents.on('will-navigate', event => event.preventDefault());
+    popup = createPopupWindow({ owner, preload: 'tools-menu.js' });
     popup.on('blur', () => close(false));
     popup.on('closed', () => {
       ready = false;
@@ -67,7 +58,8 @@ function createToolsMenu({ owner, rendererUrl, getState, onAction, onOpenChange 
         onOpenChange(false);
       }
     });
-    popup.loadURL(rendererUrl).catch(() => close(false));
+    const href = typeof rendererUrl === 'function' ? rendererUrl() : rendererUrl;
+    popup.loadURL(href).catch(() => close(false));
   }
 
   function handle(event, action, value) {

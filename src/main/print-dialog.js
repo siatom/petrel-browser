@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { BrowserWindow, app, dialog, ipcMain } = require('electron');
+const { hardenWindow } = require('./popup-window');
 
 const duplexModes = new Set(['simplex', 'longEdge', 'shortEdge']);
 
@@ -183,7 +184,7 @@ function createPrintDialog({ owner, icon, rendererUrl, t }) {
       webPreferences: { sandbox: true, preload: path.join(__dirname, '../preload/shell.js') },
     });
     win = child;
-    child.setMenu(null);
+    hardenWindow(child);
     child.once('ready-to-show', () => {
       if (!child.isDestroyed()) child.show();
     });

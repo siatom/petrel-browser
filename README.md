@@ -137,6 +137,7 @@ pnpm start
 
 ```bash
 pnpm typecheck
+pnpm test
 pnpm build
 ```
 

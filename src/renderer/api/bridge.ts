@@ -369,6 +369,46 @@ export interface AddressSuggestionState {
   ui?: UiAppearance;
 }
 
+export interface BookmarkPopupRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export interface BookmarkPopupItem {
+  key: string;
+  title: string;
+  url?: string;
+  favicon?: string;
+  children?: BookmarkPopupItem[];
+}
+
+export interface BookmarkPopupFolder {
+  id: string;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export interface BookmarkPopupBarItem {
+  key: string;
+  left: number;
+  right: number;
+}
+
+export interface BookmarkPopupPayload {
+  items: BookmarkPopupItem[];
+  x: number;
+  y: number;
+  folders?: BookmarkPopupFolder[];
+  bar?: BookmarkPopupRect | null;
+  barItems?: BookmarkPopupBarItem[];
+  dragKey?: string;
+  folderId?: string;
+}
+
 export interface PrintPrinter {
   name: string;
   displayName: string;
@@ -531,6 +571,13 @@ declare global {
     findPopup: {
       onState(callback: (state: FindPopupState) => void): void;
       onFocus(callback: () => void): void;
+      act(action: string, value?: unknown): void;
+    };
+    bookmarkPopup: {
+      onItems(callback: (payload: BookmarkPopupPayload) => void): void;
+      onRename(callback: (key: string) => void): void;
+      onRenamed(callback: (value: { key: string; title: string }) => void): void;
+      onRemoved(callback: (key: string) => void): void;
       act(action: string, value?: unknown): void;
     };
   }

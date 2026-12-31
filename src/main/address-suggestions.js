@@ -1,6 +1,6 @@
-const path = require('node:path');
-const { BrowserWindow, ipcMain, nativeTheme } = require('electron');
+const { ipcMain, nativeTheme } = require('electron');
 const { t, getLanguage } = require('./i18n');
+const { createPopupWindow, isTrustedPopupEvent } = require('./popup-window');
 
 function matchAddressSuggestions({ query, history, bookmarks, internalPages, resolveAddress }) {
   const term = query.trim().toLocaleLowerCase();
@@ -38,7 +38,7 @@ function createAddressSuggestions({ owner, getHistory, getBookmarks, internalPag
   let snapshot;
 
   const trusted = event => !owner.isDestroyed() && event.sender === owner.webContents && event.senderFrame === owner.webContents.mainFrame;
-  const trustedPopup = event => popup && !popup.isDestroyed() && event.sender === popup.webContents && event.senderFrame === popup.webContents.mainFrame;
+  const trustedPopup = event => isTrustedPopupEvent(popup, event);
 
   function close(reason) {
     const wasOpen = Boolean(snapshot);
@@ -56,15 +56,10 @@ function createAddressSuggestions({ owner, getHistory, getBookmarks, internalPag
   function ensurePopup() {
     if (popup && !popup.isDestroyed()) return;
     ready = false;
-    popup = new BrowserWindow({
-      parent: owner, show: false, frame: false, transparent: true, backgroundColor: '#00000000',
-      focusable: false, skipTaskbar: true, resizable: false, movable: false, hasShadow: false,
-      webPreferences: { sandbox: true, preload: path.join(__dirname, '../preload/address-suggestions.js') },
-    });
-    popup.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    popup.webContents.on('will-navigate', event => event.preventDefault());
+    popup = createPopupWindow({ owner, preload: 'address-suggestions.js', focusable: false });
     popup.on('closed', () => { ready = false; popup = undefined; close('dismiss'); });
-    popup.loadURL(rendererUrl).catch(() => close('dismiss'));
+    const href = typeof rendererUrl === 'function' ? rendererUrl() : rendererUrl;
+    popup.loadURL(href).catch(() => close('dismiss'));
   }
 
   function suggest(event, value) {

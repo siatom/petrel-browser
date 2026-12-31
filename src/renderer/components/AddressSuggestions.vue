@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, watch } from 'vue';
 import type { AddressSuggestion, AddressSuggestionState } from '../api/bridge';
-import { setLanguage, t } from '../i18n';
-import { applyUiAppearance } from '../ui-appearance';
+import { t } from '../i18n';
+import { applyWindowAppearance } from '../bootstrap';
 
 const state = reactive<AddressSuggestionState>({ query: '', rows: [], selected: -1, dark: false });
 const labels = computed<Record<string, string>>(() => ({
@@ -15,10 +15,8 @@ function choose(index: number): void {
 }
 
 window.addressSuggestions.onState(next => {
-  setLanguage(next.language);
+  applyWindowAppearance({ dark: next.dark, language: next.language, ui: next.ui });
   Object.assign(state, next);
-  applyUiAppearance(next.ui);
-  document.documentElement.dataset.theme = next.dark ? 'dark' : 'light';
 });
 
 function parts(text: string): { text: string; match: boolean }[] {

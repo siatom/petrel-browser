@@ -27,6 +27,7 @@ export default defineConfig({
     adblockPopup: fileURLToPath(new URL('./src/renderer/adblock-popup.html', import.meta.url)),
     findPopup: fileURLToPath(new URL('./src/renderer/find-popup.html', import.meta.url)),
     fullscreenExit: fileURLToPath(new URL('./src/renderer/fullscreen-exit.html', import.meta.url)),
+    bookmarkPopup: fileURLToPath(new URL('./src/renderer/bookmark-popup.html', import.meta.url)),
   },
   plugins: [vue(), devCsp()],
   server: { port: 5173, strictPort: true },

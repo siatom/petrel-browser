@@ -1,16 +1,5 @@
-const path = require('node:path');
-const { BrowserWindow, ipcMain } = require('electron');
-const { t, getLanguage } = require('./i18n');
-
-function popupLabels() {
-  return {
-    language: getLanguage(),
-    title: t('bookmark.menu.title'),
-    menu: t('bookmark.menu.label'),
-    emptyFolder: t('bookmark.menu.emptyFolder'),
-    name: t('bookmark.inline.name'),
-  };
-}
+const { ipcMain } = require('electron');
+const { createPopupWindow, isTrustedPopupEvent } = require('./popup-window');
 
 function bookmarkItems(bookmarks, parentId, start) {
   const children = new Map();
@@ -25,14 +14,10 @@ function bookmarkItems(bookmarks, parentId, start) {
   return build(parentId).slice(start);
 }
 
-function openBookmarkPopup({ owner, items, x, y, folders, bar, barItems, getFolderItems, onOpen, onContext, onDrop, onRename, isRootTarget, dragKey, folderId, getUi }) {
+function openBookmarkPopup({ owner, rendererUrl, items, x, y, folders, bar, barItems, getFolderItems, onOpen, onContext, onDrop, onRename, isRootTarget, dragKey, folderId }) {
   let rootFolderId = typeof folderId === 'string' ? folderId : '';
-  const popup = new BrowserWindow({
-    ...owner.getContentBounds(), parent: owner, frame: false, transparent: true,
-    backgroundColor: '#00000000', hasShadow: false,
-    resizable: false, movable: false, skipTaskbar: true, show: false,
-    webPreferences: { sandbox: true, preload: path.join(__dirname, '../preload/bookmark-popup.js') },
-  });
+  // 弹层铺满宿主内容区，便于接收书签栏区域的拖拽与悬停事件。
+  const popup = createPopupWindow({ owner, preload: 'bookmark-popup.js', ...owner.getContentBounds() });
   const keys = new Map();
   const collect = entries => {
     for (const item of entries) {
@@ -58,8 +43,8 @@ function openBookmarkPopup({ owner, items, x, y, folders, bar, barItems, getFold
   let contextOpen = false;
   const close = () => { if (!popup.isDestroyed()) popup.close(); };
   const action = (event, command, value) => {
-    if (popup.isDestroyed() || event.sender !== popup.webContents || event.senderFrame !== popup.webContents.mainFrame) return;
-    if (command === 'ready') { event.sender.send('bookmark-popup:items', { items, x, y, folders, bar, barItems, dragKey, folderId: rootFolderId, labels: popupLabels(), ui: typeof getUi === 'function' ? getUi() : null }); return; }
+    if (!isTrustedPopupEvent(popup, event)) return;
+    if (command === 'ready') { event.sender.send('bookmark-popup:items', { items, x, y, folders, bar, barItems, dragKey, folderId: rootFolderId }); return; }
     if (command === 'switch' && !contextOpen) {
       const folder = folders.find(entry => entry.id === value);
       if (!folder) return;
@@ -67,7 +52,7 @@ function openBookmarkPopup({ owner, items, x, y, folders, bar, barItems, getFold
       rootFolderId = folder.id;
       keys.clear();
       collect(items);
-      event.sender.send('bookmark-popup:items', { items, x: folder.left, y: folder.bottom, folderId: rootFolderId, labels: popupLabels(), ui: typeof getUi === 'function' ? getUi() : null });
+      event.sender.send('bookmark-popup:items', { items, x: folder.left, y: folder.bottom, folderId: rootFolderId });
       return;
     }
     if (command === 'close') { close(); return; }
@@ -118,8 +103,6 @@ function openBookmarkPopup({ owner, items, x, y, folders, bar, barItems, getFold
     }
   };
   ipcMain.on('bookmark-popup:action', action);
-  popup.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  popup.webContents.on('will-navigate', event => event.preventDefault());
   popup.once('ready-to-show', () => {
     if (popup.isDestroyed()) return;
     if (dragKey) { popup.showInactive(); return; }
@@ -132,7 +115,8 @@ function openBookmarkPopup({ owner, items, x, y, folders, bar, barItems, getFold
     ipcMain.off('bookmark-popup:action', action);
     for (const event of ['move', 'resize', 'closed']) owner.off(event, close);
   });
-  popup.loadFile(path.join(__dirname, '../renderer/bookmark-popup/bookmark-popup.html')).catch(close);
+  const href = typeof rendererUrl === 'function' ? rendererUrl() : rendererUrl;
+  popup.loadURL(href).catch(close);
   return popup;
 }
 

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import type { AdblockPopupState } from '../api/bridge';
-import { setLanguage, t } from '../i18n';
-import { applyUiAppearance } from '../ui-appearance';
+import { t } from '../i18n';
+import { applyWindowAppearance } from '../bootstrap';
 
 const state = reactive<AdblockPopupState>({ host: '', url: '', count: 0, domainCount: 0, items: [], rulesLabel: '', dark: false });
 const panelRef = ref<HTMLElement>();
@@ -26,10 +26,8 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 window.adblockPopup.onState(next => {
-  setLanguage(next.language);
+  applyWindowAppearance({ dark: next.dark, language: next.language, ui: next.ui });
   Object.assign(state, next);
-  applyUiAppearance(next.ui);
-  document.documentElement.dataset.theme = next.dark ? 'dark' : 'light';
   void nextTick(() => {
     reportSize();
     if (!focused) {

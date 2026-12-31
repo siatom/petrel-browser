@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import type { SiteControlsState } from '../api/bridge';
-import { setLanguage, t } from '../i18n';
-import { applyUiAppearance } from '../ui-appearance';
+import { t } from '../i18n';
+import { applyWindowAppearance } from '../bootstrap';
 
 const state = reactive<SiteControlsState>({ origin: '', host: '', secure: true, dark: false });
 const panelRef = ref<HTMLElement>();
@@ -47,10 +47,8 @@ watch(() => state.origin, origin => {
 });
 
 window.siteControls.onState(next => {
-  setLanguage(next.language);
+  applyWindowAppearance({ dark: next.dark, language: next.language, ui: next.ui });
   Object.assign(state, next);
-  applyUiAppearance(next.ui);
-  document.documentElement.dataset.theme = next.dark ? 'dark' : 'light';
   void nextTick(() => {
     reportSize();
     if (!focused) {

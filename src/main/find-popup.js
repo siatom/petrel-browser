@@ -1,5 +1,5 @@
-const path = require('node:path');
-const { BrowserWindow, ipcMain } = require('electron');
+const { ipcMain } = require('electron');
+const { createPopupWindow, isTrustedPopupEvent } = require('./popup-window');
 
 const panelWidth = 320;
 const margin = 12;
@@ -13,8 +13,7 @@ function createFindPopup({ owner, rendererUrl, getState, getTop, onFind, onClose
   let pendingFocus = false;
   let lastStateKey = '';
 
-  const trusted = event => popup && !popup.isDestroyed() &&
-    event.sender === popup.webContents && event.senderFrame === popup.webContents.mainFrame;
+  const trusted = event => isTrustedPopupEvent(popup, event);
 
   function sendState() {
     if (!popup || popup.isDestroyed() || !ready || !open) return;
@@ -85,15 +84,7 @@ function createFindPopup({ owner, rendererUrl, getState, getTop, onFind, onClose
     if (popup && !popup.isDestroyed()) return;
     ready = false;
     lastStateKey = '';
-    popup = new BrowserWindow({
-      parent: owner, show: false, frame: false, transparent: true, backgroundColor: '#00000000',
-      resizable: false, movable: false, minimizable: false, maximizable: false,
-      skipTaskbar: true, hasShadow: false,
-      webPreferences: { sandbox: true, preload: path.join(__dirname, '../preload/find.js') },
-    });
-    popup.setMenu(null);
-    popup.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    popup.webContents.on('will-navigate', event => event.preventDefault());
+    popup = createPopupWindow({ owner, preload: 'find.js' });
     if (handleInput) popup.webContents.on('before-input-event', handleInput);
     popup.on('closed', () => {
       ready = false;
@@ -105,7 +96,8 @@ function createFindPopup({ owner, rendererUrl, getState, getTop, onFind, onClose
         onClose();
       }
     });
-    popup.loadURL(rendererUrl).catch(() => {
+    const href = typeof rendererUrl === 'function' ? rendererUrl() : rendererUrl;
+    popup.loadURL(href).catch(() => {
       if (open) onClose();
     });
   }

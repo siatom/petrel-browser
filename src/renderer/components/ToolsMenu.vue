@@ -4,8 +4,8 @@ import type { ThemeMode, ToolsMenuState } from '../api/bridge';
 import iconsAtlas from '../../../assets/menu/icons.png';
 import bookmarkIconsAtlas from '../../../assets/menu/bookmarks.png';
 import { isMac, shortcutLabel } from '../utils/platform';
-import { setLanguage, t } from '../i18n';
-import { applyUiAppearance } from '../ui-appearance';
+import { t } from '../i18n';
+import { applyWindowAppearance } from '../bootstrap';
 
 interface MenuEntry {
   id: string;
@@ -98,10 +98,8 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 window.toolsMenu.onState(next => {
-  setLanguage(next.language);
+  applyWindowAppearance({ dark: next.dark, language: next.language, ui: next.ui });
   Object.assign(state, next);
-  applyUiAppearance(next.ui);
-  document.documentElement.dataset.theme = next.dark ? 'dark' : 'light';
   void nextTick(reportSize);
 });
 
