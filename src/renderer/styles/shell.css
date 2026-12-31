@@ -140,6 +140,7 @@
 .settings-nav-item span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settings-content { min-width: 0; }
 .settings-section .settings-card:last-child { margin-bottom: 0; }
+.settings-subheading { margin: 30px 0 14px; font-size: calc(16px * var(--ui-font-scale, 1)); font-weight: 600; color: var(--text); }
 @media (max-width: 760px) {
   #settings-panel .settings-shell { width: calc(100% - 32px); }
   .settings-layout { grid-template-columns: 1fr; gap: 14px; }

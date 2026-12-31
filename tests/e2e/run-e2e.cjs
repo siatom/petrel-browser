@@ -439,7 +439,8 @@ async function resetConversation() {
 // 权限中心（SettingsPanel → AgentSecuritySettings）交互辅助
 // ---------------------------------------------------------------------------
 
-const SECTION = '#settings-section-agentSecurity';
+// 「AI 权限与隐私」已并入设置「AI」分类（不再有独立导航项），区域定位到 AI 分区内的 AgentSecuritySettings 根节点。
+const SECTION = '#settings-section-ai .agent-security';
 
 async function openAgentSecurityPanel() {
   // 真实应用里由主进程 togglePanel('settings') → publish({ panel: 'settings' })；这里直接推送等价状态。
@@ -449,12 +450,12 @@ async function openAgentSecurityPanel() {
     return Boolean(panel) && !panel.hidden;
   })()`)) === true, 10000);
   const clicked = await pageEval(`(() => {
-    const item = document.querySelector('.settings-nav-item[data-category="agentSecurity"]');
+    const item = document.querySelector('.settings-nav-item[data-category="ai"]');
     if (!item) return false;
     item.click();
     return true;
   })()`);
-  assert.equal(clicked, true, '应找到“AI 权限与隐私”导航项');
+  assert.equal(clicked, true, '应找到“AI”导航项');
   await waitFor('权限中心加载完成', async () => (await pageEval(`(() => {
     const root = document.querySelector('${SECTION}');
     if (!root) return false;
@@ -831,9 +832,26 @@ async function runTests() {
   // 三、权限中心设置生效
   // -------------------------------------------------------------------------
 
-  await test('权限中心：打开设置“AI 权限与隐私”分区，展示策略模式/运行模式/敏感数据类别/站点规则/审计日志/任务 Token 预算/性能开关/恢复默认', async () => {
+  await test('权限中心：并入设置“AI”分类，与模型配置同页展示策略模式/运行模式/敏感数据类别/站点规则/审计日志/任务 Token 预算/性能开关/恢复默认', async () => {
     await openAgentSecurityPanel();
     assert.ok((await pageEval(`(() => { const el = document.querySelector('${SECTION}'); return Boolean(el) && getComputedStyle(el).display !== 'none'; })()`)) === true, '权限分区应可见');
+    // 合并后不再有独立的“AI 权限与隐私”导航项；AI 分类下同时展示模型配置与权限中心，并有分组标题。
+    const nav = await pageEval(`Array.from(document.querySelectorAll('.settings-nav-item')).map(el => ({ category: el.getAttribute('data-category'), text: el.textContent.trim() }))`);
+    assert.equal(nav.some(item => item.category === 'agentSecurity' || item.text === 'AI 权限与隐私'), false, '不应再有独立的“AI 权限与隐私”导航项');
+    assert.equal(nav.some(item => item.category === 'ai'), true, '应保留 AI 导航项');
+    const merged = await pageEval(`(() => {
+      const section = document.querySelector('#settings-section-ai');
+      if (!section) return null;
+      return {
+        hasAiSettings: Boolean(section.querySelector('.ai-settings')),
+        subheading: Array.from(section.querySelectorAll('.settings-subheading')).map(el => el.textContent.trim()),
+        hasSecurity: Boolean(section.querySelector('.agent-security')),
+      };
+    })()`);
+    assert.ok(merged, '应找到 AI 分类分区');
+    assert.equal(merged.hasAiSettings, true, 'AI 分类应仍展示模型配置');
+    assert.equal(merged.hasSecurity, true, 'AI 分类应包含 AI 权限与隐私');
+    assert.deepEqual(merged.subheading, ['AI 权限与隐私'], 'AI 分类内应有“AI 权限与隐私”分组标题');
 
     const headings = await pageEval(`Array.from(document.querySelectorAll('${SECTION} .settings-card h2')).map(el => el.textContent.trim())`);
     assert.deepEqual(headings, ['策略模式', '运行模式', '敏感数据类别', '站点规则', '审计日志', '任务 Token 预算', '性能开关', '恢复默认']);

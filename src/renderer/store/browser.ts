@@ -62,7 +62,7 @@ export const state = reactive<BrowserState>({
 
 export const downloads = reactive<{ rows: DownloadRow[] }>({ rows: [] });
 
-export type SettingsSection = 'appearance' | 'font' | 'security' | 'performance' | 'ai' | 'agentSecurity' | 'translation' | 'engines' | 'adblock' | 'downloads' | 'defaultBrowser' | 'about';
+export type SettingsSection = 'appearance' | 'font' | 'security' | 'performance' | 'ai' | 'translation' | 'engines' | 'adblock' | 'downloads' | 'defaultBrowser' | 'about';
 export const settingsView = reactive<{ section: SettingsSection }>({ section: 'appearance' });
 
 export function openSettings(section: SettingsSection = 'appearance'): void {
