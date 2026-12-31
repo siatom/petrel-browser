@@ -966,13 +966,13 @@ async function exchangeBookmarks(action) {
 
 function toggleBookmark(tab) {
   const page = tab?.view?.webContents;
-  const url = tab && !tab.panel && !tab.error && httpUrl(page.getURL());
+  const url = tab && !tab.panel ? httpUrl(tab.error || page?.getURL()) : null;
   if (!url) return;
   const existing = bookmarks.some(item => item.url === url);
   if (existing) saveBookmarks(bookmarks.filter(item => item.url !== url));
   else {
     const favicon = tab.favicon;
-    saveBookmarks([{ url, title: page.getTitle() || url, ...(favicon && { favicon }) }, ...bookmarks]);
+    saveBookmarks([{ url, title: page?.getTitle() || url, ...(favicon && { favicon }) }, ...bookmarks]);
   }
 }
 

@@ -20,7 +20,7 @@ const agentTitle = computed(() => t('toolbar.agentTitle', { shortcut: shortcutLa
 const ongoing = computed(() => downloads.rows.filter(row => row.state === 'active' || row.state === 'paused').length);
 const toolsLabel = computed(() => ongoing.value ? t('toolbar.toolsLabelOngoing', { count: ongoing.value }) : t('toolbar.toolsLabel'));
 const bookmarked = computed(() => state.bookmarks.some(item => item.url === url.value));
-const bookmarkDisabled = computed(() => Boolean(tab.value?.error) || !/^https?:\/\//i.test(url.value));
+const bookmarkDisabled = computed(() => !/^https?:\/\//i.test(url.value));
 const bookmarkVisible = computed(() => !bookmarkDisabled.value && !tab.value?.home);
 const bookmarkLabel = computed(() => bookmarked.value ? t('toolbar.bookmarkRemove') : t('toolbar.bookmarkAdd'));
 const bookmarkTitle = computed(() => bookmarkLabel.value + ' (' + shortcutLabel('Ctrl+D') + ')');
