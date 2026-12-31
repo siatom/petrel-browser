@@ -38,8 +38,8 @@
 [data-palette="5"] { --accent: #82909e; --tint: rgba(125,139,155,.13); }
 .translation-footer { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
 .translation-footer p, #translation-status { font-size: 12px; color: var(--muted); line-height: 1.8; margin: 0; }
-#translation-save, #ai-save { flex: none; padding: 11px 22px; border-radius: 7px; background: var(--primary); color: white; font-size: 13px; }
-#translation-save:not(:disabled):hover, #ai-save:not(:disabled):hover { background: var(--primary-hover); }
+#translation-save { flex: none; padding: 11px 22px; border-radius: 7px; background: var(--primary); color: white; font-size: 13px; }
+#translation-save:not(:disabled):hover { background: var(--primary-hover); }
 .ai-card-heading { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
 .ai-card-heading p { margin: 5px 0 0; color: var(--muted); font-size: 12px; }
 .ai-symbol { display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--line); border-radius: 10px; color: var(--green); background: var(--subtle); }
