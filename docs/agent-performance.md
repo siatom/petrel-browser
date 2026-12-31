@@ -278,12 +278,12 @@ node tests/perf/gate-selftest.cjs                         # 同上（独立脚�
 node tests/agent-runtime-mode.test.cjs                    # 降级模块单测
 ```
 
-接线状态（**待后续集成波次**，本波次按约束未改主链路文件）：
-
-- `src/main/index.js`：创建 `createDegradeController({ now, onEvent })`，把 `powerMonitor` 的低电量/后台节流/高负载状态映射为 `setPowerState`；用 `createLagSampler({ intervalMs, resolutionMs }).start(p95 => controller.sample(p95))` 或复用现有性能 monitor 注入样本（仅在侧栏打开/有活动任务时启动，关闭即 `stop()`/`dispose()`）；把 `controller.snapshot()` 传给侧栏显示降级标识（`state` / `reason` / `level` / `hardRulesIntact`）。
-- 采集层/Provider/快照层/artifact store：用 `applyDegradeToContextOptions(现有配置, snapshot)` 的结果设置 `eventBus` 的 `maxEntries`/`maxBytes`、`snapshotCache` 标签数、artifact 会话上限、`autoCollect`、`diffHistory`、`screenshotPrefetch`。
-- 手动“性能优先”开关（S13 设置页）调用 `setPreferPerformance(true|false)`；`snapshot()` 可直接作为侧栏/设置页数据源。
-- 本波次未修改 `package.json`，建议后续增加 `test:perf` / `test:perf:electron` 两个脚本入口。
+接线状态（宿主接线已随 `wt-host` 合入，main `7484708` 起）：
+- `src/main/index.js`：`ensureDegrade()` 创建 `createDegradeController({ thresholds, onEvent })`（阈值来自 S13 策略 `performance.degradeThresholds`，变更时重建控制器），`powerMonitor` 的低电量/后台节流映射为 `setPowerState`，事件循环延迟由 `createLagSampler` 采样；侧栏打开时才挂载信号与采样，关闭即卸载（`deactivateAgentHost()`）。
+- 降级效果落点：`handleDegradeChange()` → `syncCollectors()`，降级时 `providerRegistry.stopAll()`（暂停常驻采集）；`agentBrowser.autoContext()` 通过 `applyDegradeToContextOptions({}, degradeSnapshot())` 判定关闭 A2 快照自动注入（`diffHistory`/`autoCollect` 为 false 时 `snapshot=null`）。
+- 手动“性能优先”开关（S13 设置页）调用 `setPreferPerformance(true|false)`；`snapshot()` 经 `mergeDegradeState` 合并进 `agent:state` 供侧栏显示降级标识。
+- **已知限制（降级缓冲缩短未逐模块接线）**：`applyDegradeToContextOptions` 的 `bufferFactor`/容量缩减当前只作用于 `autoContext()` 的注入判定；事件环形缓冲（`context/events.js`）、artifact 外置层（`agent-artifacts.js`）与各 collector 的容量上限仍由其内部 `PERF_BUDGET` 常量静态约束（正常状态同样不越限），不会随降级动态减半。安全性（闸门/脱敏/确认）与 Token 预算硬规则不受降级影响。
+- `package.json` 已提供 `test:perf`（`node tests/perf/gate.cjs`）。
 
 ## 10.2 预算与门禁指标表（key / 上限 / 基线指标 / 门禁方式 / 采集方式）
 
