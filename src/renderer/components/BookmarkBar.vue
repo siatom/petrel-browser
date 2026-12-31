@@ -4,6 +4,7 @@ import { act, onBookmarkCommand, onResize, state } from '../store/browser';
 import { bookmarkKey } from '../store/bookmarks';
 import type { BookmarkItem } from '../api/bridge';
 import {
+  bookmarkDragOpenDelay,
   clearBookmarkDrop,
   onBookmarkDragLeave,
   onBookmarkDragOver,
@@ -86,7 +87,7 @@ function onShortcutDragOver(event: DragEvent, item: BookmarkItem): void {
     if (!dragKey) return;
     openedFolderKey = key;
     showFolderMenu(element, { id: item.id, dragKey });
-  }, 400);
+  }, bookmarkDragOpenDelay);
 }
 
 function onShortcutDragLeave(event: DragEvent): void {

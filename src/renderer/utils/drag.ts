@@ -2,6 +2,8 @@ import { act } from '../store/browser';
 import type { BookmarkItem } from '../api/bridge';
 
 export const bookmarkDragType = 'application/x-petrel-bookmark';
+// 拖动书签悬停在文件夹上后展开菜单的延时，书签栏与文件夹弹层共用。
+export const bookmarkDragOpenDelay = 100;
 
 export function onBookmarkDragStart(event: DragEvent, key: string): void {
   event.dataTransfer?.setData(bookmarkDragType, key);

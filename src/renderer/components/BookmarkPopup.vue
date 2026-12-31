@@ -8,6 +8,7 @@ import type {
   BookmarkPopupRect,
 } from '../api/bridge';
 import { t } from '../i18n';
+import { bookmarkDragOpenDelay } from '../utils/drag';
 import folderIcon from '../../../assets/icons/default-folder.svg';
 import bookmarkIcon from '../../../assets/icons/default-bookmark.svg';
 
@@ -72,7 +73,7 @@ function scheduleDragOpen(key: string, open: () => void): void {
     dragOpenTimer = undefined;
     dragOpenKey = '';
     open();
-  }, 400);
+  }, bookmarkDragOpenDelay);
 }
 
 function isBookmarkDrag(event: DragEvent): boolean {
@@ -396,6 +397,7 @@ function onBarDragOver(event: DragEvent): void {
   if (!isBookmarkDrag(event)) return;
   event.preventDefault();
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  clearFolderPanel();
   barIndicatorX.value = barDropPosition(event.clientX).x;
 }
 
@@ -422,21 +424,36 @@ function onBarClick(): void {
   if (!draggingKey) act('close');
 }
 
+function switchFolder(folderId: string): void {
+  cancelDragOpen();
+  activeFolder = folderId;
+  act('switch', folderId);
+}
+
+// 拖动离开文件夹后收起当前菜单，保留书签栏投放层以继续接收拖动。
+function clearFolderPanel(): void {
+  if (!panels.value.length && !activeFolder) return;
+  cancelDragOpen();
+  activeFolder = '';
+  trimPanels(0);
+}
+
 function onFolderEnter(folder: BookmarkPopupFolder): void {
   if (renamingKey.value || draggingKey || externalDragKey || activeFolder === folder.id) return;
-  activeFolder = folder.id;
-  act('switch', folder.id);
+  switchFolder(folder.id);
 }
 
 function onFolderClick(): void {
   if (!draggingKey && !externalDragKey) act('close');
 }
 
-function onFolderDragOver(event: DragEvent): void {
+function onFolderDragOver(event: DragEvent, folder: BookmarkPopupFolder): void {
   if (!isBookmarkDrag(event)) return;
   event.preventDefault();
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
   barIndicatorX.value = null;
+  if (renamingKey.value || activeFolder === folder.id) return;
+  switchFolder(folder.id);
 }
 
 function onFolderDrop(event: DragEvent, folder: BookmarkPopupFolder): void {
@@ -481,6 +498,13 @@ function onRenameKeydown(event: KeyboardEvent): void {
 
 function onDocumentClick(event: MouseEvent): void {
   if (event.target === document.body || event.target === document.documentElement) act('close');
+}
+
+function onDocumentDragOver(event: DragEvent): void {
+  if (!isBookmarkDrag(event)) return;
+  const target = event.target;
+  if (target instanceof Element && target.closest('.folder-target, .bookmark-menu, .bar-drop')) return;
+  clearFolderPanel();
 }
 
 function onDocumentKeydown(event: KeyboardEvent): void {
@@ -548,12 +572,14 @@ onMounted(() => {
   document.title = t('bookmark.menu.title');
   document.addEventListener('click', onDocumentClick);
   document.addEventListener('keydown', onDocumentKeydown);
+  document.addEventListener('dragover', onDocumentDragOver);
   document.addEventListener('dragend', endDrag);
 });
 
 onBeforeUnmount(() => {
   document.removeEventListener('click', onDocumentClick);
   document.removeEventListener('keydown', onDocumentKeydown);
+  document.removeEventListener('dragover', onDocumentDragOver);
   document.removeEventListener('dragend', endDrag);
   cancelDragOpen();
   document.body.classList.remove('is-bookmark-dragging');
@@ -570,7 +596,7 @@ onBeforeUnmount(() => {
     :style="rectStyle(folder)"
     @mouseenter="onFolderEnter(folder)"
     @click="onFolderClick"
-    @dragover="onFolderDragOver"
+    @dragover="onFolderDragOver($event, folder)"
     @drop="onFolderDrop($event, folder)"
   ></div>
   <div
@@ -637,7 +663,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style>
-:root, body { background: transparent; }
+/* 透明弹层依赖更高的选择器优先级覆盖 base.css 的 html 背景，避免开发态样式注入顺序改变导致全窗白屏。 */
+html:root, html body, #app { background: transparent; }
 .bar-drop { position: fixed; cursor: default; }
 .bar-drop-indicator { position: fixed; display: none; width: 2px; border-radius: 1px; background: var(--green); pointer-events: none; transform: translateX(-1px); box-shadow: var(--insert-line-halo); }
 .folder-target { position: fixed; background: #00000001; border-radius: 5px; }
