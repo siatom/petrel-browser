@@ -3,15 +3,42 @@ const panels = [];
 const dragType = 'application/x-petrel-bookmark';
 const menuItems = new Map();
 let cancelRename;
+let draggingKey = '';
+let externalDragKey = '';
+let currentFolderId = '';
+let dragOpenTimer;
+let dragOpenKey = '';
+function isBookmarkDrag(event) {
+  return Boolean(draggingKey || externalDragKey) || Boolean(event.dataTransfer?.types.includes(dragType));
+}
+function dragKeyOf(event) {
+  return event.dataTransfer?.getData(dragType) || draggingKey || externalDragKey;
+}
+function cancelDragOpen() {
+  if (dragOpenTimer) clearTimeout(dragOpenTimer);
+  dragOpenTimer = undefined;
+  dragOpenKey = '';
+}
+function scheduleDragOpen(key, open) {
+  if (dragOpenKey === key) return;
+  cancelDragOpen();
+  dragOpenKey = key;
+  dragOpenTimer = setTimeout(() => {
+    dragOpenTimer = undefined;
+    dragOpenKey = '';
+    open();
+  }, 400);
+}
 
 function trimPanels(depth) {
+  cancelDragOpen();
   for (const panel of panels.splice(depth)) {
     panel.anchor?.setAttribute('aria-expanded', 'false');
     panel.element.remove();
   }
 }
 
-function showMenu(items, x, y, depth, anchor) {
+function showMenu(items, x, y, depth, anchor, folderKey = '') {
   trimPanels(depth);
   const menu = document.createElement('div');
   menu.className = 'bookmark-menu';
@@ -47,7 +74,7 @@ function showMenu(items, x, y, depth, anchor) {
     const openFolder = () => {
       if (!item.children || button.getAttribute('aria-expanded') === 'true') return;
       const rect = button.getBoundingClientRect();
-      showMenu(item.children, rect.right + 7, rect.top - 5, depth + 1, button);
+      showMenu(item.children, rect.right + 7, rect.top - 5, depth + 1, button, item.key);
       button.setAttribute('aria-expanded', 'true');
     };
     if (item.children) {
@@ -75,22 +102,38 @@ function showMenu(items, x, y, depth, anchor) {
       act('context', { key: item.key, x: event.clientX, y: event.clientY });
     });
     button.addEventListener('dragstart', event => {
+      draggingKey = item.key;
+      document.body.classList.add('is-bookmark-dragging');
       event.dataTransfer.setData(dragType, item.key);
       event.dataTransfer.effectAllowed = 'move';
       trimPanels(depth + 1);
     });
+    button.addEventListener('dragend', () => {
+      draggingKey = '';
+      cancelDragOpen();
+      document.body.classList.remove('is-bookmark-dragging');
+      for (const target of document.querySelectorAll('[data-drop]')) delete target.dataset.drop;
+    });
     button.addEventListener('dragover', event => {
-      if (!event.dataTransfer.types.includes(dragType)) return;
+      if (!isBookmarkDrag(event)) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
       const rect = button.getBoundingClientRect();
       const ratio = (event.clientY - rect.top) / rect.height;
-      button.dataset.drop = item.children && ratio > 0.25 && ratio < 0.75 ? 'inside' : ratio < 0.5 ? 'before' : 'after';
+      const position = item.children && ratio > 0.25 && ratio < 0.75 ? 'inside' : ratio < 0.5 ? 'before' : 'after';
+      button.dataset.drop = position;
+      if (item.children && position === 'inside' && button.getAttribute('aria-expanded') !== 'true') scheduleDragOpen(item.key, openFolder);
+      else if (dragOpenKey === item.key) cancelDragOpen();
     });
-    button.addEventListener('dragleave', event => { if (!button.contains(event.relatedTarget)) delete button.dataset.drop; });
+    button.addEventListener('dragleave', event => {
+      if (button.contains(event.relatedTarget)) return;
+      delete button.dataset.drop;
+      if (dragOpenKey === item.key) cancelDragOpen();
+    });
     button.addEventListener('drop', event => {
       event.preventDefault();
-      const key = event.dataTransfer.getData(dragType);
+      cancelDragOpen();
+      const key = dragKeyOf(event);
       if (key && button.dataset.drop) act('drop', { key, targetKey: item.key, position: button.dataset.drop });
       delete button.dataset.drop;
     });
@@ -110,6 +153,28 @@ function showMenu(items, x, y, depth, anchor) {
   }
   const top = anchor ? panels[0].element.getBoundingClientRect().top : Math.max(8, Math.min(y, innerHeight - 52));
   menu.style.maxHeight = innerHeight - top - 8 + 'px';
+  menu.addEventListener('dragover', event => {
+    if (!isBookmarkDrag(event)) return;
+    if (event.target?.closest?.('button')) { delete menu.dataset.drop; return; }
+    if (!folderKey) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    menu.dataset.drop = 'inside';
+  });
+  menu.addEventListener('dragleave', event => {
+    if (menu.contains(event.relatedTarget)) return;
+    delete menu.dataset.drop;
+  });
+  menu.addEventListener('drop', event => {
+    if (!isBookmarkDrag(event) || event.target?.closest?.('button')) return;
+    delete menu.dataset.drop;
+    if (!folderKey) return;
+    event.preventDefault();
+    const key = dragKeyOf(event);
+    if (!key || key === folderKey) return;
+    cancelDragOpen();
+    act('drop', { key, targetKey: folderKey, position: 'inside' });
+  });
   document.body.append(menu);
   panels.push({ element: menu, anchor });
   const rect = menu.getBoundingClientRect();
@@ -128,7 +193,13 @@ document.addEventListener('keydown', event => {
   const buttons = panels[0]?.element.querySelectorAll('button');
   if (buttons?.length) buttons[['ArrowUp', 'End'].includes(event.key) ? buttons.length - 1 : 0].focus();
 });
-document.addEventListener('dragend', () => { for (const item of document.querySelectorAll('[data-drop]')) delete item.dataset.drop; });
+document.addEventListener('dragend', () => {
+  draggingKey = '';
+  cancelDragOpen();
+  document.body.classList.remove('is-bookmark-dragging');
+  hideBarIndicator();
+  for (const item of document.querySelectorAll('[data-drop]')) delete item.dataset.drop;
+});
 window.bookmarkPopup.onRename(key => {
   cancelRename?.();
   const item = menuItems.get(key);
@@ -166,7 +237,75 @@ window.bookmarkPopup.onRemoved(key => {
   }
 });
 let activeFolder;
-onItems(({ items, x, y, folders }) => {
+let barDrop;
+let barIndicator;
+let barRect;
+let barItems = [];
+function barDropPosition(clientX) {
+  for (const item of barItems) {
+    if (clientX < (item.left + item.right) / 2) return { targetKey: item.key, position: 'before', x: item.left };
+  }
+  const last = barItems.at(-1);
+  return last ? { targetKey: last.key, position: 'after', x: last.right } : { position: 'root', x: null };
+}
+function showBarIndicator(x) {
+  if (!barIndicator || !barRect) return;
+  if (x === null) {
+    barIndicator.style.display = 'none';
+    return;
+  }
+  barIndicator.style.display = 'block';
+  barIndicator.style.left = Math.max(barRect.left, Math.min(x, barRect.right)) + 'px';
+}
+function hideBarIndicator() {
+  if (barIndicator) barIndicator.style.display = 'none';
+}
+onItems(({ items, x, y, folders, bar, barItems: nextBarItems, dragKey, folderId }) => {
+  if (Array.isArray(nextBarItems)) barItems = nextBarItems;
+  if (typeof folderId === 'string') currentFolderId = folderId;
+  if (typeof dragKey === 'string' && dragKey) {
+    externalDragKey = dragKey;
+    document.body.classList.add('is-bookmark-dragging');
+  }
+  if (bar && !barDrop) {
+    barRect = bar;
+    const overlay = document.createElement('div');
+    overlay.className = 'bar-drop';
+    Object.assign(overlay.style, {
+      left: bar.left + 'px', top: bar.top + 'px',
+      width: bar.right - bar.left + 'px', height: bar.bottom - bar.top + 'px',
+    });
+    overlay.addEventListener('dragover', event => {
+      if (!isBookmarkDrag(event)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      showBarIndicator(barDropPosition(event.clientX).x);
+    });
+    overlay.addEventListener('dragleave', event => {
+      if (overlay.contains(event.relatedTarget)) return;
+      hideBarIndicator();
+    });
+    overlay.addEventListener('drop', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const key = dragKeyOf(event);
+      hideBarIndicator();
+      if (!key) return;
+      const { x: indicatorX, ...position } = barDropPosition(event.clientX);
+      act('drop', { key, ...position });
+    });
+    overlay.addEventListener('click', () => {
+      if (!draggingKey) act('close');
+    });
+    barIndicator = document.createElement('div');
+    barIndicator.className = 'bar-drop-indicator';
+    Object.assign(barIndicator.style, {
+      left: bar.left + 'px', top: bar.top + 3 + 'px',
+      height: Math.max(0, bar.bottom - bar.top - 6) + 'px',
+    });
+    barDrop = overlay;
+    document.body.append(overlay, barIndicator);
+  }
   if (folders) {
     activeFolder = folders.find(folder => folder.left === x)?.id;
     for (const folder of folders) {
@@ -177,14 +316,29 @@ onItems(({ items, x, y, folders }) => {
         width: folder.right - folder.left + 'px', height: folder.bottom - folder.top + 'px',
       });
       target.addEventListener('mouseenter', () => {
-        if (cancelRename || activeFolder === folder.id) return;
+        if (cancelRename || draggingKey || externalDragKey || activeFolder === folder.id) return;
         activeFolder = folder.id;
         act('switch', folder.id);
       });
-      target.addEventListener('click', () => act('close'));
+      target.addEventListener('click', () => {
+        if (!draggingKey && !externalDragKey) act('close');
+      });
+      target.addEventListener('dragover', event => {
+        if (!isBookmarkDrag(event)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        hideBarIndicator();
+      });
+      target.addEventListener('drop', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        const key = dragKeyOf(event);
+        hideBarIndicator();
+        if (key && key !== folder.id) act('drop', { key, targetKey: folder.id, position: 'inside' });
+      });
       document.body.append(target);
     }
   }
   menuItems.clear();
-  showMenu(items, x, y, 0, null);
+  showMenu(items, x, y, 0, null, currentFolderId);
 });

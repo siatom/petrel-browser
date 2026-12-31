@@ -17,6 +17,11 @@ const forwardTitle = computed(() => '前进 (' + (isMac ? '⌘]' : 'Alt+→') + 
 const toolsTitle = computed(() => '浏览器菜单 (' + (isMac ? 'F10' : 'Alt+F') + ')');
 const ongoing = computed(() => downloads.rows.filter(row => row.state === 'active' || row.state === 'paused').length);
 const toolsLabel = computed(() => ongoing.value ? '浏览器菜单，' + ongoing.value + ' 个下载进行中' : '浏览器菜单');
+const bookmarked = computed(() => state.bookmarks.some(item => item.url === url.value));
+const bookmarkDisabled = computed(() => Boolean(tab.value?.error) || !/^https?:\/\//i.test(url.value));
+const bookmarkVisible = computed(() => !bookmarkDisabled.value && !tab.value?.home);
+const bookmarkLabel = computed(() => bookmarked.value ? '移除当前网页的书签' : '收藏当前网页');
+const bookmarkTitle = computed(() => bookmarkLabel.value + ' (' + shortcutLabel('Ctrl+D') + ')');
 </script>
 
 <template>
@@ -64,7 +69,22 @@ const toolsLabel = computed(() => ongoing.value ? '浏览器菜单，' + ongoing
         <span class="sr-only">刷新</span>
       </button>
     </div>
-    <AddressBar />
+    <div class="address-area">
+      <button
+        v-if="bookmarkVisible"
+        type="button"
+        class="icon bookmark-star"
+        :class="{ 'is-bookmarked': bookmarked }"
+        id="bookmark-toggle"
+        :aria-label="bookmarkLabel"
+        :aria-pressed="bookmarked"
+        :title="bookmarkTitle"
+        @click="act('bookmark-toggle')"
+      >
+        <svg class="lucide-icon bookmark-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>
+      </button>
+      <AddressBar />
+    </div>
     <button
       id="tools"
       class="icon"

@@ -42,6 +42,7 @@
   --danger: light-dark(#773c2f, #efb09c);
   --offer-hover: light-dark(#dce5d8, #3e5042);
   --shadow: light-dark(#29352609, #00000024);
+  --insert-line-halo: 0 0 0 1px color-mix(in srgb, var(--green) 20%, transparent);
 }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }

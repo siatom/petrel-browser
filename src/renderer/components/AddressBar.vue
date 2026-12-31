@@ -4,7 +4,6 @@ import { activeEngine, defaultGoogleTemplate, engine, engineSpec, engineSpecOf, 
 import { bridge, type AddressSuggestion } from '../api/bridge';
 import { act, activeTab, state } from '../store/browser';
 import { onAddressInput, onFocus } from '../store/browser';
-import { shortcutLabel } from '../utils/platform';
 import petrelIcon from '../../../assets/branding/petrel-icon-32.png';
 
 const inputRef = ref<HTMLInputElement>();
@@ -46,10 +45,7 @@ function changeEngine(): void {
   void suggest(inputRef.value?.value ?? '');
 }
 
-const bookmarked = computed(() => state.bookmarks.some(item => item.url === url.value));
 const starDisabled = computed(() => Boolean(tab.value?.error) || !/^https?:\/\//i.test(url.value));
-const starVisible = computed(() => !starDisabled.value && !tab.value?.home);
-const starLabel = computed(() => bookmarked.value ? '移除当前网页的书签' : '收藏当前网页');
 const adblockCount = computed(() => tab.value?.adblockCount ?? 0);
 const adblockVisible = computed(() => adblockCount.value > 0 && !state.panel && !tab.value?.error && !tab.value?.home);
 const adblockLabel = computed(() => '已过滤 ' + adblockCount.value + ' 个广告请求');
@@ -310,19 +306,6 @@ function restore(): void {
         <path d="M12 7v14"/>
         <path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>
       </svg>
-    </button>
-    <button
-      v-if="starVisible"
-      type="button"
-      class="icon bookmark-star"
-      :class="{ 'is-bookmarked': bookmarked }"
-      id="bookmark-toggle"
-      :aria-label="starLabel"
-      :aria-pressed="bookmarked"
-      :title="starLabel + ' (' + shortcutLabel('Ctrl+D') + ')'"
-      @click="act('bookmark-toggle')"
-    >
-      <svg class="lucide-icon bookmark-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg>
     </button>
   </form>
 </template>

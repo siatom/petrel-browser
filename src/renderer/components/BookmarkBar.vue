@@ -16,6 +16,7 @@ import folderIcon from '../../../assets/icons/default-folder.svg';
 const stripRef = ref<HTMLElement>();
 const rowRef = ref<HTMLElement>();
 const moreRef = ref<HTMLButtonElement>();
+const dropIndicatorRef = ref<HTMLDivElement>();
 const start = ref(-1);
 const moreHidden = ref(true);
 const renamingKey = ref<string | null>(null);
@@ -24,6 +25,91 @@ const renameOriginal = ref('');
 const renameWidth = ref(120);
 let resizeObserver: ResizeObserver | undefined;
 let fitFrame = 0;
+let dragKey = '';
+let openFolderTimer: number | undefined;
+let openFolderKey = '';
+let openedFolderKey = '';
+
+function cancelFolderOpen(): void {
+  if (openFolderTimer !== undefined) {
+    window.clearTimeout(openFolderTimer);
+    openFolderTimer = undefined;
+  }
+  openFolderKey = '';
+}
+
+function showDropIndicator(position: string, rect: DOMRect): void {
+  const indicator = dropIndicatorRef.value;
+  if (!indicator) return;
+  if (position !== 'before' && position !== 'after') {
+    indicator.style.display = 'none';
+    return;
+  }
+  indicator.style.display = 'block';
+  indicator.style.left = (position === 'before' ? rect.left : rect.right) + 'px';
+  indicator.style.top = rect.top + 3 + 'px';
+  indicator.style.height = Math.max(0, rect.height - 6) + 'px';
+}
+
+function hideDropIndicator(): void {
+  if (dropIndicatorRef.value) dropIndicatorRef.value.style.display = 'none';
+}
+
+function onShortcutDragStart(event: DragEvent, key: string): void {
+  dragKey = key;
+  openedFolderKey = '';
+  cancelFolderOpen();
+  hideDropIndicator();
+  onBookmarkDragStart(event, key);
+}
+
+function onShortcutDragOver(event: DragEvent, item: BookmarkItem): void {
+  onBookmarkDragOver(event, item, true);
+  const key = bookmarkKey(item);
+  const element = event.currentTarget as HTMLElement;
+  showDropIndicator(element.dataset.drop ?? '', element.getBoundingClientRect());
+  if (!item.id || !dragKey || dragKey === key || openedFolderKey === key) {
+    if (openFolderKey === key) cancelFolderOpen();
+    return;
+  }
+  if (element.dataset.drop !== 'inside') {
+    if (openFolderKey === key) cancelFolderOpen();
+    return;
+  }
+  if (openFolderKey === key) return;
+  cancelFolderOpen();
+  openFolderKey = key;
+  openFolderTimer = window.setTimeout(() => {
+    openFolderTimer = undefined;
+    openFolderKey = '';
+    if (!dragKey) return;
+    openedFolderKey = key;
+    showFolderMenu(element, { id: item.id, dragKey });
+  }, 400);
+}
+
+function onShortcutDragLeave(event: DragEvent): void {
+  onBookmarkDragLeave(event);
+  const element = event.currentTarget as HTMLElement;
+  if (element.contains(event.relatedTarget as Node | null)) return;
+  hideDropIndicator();
+  cancelFolderOpen();
+}
+
+function onShortcutDrop(event: DragEvent, targetKey: string): void {
+  cancelFolderOpen();
+  hideDropIndicator();
+  onBookmarkDrop(event, targetKey);
+}
+
+function onShortcutDragEnd(): void {
+  dragKey = '';
+  openedFolderKey = '';
+  cancelFolderOpen();
+  hideDropIndicator();
+  clearBookmarkDrop();
+  act('bookmark-drag-end');
+}
 
 const rootItems = computed(() => state.bookmarks.filter(item => !item.parentId));
 const favicons = computed(() => new Map((state.favicons ?? []).map(item => [item.url, item.favicon])));
@@ -56,7 +142,7 @@ function fit(): void {
   start.value = edges.findIndex(edge => edge > right);
 }
 
-function showFolderMenu(button: HTMLElement, selection: { id?: string; start?: number }): void {
+function showFolderMenu(button: HTMLElement, selection: { id?: string; start?: number; dragKey?: string }): void {
   const folders = Array.from(rowRef.value?.querySelectorAll<HTMLElement>('.bookmark-folder') ?? [])
     .filter(folder => folder.checkVisibility({ visibilityProperty: true }))
     .map(folder => {
@@ -64,7 +150,18 @@ function showFolderMenu(button: HTMLElement, selection: { id?: string; start?: n
       return { id: folder.dataset.key as string, left, top, right, bottom };
     });
   const { left, bottom } = button.getBoundingClientRect();
-  act('bookmark-folder-menu', { ...selection, folders, x: left, y: bottom });
+  const strip = stripRef.value?.getBoundingClientRect();
+  const barItems = Array.from(rowRef.value?.querySelectorAll<HTMLElement>('.bookmark-shortcut[data-key]') ?? [])
+    .filter(element => element.checkVisibility({ visibilityProperty: true }))
+    .map(element => {
+      const rect = element.getBoundingClientRect();
+      return { key: element.dataset.key as string, left: rect.left, right: rect.right };
+    });
+  act('bookmark-folder-menu', {
+    ...selection, folders, barItems,
+    bar: strip ? { left: strip.left, top: strip.top, right: strip.right, bottom: strip.bottom } : null,
+    x: left, y: bottom,
+  });
 }
 
 function onShortcutClick(item: BookmarkItem, event: MouseEvent): void {
@@ -219,11 +316,11 @@ onBeforeUnmount(() => {
             @click="onShortcutClick(item, $event)"
             @contextmenu="onShortcutContext($event, item)"
             @auxclick="onShortcutAux($event, item)"
-            @dragstart="onBookmarkDragStart($event, bookmarkKey(item))"
-            @dragover="onBookmarkDragOver($event, item, true)"
-            @dragleave="onBookmarkDragLeave"
-            @drop="onBookmarkDrop($event, bookmarkKey(item))"
-            @dragend="clearBookmarkDrop"
+            @dragstart="onShortcutDragStart($event, bookmarkKey(item))"
+            @dragover="onShortcutDragOver($event, item)"
+            @dragleave="onShortcutDragLeave"
+            @drop="onShortcutDrop($event, bookmarkKey(item))"
+            @dragend="onShortcutDragEnd"
           >
             <img
               class="bookmark-favicon"
@@ -249,5 +346,6 @@ onBeforeUnmount(() => {
         <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
       </button>
     </div>
+    <div ref="dropIndicatorRef" class="bookmark-drop-indicator" aria-hidden="true"></div>
   </nav>
 </template>

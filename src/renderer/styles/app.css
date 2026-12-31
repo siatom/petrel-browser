@@ -114,7 +114,8 @@ html[data-platform="darwin"] .top { padding: 3px 15px 0 82px; }
 .toolbar { display: flex; align-items: center; gap: 5px; padding: 6px 13px; }
 .field { display: flex; align-items: center; background: var(--field); border: 1px solid transparent; border-radius: 9px; gap: 12px; }
 .field:focus-within { border-color: var(--focus); background: var(--field-focus); }
-#address-form { height: 34px; flex: 1; min-width: 0; max-width: 760px; margin: 0 auto; padding: 0 12px; }
+.address-area { display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; max-width: 760px; margin: 0 auto; }
+#address-form { height: 34px; flex: 1; min-width: 0; padding: 0 12px; }
 .field input { flex: 1; width: 0; outline: none; border: 0; background: transparent; font-size: 13px; padding: 0; }
 input::placeholder { color: var(--placeholder); }
 .search-icon { width: 16px; height: 16px; color: var(--search-icon); display: block; flex: none; }
@@ -139,10 +140,10 @@ header:has(#bookmark-bar:not([hidden])) #password-offer { border-bottom-color: t
 .bookmark-inline-editor { display: flex; align-items: center; gap: 6px; margin: 0; }
 .bookmark-inline-editor input { flex: 1; min-width: 0; width: 0; padding: 2px 4px; border: 1px solid var(--focus); border-radius: 3px; outline: 1px solid var(--focus); background: var(--input); color: var(--text); font: inherit; }
 .bookmark-inline-editor img { width: 16px; height: 16px; flex: none; }
-.bookmark-shortcut[data-drop="before"] { box-shadow: inset 2px 0 var(--green); }
-.bookmark-shortcut[data-drop="after"] { box-shadow: inset -2px 0 var(--green); }
-.bookmark-row[data-drop="before"] { box-shadow: inset 0 2px var(--green); }
-.bookmark-row[data-drop="after"] { box-shadow: inset 0 -2px var(--green); }
+.bookmark-drop-indicator { position: fixed; display: none; width: 2px; border-radius: 1px; background: var(--green); pointer-events: none; transform: translateX(-1px); box-shadow: var(--insert-line-halo); }
+.bookmark-row[data-drop="before"]::before, .bookmark-row[data-drop="after"]::after { content: ""; position: absolute; left: 8px; right: 8px; height: 2px; border-radius: 1px; background: var(--green); box-shadow: var(--insert-line-halo); pointer-events: none; }
+.bookmark-row[data-drop="before"]::before { top: -5px; }
+.bookmark-row[data-drop="after"]::after { bottom: -5px; }
 .bookmark-shortcut[data-drop="inside"], .bookmark-row[data-drop="inside"] { outline: 2px solid var(--focus); outline-offset: -2px; background: var(--hover); }
 .bookmark-shortcut:hover { background: var(--hover); color: var(--text); }
 main { flex: 1; min-height: 0; }
@@ -276,14 +277,14 @@ kbd { border: 1px solid var(--kbd); padding: 2px 4px; border-radius: 4px; }
 .downloads-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; }
 .downloads-heading h1, .error h1 { font-size: 27px; font-weight: 620; }
 .error p { color: var(--muted); font-size: 14px; }
-.bookmark-star { width: 28px; height: 26px; margin-right: -6px; }
+.bookmark-star { display: grid; place-items: center; width: 28px; height: 30px; margin: 0; }
 .bookmark-star[aria-pressed=true] { color: var(--star); }
 .bookmark-star.is-bookmarked .bookmark-icon { fill: currentColor; }
 .bookmark-search { height: 37px; padding: 0 13px; margin-bottom: 15px; }
 .bookmark-actions, .bookmark-row, .bookmark-row form { display: flex; align-items: center; gap: 8px; }
 .bookmark-actions button:not(.icon), .bookmark-row button:not(.bookmark-title) { border-radius: 6px; padding: 7px 10px; background: var(--subtle); font-size: 12px; white-space: nowrap; }
 #bookmark-list { display: flex; flex-direction: column; gap: 6px; }
-.bookmark-row { width: 100%; flex: none; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.bookmark-row { position: relative; width: 100%; flex: none; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .bookmark-row > div { flex: 1; min-width: 0; }
 .bookmark-details:not(.is-editing) { display: flex; align-items: center; gap: 16px; }
 .bookmark-title { display: flex; align-items: center; gap: 6px; flex: 0 1 45%; min-width: 0; max-width: 100%; text-align: left; font-size: 14px; font-weight: 600; }

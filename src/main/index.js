@@ -91,6 +91,7 @@ let bookmarkIconSyncing = false;
 let bookmarkLinkCheck = { checking: false, completed: 0, total: 0, results: [] };
 let bookmarkBarMode = 'home';
 let bookmarkPopup;
+let bookmarkPopupDrag = false;
 let bookmarkRenaming = false;
 let toolsOpen = false;
 let pageControls;
@@ -1185,15 +1186,38 @@ function reorderBookmark(value) {
   }
 }
 
+function moveBookmarkToRoot(key) {
+  const last = bookmarks.filter(item => !item.parentId && (item.id ?? item.url) !== key).at(-1);
+  if (last) {
+    reorderBookmark({ key, targetKey: last.id ?? last.url, position: 'after' });
+    return;
+  }
+  try {
+    saveBookmarks(updateBookmarks(bookmarks, 'bookmark-move', { keys: [key], parentId: undefined }, httpUrl));
+  } catch (error) {
+    bookmarkMessage = error.message;
+    publish();
+  }
+}
+
 function showBookmarkPopup(value) {
   const { id, start, x, y } = value ?? {};
   if (!Array.isArray(value?.folders)) return;
   if (!Number.isFinite(x) || !Number.isFinite(y)) return;
   if (id ? !bookmarks.some(item => item.id === id) : !Number.isInteger(start) || start < 0) return;
   if (bookmarkPopup && !bookmarkPopup.isDestroyed()) bookmarkPopup.close();
+  const bar = value.bar && ['left', 'top', 'right', 'bottom'].every(key => Number.isFinite(value.bar[key])) ? value.bar : null;
+  const barItems = Array.isArray(value.barItems)
+    ? value.barItems.filter(item => typeof item?.key === 'string' && Number.isFinite(item.left) && Number.isFinite(item.right)
+      && bookmarks.some(entry => (entry.id ?? entry.url) === item.key && !entry.parentId))
+    : [];
+  const dragKey = typeof value.dragKey === 'string'
+    && bookmarks.some(entry => (entry.id ?? entry.url) === value.dragKey) ? value.dragKey : '';
+  bookmarkPopupDrag = Boolean(dragKey);
   bookmarkPopup = openBookmarkPopup({
     owner: window, items: bookmarkItems(bookmarks, id, id ? 0 : start), x, y,
     folders: value.folders.filter(folder => bookmarks.some(item => item.id === folder.id && !item.parentId)),
+    bar, barItems, dragKey, folderId: id || '',
     getFolderItems: key => bookmarkItems(bookmarks, key, 0),
     onOpen: (url, newTab) => {
       if (!bookmarks.some(item => item.url === url)) return;
@@ -1210,8 +1234,12 @@ function showBookmarkPopup(value) {
         y: Math.round(Math.max(0, Math.min(position.y, height))),
       });
     },
-    onDrop: reorderBookmark,
+    onDrop: value => {
+      if (value.position === 'root') moveBookmarkToRoot(value.key);
+      else reorderBookmark(value);
+    },
     onRename: renameBookmark,
+    isRootTarget: key => bookmarks.some(item => (item.id ?? item.url) === key && !item.parentId),
   });
 }
 
@@ -2141,6 +2169,10 @@ function handle(event, action, value) {
     case 'reader-toggle': toggleReader(); break;
     case 'bookmark-folder-menu':
       showBookmarkPopup(value);
+      break;
+    case 'bookmark-drag-end':
+      if (bookmarkPopup && !bookmarkPopup.isDestroyed() && bookmarkPopupDrag) bookmarkPopup.close();
+      bookmarkPopupDrag = false;
       break;
     case 'bookmark-reorder': reorderBookmark(value); break;
     case 'bookmark-open':

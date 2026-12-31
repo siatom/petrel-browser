@@ -14,7 +14,8 @@ function bookmarkItems(bookmarks, parentId, start) {
   return build(parentId).slice(start);
 }
 
-function openBookmarkPopup({ owner, items, x, y, folders, getFolderItems, onOpen, onContext, onDrop, onRename }) {
+function openBookmarkPopup({ owner, items, x, y, folders, bar, barItems, getFolderItems, onOpen, onContext, onDrop, onRename, isRootTarget, dragKey, folderId }) {
+  let rootFolderId = typeof folderId === 'string' ? folderId : '';
   const popup = new BrowserWindow({
     ...owner.getContentBounds(), parent: owner, frame: false, transparent: true,
     backgroundColor: '#00000000', hasShadow: false,
@@ -47,17 +48,30 @@ function openBookmarkPopup({ owner, items, x, y, folders, getFolderItems, onOpen
   const close = () => { if (!popup.isDestroyed()) popup.close(); };
   const action = (event, command, value) => {
     if (popup.isDestroyed() || event.sender !== popup.webContents || event.senderFrame !== popup.webContents.mainFrame) return;
-    if (command === 'ready') { event.sender.send('bookmark-popup:items', { items, x, y, folders }); return; }
+    if (command === 'ready') { event.sender.send('bookmark-popup:items', { items, x, y, folders, bar, barItems, dragKey, folderId: rootFolderId }); return; }
     if (command === 'switch' && !contextOpen) {
       const folder = folders.find(entry => entry.id === value);
       if (!folder) return;
       items = getFolderItems(folder.id);
+      rootFolderId = folder.id;
       keys.clear();
       collect(items);
-      event.sender.send('bookmark-popup:items', { items, x: folder.left, y: folder.bottom });
+      event.sender.send('bookmark-popup:items', { items, x: folder.left, y: folder.bottom, folderId: rootFolderId });
       return;
     }
     if (command === 'close') { close(); return; }
+    if (command === 'drop' && typeof value?.key === 'string' && ['before', 'after', 'inside', 'root'].includes(value.position)) {
+      const { key, position } = value;
+      const targetKey = typeof value.targetKey === 'string' ? value.targetKey : '';
+      const valid = position === 'root'
+        || (['before', 'after'].includes(position) && (keys.has(targetKey) || isRootTarget?.(targetKey)))
+        || (position === 'inside' && (keys.has(targetKey) || targetKey === rootFolderId || folders.some(folder => folder.id === targetKey)));
+      if (valid) {
+        close();
+        onDrop({ key, targetKey: targetKey || undefined, position });
+      }
+      return;
+    }
     const item = keys.get(value?.key);
     if (!item) return;
     if (command === 'open' && item.url) {
@@ -91,15 +105,16 @@ function openBookmarkPopup({ owner, items, x, y, folders, getFolderItems, onOpen
       item.title = title;
       event.sender.send('bookmark-popup:renamed', { key: item.key, title });
     }
-    if (command === 'drop' && keys.has(value.targetKey) && ['before', 'after', 'inside'].includes(value.position)) {
-      close();
-      onDrop({ key: item.key, targetKey: value.targetKey, position: value.position });
-    }
   };
   ipcMain.on('bookmark-popup:action', action);
   popup.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   popup.webContents.on('will-navigate', event => event.preventDefault());
-  popup.once('ready-to-show', () => { if (!popup.isDestroyed()) { popup.show(); popup.focus(); } });
+  popup.once('ready-to-show', () => {
+    if (popup.isDestroyed()) return;
+    if (dragKey) { popup.showInactive(); return; }
+    popup.show();
+    popup.focus();
+  });
   popup.on('blur', close);
   for (const event of ['move', 'resize', 'closed']) owner.on(event, close);
   popup.on('closed', () => {
