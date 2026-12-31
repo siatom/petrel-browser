@@ -388,7 +388,7 @@
   "aiPanel.addProvider": "Add model provider",
   "aiPanel.close": "Close AI settings",
   "aiPanel.closeWithShortcut": "Close AI settings ({shortcut})",
-  "aiPanel.confirmRemove": "Remove provider “{provider}”? Its connection settings and API key will be deleted.",
+  "aiPanel.confirmRemove": "Its connection settings and API key will be removed. This cannot be undone.",
   "aiPanel.disabled": "Disabled",
   "aiPanel.editor.addModel": "Add model",
   "aiPanel.editor.addTitle": "Add provider",
@@ -984,7 +984,7 @@
   "agent.skillEnabled": "Enabled",
   "agent.skillSave": "Save",
   "agent.skillCancel": "Cancel",
-  "agent.skillDeleteConfirm": "Delete this skill?",
+  "agent.skillDeleteConfirm": "Delete this skill? This cannot be undone.",
   "agent.skillRequired": "Please fill in the skill name and instructions",
   "agent.skillNoSites": "Any site",
   "agent.position": "Move sidebar",
@@ -1113,5 +1113,9 @@
   "security.error.readFailed": "Unable to read security settings; defaults were used.",
   "security.error.saveFailed": "Unable to save security settings. Please try again.",
   "security.error.dnsApplyFailed": "Unable to apply DNS settings. Check the selected server and try again.",
-  "security.error.invalidDnsUrl": "Invalid custom DoH URL. Enter a valid https:// address."
+  "security.error.invalidDnsUrl": "Invalid custom DoH URL. Enter a valid https:// address.",
+  "agent.deleteTitle": "Delete conversation",
+  "agent.deleteMeta": "{count} messages · Updated {time}",
+  "agent.skillDeleteTitle": "Delete skill",
+  "aiPanel.removeTitle": "Remove AI provider"
 }

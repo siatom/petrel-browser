@@ -388,7 +388,7 @@
   "aiPanel.addProvider": "添加模型提供商",
   "aiPanel.close": "关闭 AI 设置",
   "aiPanel.closeWithShortcut": "关闭 AI 设置 ({shortcut})",
-  "aiPanel.confirmRemove": "确定删除提供商“{provider}”吗？其连接参数和 API Key 将被移除。",
+  "aiPanel.confirmRemove": "该提供商的连接参数和 API Key 将被移除，删除后无法恢复。",
   "aiPanel.disabled": "已停用",
   "aiPanel.editor.addModel": "添加模型",
   "aiPanel.editor.addTitle": "添加提供商",
@@ -984,7 +984,7 @@
   "agent.skillEnabled": "启用",
   "agent.skillSave": "保存",
   "agent.skillCancel": "取消",
-  "agent.skillDeleteConfirm": "确定删除这个技能吗？",
+  "agent.skillDeleteConfirm": "确定删除这个技能吗？删除后无法恢复。",
   "agent.skillRequired": "请填写技能名称和操作步骤",
   "agent.skillNoSites": "未限定站点",
   "agent.position": "切换侧栏位置",
@@ -1113,5 +1113,9 @@
   "security.error.readFailed": "无法读取安全设置，已使用默认值。",
   "security.error.saveFailed": "无法保存安全设置，请重试。",
   "security.error.dnsApplyFailed": "无法应用 DNS 设置，请检查所选服务器后重试。",
-  "security.error.invalidDnsUrl": "自定义 DoH 地址无效，请输入以 https:// 开头的有效地址。"
+  "security.error.invalidDnsUrl": "自定义 DoH 地址无效，请输入以 https:// 开头的有效地址。",
+  "agent.deleteTitle": "删除对话",
+  "agent.deleteMeta": "共 {count} 条消息 · 最近更新 {time}",
+  "agent.skillDeleteTitle": "删除技能",
+  "aiPanel.removeTitle": "删除 AI 提供商"
 }

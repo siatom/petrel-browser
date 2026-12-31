@@ -10,6 +10,7 @@ import {
   type AgentState,
 } from '../../api/bridge';
 import providerPresets from '../../../shared/ai-providers.json';
+import ConfirmDialog from '../ConfirmDialog.vue';
 import { t } from '../../i18n';
 
 const props = withDefaults(defineProps<{ active: boolean; idPrefix?: string }>(), { idPrefix: 'ai-' });
@@ -77,7 +78,21 @@ const stepsError = ref('');
 const stepsBusy = ref(false);
 const contextError = ref('');
 const contextBusy = ref(false);
+const pendingRemove = ref<AIProvider | null>(null);
 const agent = ref<AgentState | null>(null);
+
+const removeDialog = computed(() => {
+  const provider = pendingRemove.value;
+  if (!provider) return null;
+  return {
+    title: t('aiPanel.removeTitle'),
+    message: t('aiPanel.confirmRemove'),
+    subject: provider.name,
+    meta: `${protocolLabel(provider.protocol)} · ${provider.endpoint}`,
+    confirmLabel: t('common.confirmDelete'),
+    cancelLabel: t('common.cancelDelete'),
+  };
+});
 let originalEndpoint = '';
 let revision = 0;
 let unsubscribeAgent: (() => void) | undefined;
@@ -427,9 +442,14 @@ async function toggleProvider(provider: AIProvider): Promise<void> {
   }
 }
 
-async function removeProvider(provider: AIProvider): Promise<void> {
+function removeProvider(provider: AIProvider): void {
   if (busy.value || !ready.value) return;
-  if (!window.confirm(t('aiPanel.confirmRemove', { provider: provider.name }))) return;
+  pendingRemove.value = provider;
+}
+
+async function confirmRemoveProvider(): Promise<void> {
+  const provider = pendingRemove.value;
+  if (!provider || busy.value || !ready.value) return;
   status.value = '';
   statusKind.value = '';
   busy.value = 'remove';
@@ -449,6 +469,7 @@ async function removeProvider(provider: AIProvider): Promise<void> {
     statusKind.value = 'error';
   } finally {
     if (busy.value === 'remove') busy.value = '';
+    if (pendingRemove.value?.id === provider.id) pendingRemove.value = null;
   }
 }
 
@@ -687,6 +708,18 @@ onBeforeUnmount(() => {
       <div><h2>{{ t('aiPanel.translation.title') }}</h2><p>{{ t('aiPanel.translation.description') }}</p></div>
       <button class="settings-link" @click="act('translation')">{{ t('aiPanel.translation.settings') }} <span aria-hidden="true">→</span></button>
     </div>
+    <ConfirmDialog
+      v-if="removeDialog"
+      :title="removeDialog.title"
+      :message="removeDialog.message"
+      :subject="removeDialog.subject"
+      :meta="removeDialog.meta"
+      :confirm-label="removeDialog.confirmLabel"
+      :cancel-label="removeDialog.cancelLabel"
+      :busy="busy === 'remove'"
+      @confirm="confirmRemoveProvider"
+      @cancel="pendingRemove = null"
+    />
   </div>
 </template>
 

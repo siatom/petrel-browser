@@ -4,6 +4,7 @@ import { act, state } from '../store/browser';
 import { bridge, type AgentState, type AgentToolCall, type AgentConversation, type AgentSkill, type AgentUsage, type AgentMessage } from '../api/bridge';
 import { shortcutLabel } from '../utils/platform';
 import { renderMarkdown } from '../utils/markdown';
+import ConfirmDialog from './ConfirmDialog.vue';
 import { t } from '../i18n';
 
 const props = defineProps<{ width: number; position: 'left' | 'right' }>();
@@ -39,11 +40,39 @@ const renamingId = ref('');
 const renameDraft = ref('');
 const skillForm = ref<{ id: string; name: string; description: string; sites: string; instructions: string; enabled: boolean } | null>(null);
 const skillError = ref('');
+type PendingDelete = { kind: 'chat'; conv: AgentConversation } | { kind: 'skill'; skill: AgentSkill };
+const pendingDelete = ref<PendingDelete | null>(null);
+const deleting = ref(false);
 let unsubscribe: (() => void) | undefined;
 let unsubscribeDelta: (() => void) | undefined;
 let stopResize: (() => void) | undefined;
 
 const errorText = computed(() => localError.value || session.value.error || session.value.storageWarning);
+
+const deleteDialog = computed(() => {
+  const pending = pendingDelete.value;
+  if (!pending) return null;
+  if (pending.kind === 'chat') {
+    const conv = pending.conv;
+    return {
+      title: t('agent.deleteTitle'),
+      message: t('agent.deleteConfirm'),
+      subject: conv.title || t('agent.untitled'),
+      meta: t('agent.deleteMeta', { count: conv.count, time: formatTime(conv.updatedAt) }),
+      confirmLabel: t('common.confirmDelete'),
+      cancelLabel: t('common.cancelDelete'),
+    };
+  }
+  const skill = pending.skill;
+  return {
+    title: t('agent.skillDeleteTitle'),
+    message: t('agent.skillDeleteConfirm'),
+    subject: skill.name,
+    meta: skill.sites.length ? skill.sites.join(' · ') : t('agent.skillNoSites'),
+    confirmLabel: t('common.confirmDelete'),
+    cancelLabel: t('common.cancelDelete'),
+  };
+});
 
 const inputStyle = computed(() => {
   const standard = state.font.standard.replace(/["\\\r\n]/g, '').trim();
@@ -201,6 +230,7 @@ async function newChat(): Promise<void> {
   draft.value = '';
   drawer.value = '';
   renamingId.value = '';
+  pendingDelete.value = null;
   skillForm.value = null;
   await call('reset');
   void nextTick(() => {
@@ -232,6 +262,7 @@ function argsSummary(call: AgentToolCall): string {
 function toggleDrawer(name: 'history' | 'skills'): void {
   drawer.value = drawer.value === name ? '' : name;
   renamingId.value = '';
+  pendingDelete.value = null;
   skillForm.value = null;
   skillError.value = '';
 }
@@ -319,10 +350,31 @@ async function commitRename(conv: AgentConversation): Promise<void> {
   await call('rename-chat', { id: conv.id, title });
 }
 
-async function removeChat(conv: AgentConversation): Promise<void> {
+function removeChat(conv: AgentConversation): void {
   if (session.value.running && conv.id === session.value.currentId) return;
-  if (!window.confirm(t('agent.deleteConfirm'))) return;
-  await call('delete-chat', conv.id);
+  pendingDelete.value = { kind: 'chat', conv };
+}
+
+function cancelDelete(): void {
+  if (deleting.value) return;
+  pendingDelete.value = null;
+}
+
+async function confirmDelete(): Promise<void> {
+  const pending = pendingDelete.value;
+  if (!pending || deleting.value) return;
+  deleting.value = true;
+  try {
+    if (pending.kind === 'chat') {
+      if (session.value.running && pending.conv.id === session.value.currentId) return;
+      await call('delete-chat', pending.conv.id);
+    } else {
+      await call('delete-skill', pending.skill.id);
+    }
+  } finally {
+    deleting.value = false;
+    pendingDelete.value = null;
+  }
 }
 
 function editSkill(skill?: AgentSkill): void {
@@ -363,9 +415,8 @@ async function toggleSkill(skill: AgentSkill): Promise<void> {
   await call('save-skill', { id: skill.id, enabled: !skill.enabled });
 }
 
-async function removeSkill(skill: AgentSkill): Promise<void> {
-  if (!window.confirm(t('agent.skillDeleteConfirm'))) return;
-  await call('delete-skill', skill.id);
+function removeSkill(skill: AgentSkill): void {
+  pendingDelete.value = { kind: 'skill', skill };
 }
 
 function closeSkillStep(): void {
@@ -666,6 +717,19 @@ onBeforeUnmount(() => {
         </div>
       </template>
     </div>
+    <ConfirmDialog
+      v-if="deleteDialog"
+      :title="deleteDialog.title"
+      :message="deleteDialog.message"
+      :subject="deleteDialog.subject"
+      :meta="deleteDialog.meta"
+      :confirm-label="deleteDialog.confirmLabel"
+      :cancel-label="deleteDialog.cancelLabel"
+      :busy="deleting"
+      contained
+      @confirm="confirmDelete"
+      @cancel="cancelDelete"
+    />
   </aside>
 </template>
 
