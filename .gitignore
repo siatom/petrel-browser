@@ -31,3 +31,6 @@ Thumbs.db
 
 # P4 性能门禁本地报告（自动生成，不提交）
 tests/perf/last-gate.json
+
+# C4 Token 成本门禁本地报告（自动生成，不提交）
+tests/evals/last-c4-gate.json
