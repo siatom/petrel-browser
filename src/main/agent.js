@@ -2406,6 +2406,28 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
     }
   }
 
+  // S13 权限中心：主进程（agent-policy-actions.js）校验并落盘后的完整策略设置回灌运行实例，
+  // 使站点规则/类别开关/预算/性能配置在下一条消息即时生效，并记一条 system 审计。
+  function applyPolicySettings(next, meta) {
+    if (!next || typeof next !== 'object' || Array.isArray(next)) {
+      return { error: t('agent.error.saveSettingsFailed') };
+    }
+    policySettings = next;
+    policyWarning = '';
+    syncTaskBudget();
+    const summary = meta && typeof meta.summary === 'string' && meta.summary ? meta.summary : 'Agent 权限设置已更新';
+    recordAudit({
+      kind: 'system',
+      tool: 'policy',
+      decision: 'allowed',
+      outcome: 'executed',
+      reason: meta && typeof meta.action === 'string' ? meta.action : undefined,
+      summary,
+    });
+    emit();
+    return {};
+  }
+
   return {
     snapshot,
     refresh() {
@@ -2451,6 +2473,7 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
     confirmTool,
     getPolicyState,
     setPolicyMode,
+    applyPolicySettings,
     // S9 审计查询/导出/清空/统计（供设置页与测试使用；不在渲染层默认侧栏中展示）。
     auditQuery(filter) {
       try {

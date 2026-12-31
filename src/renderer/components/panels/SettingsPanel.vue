@@ -12,6 +12,7 @@ import type { BookmarkBarMode, ThemeMode, UiFontSize } from '../../api/bridge';
 import { LANGUAGES, language, t } from '../../i18n';
 
 const AISettings = defineAsyncComponent(() => import('./AISettings.vue'));
+const AgentSecuritySettings = defineAsyncComponent(() => import('./AgentSecuritySettings.vue'));
 const AboutSettings = defineAsyncComponent(() => import('./AboutSettings.vue'));
 const TranslationSettings = defineAsyncComponent(() => import('./TranslationSettings.vue'));
 
@@ -23,6 +24,7 @@ const categories = computed<{ id: CategoryId; label: string }[]>(() => [
   { id: 'security', label: t('settings.category.security') },
   { id: 'performance', label: t('settings.category.performance') },
   { id: 'ai', label: t('settings.category.ai') },
+  { id: 'agentSecurity', label: t('settings.category.agentSecurity') },
   { id: 'translation', label: t('settings.category.translation') },
   { id: 'engines', label: t('settings.category.engines') },
   { id: 'adblock', label: t('settings.category.adblock') },
@@ -36,10 +38,12 @@ const activeCategory = computed<CategoryId>({
 });
 // 设置页的 AI 分类与 petrel://ai 共用组件，仅在首次进入该分类后挂载，避免不必要的读取。
 const aiVisited = ref(false);
+const agentSecurityVisited = ref(false);
 const translationVisited = ref(false);
 watch(() => [panelOpen.value, activeCategory.value] as const, ([open, category]) => {
   if (!open) return;
   if (category === 'ai') aiVisited.value = true;
+  if (category === 'agentSecurity') agentSecurityVisited.value = true;
   if (category === 'translation') translationVisited.value = true;
 }, { immediate: true });
 const navRef = ref<HTMLElement | null>(null);
@@ -400,6 +404,10 @@ function applyCustomUrls(): void {
               <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>
               <path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/>
             </svg>
+            <svg v-else-if="item.id === 'agentSecurity'" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <rect width="18" height="11" x="3" y="11" rx="2" ry="2"/>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+            </svg>
             <svg v-else-if="item.id === 'translation'" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="m5 8 6 6"/>
               <path d="m4 14 6-6 2-3"/>
@@ -609,6 +617,9 @@ function applyCustomUrls(): void {
           <PerformanceSettings v-show="activeCategory === 'performance'" :active="panelOpen && activeCategory === 'performance'" />
           <div v-show="activeCategory === 'ai'" id="settings-section-ai" class="settings-section" role="tabpanel" :aria-label="t('settings.category.ai')">
             <AISettings v-if="aiVisited" :active="panelOpen && activeCategory === 'ai'" id-prefix="settings-ai-" />
+          </div>
+          <div v-show="activeCategory === 'agentSecurity'" id="settings-section-agentSecurity" class="settings-section" role="tabpanel" :aria-label="t('settings.category.agentSecurity')">
+            <AgentSecuritySettings v-if="agentSecurityVisited" :active="panelOpen && activeCategory === 'agentSecurity'" />
           </div>
           <div v-show="activeCategory === 'translation'" id="settings-section-translation" class="settings-section" role="tabpanel" :aria-label="t('settings.category.translation')">
             <TranslationSettings v-if="translationVisited" :active="panelOpen && activeCategory === 'translation'" id-prefix="settings-translation-" />

@@ -16,6 +16,7 @@ const { HISTORY_RANGE_MINUTES, parseAgentTime, historyRangeFilter } = require('.
 const { openTranslation } = require('./translation');
 const { openAI } = require('./ai');
 const { createAgent } = require('./agent');
+const { handleAgentPolicyAction, isPolicyAction } = require('./agent-policy-actions');
 const { snapshotCache } = require('./page-snapshot');
 const { menuItem, menuIconDataUrl } = require('./menu-icons');
 const { createPageControls } = require('./page-controls');
@@ -2664,11 +2665,11 @@ async function manageAgent(event, action, value) {
   if (action === 'rename-chat') return agent.renameChat(value);
   if (action === 'save-skill') return agent.saveSkill(value);
   if (action === 'delete-skill') return agent.deleteSkill(value);
-  // S9 审计与策略状态管理（供设置页/测试使用）。
-  if (action === 'policy-state') return { policy: agent.getPolicyState() };
-  if (action === 'set-policy-mode') {
-    const mode = value && typeof value === 'object' ? value.mode : value;
-    return agent.setPolicyMode(mode);
+  // S9/S13 审计与权限中心（供设置页/测试使用）；策略读写校验与回灌见 agent-policy-actions.js。
+  if (isPolicyAction(action)) {
+    return handleAgentPolicyAction(agent, action, value, {
+      policyFile: path.join(app.getPath('userData'), 'agent-policy.json'),
+    });
   }
   if (action === 'audit-query') {
     if (value !== undefined && value !== null && (typeof value !== 'object' || Array.isArray(value))) {
