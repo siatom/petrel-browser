@@ -439,10 +439,11 @@ async function resetConversation() {
 // 权限中心（SettingsPanel → AgentSecuritySettings）交互辅助
 // ---------------------------------------------------------------------------
 
-// 「AI 权限与隐私」已并入设置「AI」分类（不再有独立导航项），区域定位到 AI 分区内的 AgentSecuritySettings 根节点。
+// 「AI 权限与隐私」已并入设置「AI」分类（不再有独立导航项），AI 分类内分为「模型与助手」「AI 权限与隐私」两个页签；
+// 权限中心区域定位到 AI 分区内的 AgentSecuritySettings 根节点。
 const SECTION = '#settings-section-ai .agent-security';
 
-async function openAgentSecurityPanel() {
+async function openAiCategory() {
   // 真实应用里由主进程 togglePanel('settings') → publish({ panel: 'settings' })；这里直接推送等价状态。
   pushBrowserState({ panel: 'settings' });
   await waitFor('设置面板挂载', async () => (await pageEval(`(() => {
@@ -456,12 +457,31 @@ async function openAgentSecurityPanel() {
     return true;
   })()`);
   assert.equal(clicked, true, '应找到“AI”导航项');
+}
+
+async function clickAiTab(tab) {
+  const clicked = await pageEval(`(() => {
+    const el = document.querySelector('#settings-section-ai .settings-subtab[data-ai-tab="' + ${JSON.stringify(tab)} + '"]');
+    if (!el) return false;
+    el.click();
+    return true;
+  })()`);
+  assert.equal(clicked, true, '应找到 AI 分类页签：' + tab);
+}
+
+async function waitSecurityReady() {
   await waitFor('权限中心加载完成', async () => (await pageEval(`(() => {
     const root = document.querySelector('${SECTION}');
     if (!root) return false;
     if (root.querySelector('.as-retry')) return false;
     return root.querySelectorAll('.as-mode-option').length >= 2;
   })()`)) === true, 10000);
+}
+
+async function openAgentSecurityPanel() {
+  await openAiCategory();
+  await clickAiTab('security');
+  await waitSecurityReady();
 }
 
 function readStatus() {
@@ -832,26 +852,54 @@ async function runTests() {
   // 三、权限中心设置生效
   // -------------------------------------------------------------------------
 
-  await test('权限中心：并入设置“AI”分类，与模型配置同页展示策略模式/运行模式/敏感数据类别/站点规则/审计日志/任务 Token 预算/性能开关/恢复默认', async () => {
-    await openAgentSecurityPanel();
-    assert.ok((await pageEval(`(() => { const el = document.querySelector('${SECTION}'); return Boolean(el) && getComputedStyle(el).display !== 'none'; })()`)) === true, '权限分区应可见');
-    // 合并后不再有独立的“AI 权限与隐私”导航项；AI 分类下同时展示模型配置与权限中心，并有分组标题。
+  await test('权限中心：并入设置“AI”分类的两个页签（模型与助手 / AI 权限与隐私），页签内展示策略模式/运行模式/敏感数据类别/站点规则/审计日志/任务 Token 预算/性能开关/恢复默认', async () => {
+    await openAiCategory();
+    // 合并后不再有独立的“AI 权限与隐私”导航项；AI 分类默认展示「模型与助手」页签（模型提供商 + 海燕 Agent），翻译设置卡片已移除。
     const nav = await pageEval(`Array.from(document.querySelectorAll('.settings-nav-item')).map(el => ({ category: el.getAttribute('data-category'), text: el.textContent.trim() }))`);
     assert.equal(nav.some(item => item.category === 'agentSecurity' || item.text === 'AI 权限与隐私'), false, '不应再有独立的“AI 权限与隐私”导航项');
     assert.equal(nav.some(item => item.category === 'ai'), true, '应保留 AI 导航项');
-    const merged = await pageEval(`(() => {
+    await waitFor('AI 模型配置加载完成', async () => (await pageEval(`Boolean(document.querySelector('#settings-section-ai .ai-settings .ai-providers'))`)) === true, 10000);
+    const initial = await pageEval(`(() => {
       const section = document.querySelector('#settings-section-ai');
       if (!section) return null;
+      const paneModel = section.querySelector('#settings-ai-pane-model');
+      const paneSecurity = section.querySelector('#settings-ai-pane-security');
       return {
-        hasAiSettings: Boolean(section.querySelector('.ai-settings')),
-        subheading: Array.from(section.querySelectorAll('.settings-subheading')).map(el => el.textContent.trim()),
-        hasSecurity: Boolean(section.querySelector('.agent-security')),
+        tabs: Array.from(section.querySelectorAll('.settings-subtab')).map(el => ({ id: el.getAttribute('data-ai-tab'), text: el.textContent.trim(), active: el.classList.contains('active'), selected: el.getAttribute('aria-selected') === 'true' })),
+        modelVisible: Boolean(paneModel) && getComputedStyle(paneModel).display !== 'none',
+        securityVisible: Boolean(paneSecurity) && getComputedStyle(paneSecurity).display !== 'none',
+        hasFeatures: Boolean(section.querySelector('.ai-features')),
+        hasTranslationLink: Array.from(section.querySelectorAll('#settings-section-ai .ai-settings button')).some(el => el.textContent.includes('翻译')),
       };
     })()`);
-    assert.ok(merged, '应找到 AI 分类分区');
-    assert.equal(merged.hasAiSettings, true, 'AI 分类应仍展示模型配置');
-    assert.equal(merged.hasSecurity, true, 'AI 分类应包含 AI 权限与隐私');
-    assert.deepEqual(merged.subheading, ['AI 权限与隐私'], 'AI 分类内应有“AI 权限与隐私”分组标题');
+    assert.ok(initial, '应找到 AI 分类分区');
+    assert.deepEqual(initial.tabs.map(tab => tab.text), ['模型与助手', 'AI 权限与隐私'], 'AI 分类应有两个分组页签');
+    assert.deepEqual(initial.tabs.map(tab => tab.id), ['model', 'security']);
+    assert.equal(initial.tabs[0].active, true, '默认激活「模型与助手」页签');
+    assert.equal(initial.tabs[0].selected, true);
+    assert.equal(initial.modelVisible, true, '「模型与助手」页签应展示模型配置');
+    assert.equal(initial.securityVisible, false, '未切换页签时权限中心应隐藏');
+    assert.equal(initial.hasFeatures, false, 'AI 分类不应再有翻译设置卡片');
+    assert.equal(initial.hasTranslationLink, false, 'AI 分类内不应再有翻译设置入口');
+
+    // 切换到「AI 权限与隐私」页签：显示权限中心，隐藏模型配置。
+    await clickAiTab('security');
+    await waitSecurityReady();
+    assert.ok((await pageEval(`(() => { const el = document.querySelector('${SECTION}'); return Boolean(el) && getComputedStyle(el).display !== 'none'; })()`)) === true, '权限分区应可见');
+    const switched = await pageEval(`(() => {
+      const section = document.querySelector('#settings-section-ai');
+      const paneModel = section.querySelector('#settings-ai-pane-model');
+      const paneSecurity = section.querySelector('#settings-ai-pane-security');
+      const activeTab = section.querySelector('.settings-subtab.active');
+      return {
+        activeTab: activeTab ? activeTab.getAttribute('data-ai-tab') : '',
+        modelVisible: Boolean(paneModel) && getComputedStyle(paneModel).display !== 'none',
+        securityVisible: Boolean(paneSecurity) && getComputedStyle(paneSecurity).display !== 'none',
+      };
+    })()`);
+    assert.equal(switched.activeTab, 'security');
+    assert.equal(switched.modelVisible, false, '切到权限页签时模型配置应隐藏');
+    assert.equal(switched.securityVisible, true, '权限页签应显示权限中心');
 
     const headings = await pageEval(`Array.from(document.querySelectorAll('${SECTION} .settings-card h2')).map(el => el.textContent.trim())`);
     assert.deepEqual(headings, ['策略模式', '运行模式', '敏感数据类别', '站点规则', '审计日志', '任务 Token 预算', '性能开关', '恢复默认']);

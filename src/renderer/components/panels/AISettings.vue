@@ -704,10 +704,6 @@ onBeforeUnmount(() => {
       <p :id="ids.agentContextWindowHint" class="ai-agent-steps-hint">{{ t('aiPanel.agent.contextWindowHint') }}</p>
       <p v-if="contextError" class="ai-agent-error" role="alert">{{ contextError }}</p>
     </div>
-    <div class="settings-card ai-features">
-      <div><h2>{{ t('aiPanel.translation.title') }}</h2><p>{{ t('aiPanel.translation.description') }}</p></div>
-      <button class="settings-link" @click="act('translation')">{{ t('aiPanel.translation.settings') }} <span aria-hidden="true">→</span></button>
-    </div>
     <ConfirmDialog
       v-if="removeDialog"
       :title="removeDialog.title"

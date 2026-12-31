@@ -44,12 +44,6 @@
 .ai-card-heading p { margin: 5px 0 0; color: var(--muted); font-size: calc(12px * var(--ui-font-scale, 1)); }
 .ai-symbol { display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--line); border-radius: 10px; color: var(--green); background: var(--subtle); }
 .ai-field-hint { margin: 8px 0 0 !important; font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 1.7; color: var(--muted); }
-.ai-features { display: flex; justify-content: space-between; align-items: center; gap: 18px; }
-.ai-features p { font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--muted); margin: 8px 0 0; line-height: 1.8; }
-.ai-features button { flex: none; }
-@media (max-width: 640px) {
-  .ai-features { flex-direction: column; align-items: stretch; gap: 14px; }
-}
 body { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .top {

@@ -39,6 +39,13 @@ const activeCategory = computed<CategoryId>({
 // AI 权限与隐私随 AI 分类一起挂载（不再占用独立分类）。
 const aiVisited = ref(false);
 const translationVisited = ref(false);
+// AI 分类内容较多，分为「模型与助手」「AI 权限与隐私」两个分组页签，避免单页过长。
+type AiTab = 'model' | 'security';
+const aiTab = ref<AiTab>('model');
+const aiTabs = computed<{ id: AiTab; label: string }[]>(() => [
+  { id: 'model', label: t('settings.ai.tab.model') },
+  { id: 'security', label: t('settings.category.agentSecurity') },
+]);
 watch(() => [panelOpen.value, activeCategory.value] as const, ([open, category]) => {
   if (!open) return;
   if (category === 'ai') aiVisited.value = true;
@@ -610,10 +617,27 @@ function applyCustomUrls(): void {
           <SecuritySettings v-show="activeCategory === 'security'" :active="panelOpen && activeCategory === 'security'" />
           <PerformanceSettings v-show="activeCategory === 'performance'" :active="panelOpen && activeCategory === 'performance'" />
           <div v-show="activeCategory === 'ai'" id="settings-section-ai" class="settings-section" role="tabpanel" :aria-label="t('settings.category.ai')">
-            <AISettings v-if="aiVisited" :active="panelOpen && activeCategory === 'ai'" id-prefix="settings-ai-" />
+            <div class="settings-subtabs" role="tablist" :aria-label="t('settings.ai.tabsLabel')">
+              <button
+                v-for="tab in aiTabs"
+                :key="tab.id"
+                type="button"
+                role="tab"
+                class="settings-subtab"
+                :class="{ active: aiTab === tab.id }"
+                :data-ai-tab="tab.id"
+                :aria-selected="aiTab === tab.id"
+                :aria-controls="'settings-ai-pane-' + tab.id"
+                @click="aiTab = tab.id"
+              >{{ tab.label }}</button>
+            </div>
             <template v-if="aiVisited">
-              <h2 class="settings-subheading">{{ t('settings.category.agentSecurity') }}</h2>
-              <AgentSecuritySettings :active="panelOpen && activeCategory === 'ai'" />
+              <div v-show="aiTab === 'model'" id="settings-ai-pane-model" role="tabpanel" :aria-label="t('settings.ai.tab.model')">
+                <AISettings :active="panelOpen && activeCategory === 'ai' && aiTab === 'model'" id-prefix="settings-ai-" />
+              </div>
+              <div v-show="aiTab === 'security'" id="settings-ai-pane-security" role="tabpanel" :aria-label="t('settings.category.agentSecurity')">
+                <AgentSecuritySettings :active="panelOpen && activeCategory === 'ai' && aiTab === 'security'" />
+              </div>
             </template>
           </div>
           <div v-show="activeCategory === 'translation'" id="settings-section-translation" class="settings-section" role="tabpanel" :aria-label="t('settings.category.translation')">

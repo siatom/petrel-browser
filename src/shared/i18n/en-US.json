@@ -6,6 +6,8 @@
   "settings.category.font": "Fonts",
   "settings.category.ai": "AI",
   "settings.category.agentSecurity": "AI Permissions & Privacy",
+  "settings.ai.tabsLabel": "AI settings sections",
+  "settings.ai.tab.model": "Models & Assistant",
   "settings.category.translation": "Translation",
   "settings.category.engines": "Search engines",
   "settings.category.adblock": "Ad blocking",
