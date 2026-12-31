@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { act, settingsView, state } from '../../store/browser';
 import type { SettingsSection } from '../../store/browser';
 import DownloadSettings from './DownloadSettings.vue';
+import { bridge } from '../../api/bridge';
 import type { BookmarkBarMode, ThemeMode } from '../../api/bridge';
 import { LANGUAGES, language, t } from '../../i18n';
 
@@ -49,20 +50,43 @@ const fontSizes = computed(() => [
   { value: 24, label: t('settings.font.size.xl') },
 ]);
 type FontFamilyKey = 'standard' | 'serif' | 'sansSerif' | 'monospace' | 'math';
-const fontFamilies = computed<{ key: FontFamilyKey; label: string; placeholder: string; sample: string }[]>(() => [
-  { key: 'standard', label: t('settings.font.standard'), placeholder: t('settings.font.defaultPlaceholder', { name: 'Times New Roman' }), sample: t('settings.font.sample.standard') },
-  { key: 'serif', label: t('settings.font.serif'), placeholder: t('settings.font.defaultPlaceholder', { name: 'Times New Roman' }), sample: t('settings.font.sample.serif') },
-  { key: 'sansSerif', label: t('settings.font.sansSerif'), placeholder: t('settings.font.defaultPlaceholder', { name: 'Arial' }), sample: t('settings.font.sample.sansSerif') },
-  { key: 'monospace', label: t('settings.font.monospace'), placeholder: t('settings.font.defaultPlaceholder', { name: 'Courier New' }), sample: t('settings.font.sample.monospace') },
-  { key: 'math', label: t('settings.font.math'), placeholder: t('settings.font.defaultPlaceholder', { name: 'Latin Modern Math' }), sample: t('settings.font.sample.math') },
-]);
-const fontOptions = [
+// 除数学字体需展示数学符号外，各类字体使用相同样例文字以便直观对比字形差异。
+const fontFamilies = computed<{ key: FontFamilyKey; label: string; placeholder: string; sample: string }[]>(() => {
+  const sample = t('settings.font.sample.common');
+  return [
+    { key: 'standard', label: t('settings.font.standard'), placeholder: t('settings.font.defaultPlaceholder', { name: 'Times New Roman' }), sample },
+    { key: 'serif', label: t('settings.font.serif'), placeholder: t('settings.font.defaultPlaceholder', { name: 'Times New Roman' }), sample },
+    { key: 'sansSerif', label: t('settings.font.sansSerif'), placeholder: t('settings.font.defaultPlaceholder', { name: 'Arial' }), sample },
+    { key: 'monospace', label: t('settings.font.monospace'), placeholder: t('settings.font.defaultPlaceholder', { name: 'Courier New' }), sample },
+    { key: 'math', label: t('settings.font.math'), placeholder: t('settings.font.defaultPlaceholder', { name: 'Latin Modern Math' }), sample: t('settings.font.sample.math') },
+  ];
+});
+// 枚举失败时的兜底候选；正常情况由主进程读取系统 + 用户安装字体后替换。
+const builtinFontOptions = [
   'Microsoft YaHei', 'Microsoft YaHei UI', 'SimSun', 'SimHei', 'KaiTi', 'FangSong', 'DengXian',
   'PingFang SC', 'Songti SC', 'Heiti SC', 'Kaiti SC', 'Noto Sans CJK SC', 'Noto Serif CJK SC',
   'Segoe UI', 'Arial', 'Helvetica Neue', 'Times New Roman', 'Georgia', 'Cambria', 'Calibri',
   'Verdana', 'Tahoma', 'Consolas', 'Courier New', 'Menlo', 'Monaco', 'DejaVu Sans', 'Liberation Serif',
   'Cambria Math', 'Latin Modern Math', 'STIX Two Math', 'XITS Math', 'Noto Sans Math', 'DejaVu Math TeX Gyre',
 ];
+const fontOptions = ref<string[]>(builtinFontOptions);
+let fontsLoaded = false;
+async function loadSystemFonts(): Promise<void> {
+  if (fontsLoaded) return;
+  fontsLoaded = true;
+  try {
+    const { fonts } = await bridge.listFonts();
+    if (!Array.isArray(fonts) || !fonts.length) return;
+    fontOptions.value = [...new Set([...builtinFontOptions, ...fonts])]
+      .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }));
+    if (fontDropdown.value) {
+      fontActiveIndex.value = fontOptions.value.indexOf(fontDraft.value[fontDropdown.value.key].trim());
+      void nextTick(centerFontOption);
+    }
+  } catch {
+    // 枚举不可用时保留内置候选
+  }
+}
 // 与主进程 font-settings.js 中 Chromium 的默认字体族保持一致，预览未配置时展示网页的真实默认效果。
 const fontFallbacks: Record<FontFamilyKey, string> = {
   standard: '"Times New Roman", serif',
@@ -80,6 +104,8 @@ for (const family of fontFamilies.value) {
     fontDraft.value[family.key] = value;
   });
 }
+// Tab 补全后立即失焦会触发 change，用它避免重复提交同一次补全。
+let fontTabCompletion: { key: FontFamilyKey; value: string } | null = null;
 function previewFamily(key: FontFamilyKey): string {
   const value = fontDraft.value[key].trim();
   return value ? value + ', ' + fontFallbacks[key] : fontFallbacks[key];
@@ -92,20 +118,152 @@ const previewSlots = computed(() => fontFamilies.value.map(family => ({
 function selectFontSize(size: number): void {
   act('font-set', { size });
 }
+// 输入时定位到第一个匹配的字体（前缀优先，包含兜底），列表仍全量展示。
+function firstFontMatch(value: string): number {
+  const query = value.trim().toLowerCase();
+  if (!query) return -1;
+  const options = fontOptions.value;
+  for (let i = 0; i < options.length; i++) if (options[i].toLowerCase().startsWith(query)) return i;
+  for (let i = 0; i < options.length; i++) if (options[i].toLowerCase().includes(query)) return i;
+  return -1;
+}
 function updateFontDraft(key: FontFamilyKey, event: Event): void {
   fontDraft.value[key] = (event.target as HTMLInputElement).value;
+  if (fontDropdown.value?.key !== key) return;
+  const match = firstFontMatch(fontDraft.value[key]);
+  if (match < 0) return;
+  fontActiveIndex.value = match;
+  void nextTick(centerFontOption);
 }
 function commitFontFamily(key: FontFamilyKey, event: Event): void {
   const value = (event.target as HTMLInputElement).value.trim();
   fontDraft.value[key] = value;
+  if (fontTabCompletion?.key === key && fontTabCompletion.value === value) {
+    fontTabCompletion = null;
+    return;
+  }
   if (value === state.font[key]) return;
   act('font-set', { [key]: value });
 }
 function clearFontFamily(key: FontFamilyKey): void {
   fontDraft.value[key] = '';
+  closeFontDropdown();
   if (!state.font[key]) return;
   act('font-set', { [key]: '' });
 }
+// 字体族下拉：选项始终全量展示，打开时把当前字体滚动到列表垂直中央。
+const FONT_DROPDOWN_MAX_HEIGHT = 260;
+type FontDropdownState = { key: FontFamilyKey; left: number; width: number; maxHeight: number; top?: number; bottom?: number };
+const fontDropdown = ref<FontDropdownState | null>(null);
+const fontActiveIndex = ref(-1);
+const fontDropdownRef = ref<HTMLElement | null>(null);
+const fontDropdownValue = computed(() => fontDropdown.value ? fontDraft.value[fontDropdown.value.key].trim() : '');
+const fontDropdownStyle = computed<Record<string, string>>(() => {
+  const d = fontDropdown.value;
+  if (!d) return {};
+  return {
+    left: d.left + 'px', width: d.width + 'px', 'max-height': d.maxHeight + 'px',
+    ...(d.top === undefined ? { bottom: (d.bottom ?? 0) + 'px' } : { top: d.top + 'px' }),
+  };
+});
+function centerFontOption(): void {
+  const list = fontDropdownRef.value;
+  if (!list) return;
+  if (fontActiveIndex.value < 0) { list.scrollTop = 0; return; }
+  const item = list.children[fontActiveIndex.value] as HTMLElement | undefined;
+  if (!item) return;
+  const listRect = list.getBoundingClientRect();
+  const itemRect = item.getBoundingClientRect();
+  list.scrollTop += itemRect.top - listRect.top - (listRect.height - itemRect.height) / 2;
+}
+function onFontOutsidePointer(event: PointerEvent): void {
+  const target = event.target as Node | null;
+  if (fontDropdownRef.value && target && fontDropdownRef.value.contains(target)) return;
+  if (target instanceof Element && target.closest('.font-field-control')) return;
+  closeFontDropdown();
+}
+function onFontScroll(event: Event): void {
+  if (event.target === fontDropdownRef.value) return;
+  closeFontDropdown();
+}
+function unbindFontDropdownEvents(): void {
+  document.removeEventListener('pointerdown', onFontOutsidePointer, true);
+  document.removeEventListener('scroll', onFontScroll, true);
+  window.removeEventListener('resize', closeFontDropdown);
+}
+function openFontDropdown(key: FontFamilyKey, input: HTMLInputElement): void {
+  const rect = input.getBoundingClientRect();
+  const below = window.innerHeight - rect.bottom - 8;
+  const above = rect.top - 8;
+  const up = below < 180 && above > below;
+  fontDropdown.value = {
+    key, left: rect.left, width: rect.width,
+    maxHeight: Math.max(96, Math.min(FONT_DROPDOWN_MAX_HEIGHT, up ? above : below)),
+    ...(up ? { bottom: window.innerHeight - rect.top + 4 } : { top: rect.bottom + 4 }),
+  };
+  fontActiveIndex.value = fontOptions.value.indexOf(fontDraft.value[key].trim());
+  unbindFontDropdownEvents();
+  document.addEventListener('pointerdown', onFontOutsidePointer, true);
+  document.addEventListener('scroll', onFontScroll, true);
+  window.addEventListener('resize', closeFontDropdown);
+  void nextTick(centerFontOption);
+}
+function closeFontDropdown(): void {
+  fontDropdown.value = null;
+  fontActiveIndex.value = -1;
+  unbindFontDropdownEvents();
+}
+function openFontFromEvent(key: FontFamilyKey, event: Event): void {
+  if (event.currentTarget instanceof HTMLInputElement) openFontDropdown(key, event.currentTarget);
+}
+function openFontFromButton(key: FontFamilyKey, event: MouseEvent): void {
+  const input = (event.currentTarget as HTMLElement).parentElement?.querySelector('input');
+  if (input) openFontDropdown(key, input);
+}
+function selectFontOption(name: string): void {
+  const key = fontDropdown.value?.key;
+  if (!key) return;
+  fontDraft.value[key] = name;
+  if (name !== state.font[key]) act('font-set', { [key]: name });
+  closeFontDropdown();
+}
+function onFontInputKeydown(key: FontFamilyKey, event: KeyboardEvent): void {
+  if (event.key === 'Escape') { closeFontDropdown(); return; }
+  if (event.key === 'Tab') {
+    const match = firstFontMatch(fontDraft.value[key]);
+    if (match < 0) return;
+    const name = fontOptions.value[match];
+    const input = event.currentTarget;
+    // 同步写入 DOM，保证随后失焦触发的 change 读到补全值而非部分输入。
+    if (input instanceof HTMLInputElement) input.value = name;
+    fontDraft.value[key] = name;
+    fontTabCompletion = { key, value: name };
+    if (name !== state.font[key]) act('font-set', { [key]: name });
+    closeFontDropdown();
+    return; // 不拦截 Tab，焦点按默认行为继续移动
+  }
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    if (fontDropdown.value?.key !== key) {
+      openFontDropdown(key, event.currentTarget as HTMLInputElement);
+      if (fontActiveIndex.value < 0) fontActiveIndex.value = 0;
+    } else {
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      fontActiveIndex.value = (fontActiveIndex.value + step + fontOptions.value.length) % fontOptions.value.length;
+    }
+    void nextTick(centerFontOption);
+    return;
+  }
+  if (event.key === 'Enter' && fontDropdown.value?.key === key && fontActiveIndex.value >= 0) {
+    event.preventDefault();
+    selectFontOption(fontOptions.value[fontActiveIndex.value]);
+  }
+}
+watch(activeCategory, value => {
+  closeFontDropdown();
+  if (value === 'font') void loadSystemFonts();
+}, { immediate: true });
+onBeforeUnmount(closeFontDropdown);
 const defaultBrowserBadge = computed(() => {
   const browser = state.defaultBrowser;
   if (!browser.ready) return t('settings.defaultBrowser.badge.checking');
@@ -271,13 +429,19 @@ function applyCustomUrls(): void {
                   <span class="font-field-control">
                     <input
                       type="text"
-                      list="font-family-options"
                       :value="fontDraft[family.key]"
                       :placeholder="family.placeholder"
+                      :aria-label="family.label"
+                      role="combobox"
+                      aria-controls="font-family-dropdown"
+                      :aria-expanded="fontDropdown?.key === family.key"
                       autocomplete="off"
                       spellcheck="false"
                       @input="updateFontDraft(family.key, $event)"
                       @change="commitFontFamily(family.key, $event)"
+                      @focus="openFontFromEvent(family.key, $event)"
+                      @click="openFontFromEvent(family.key, $event)"
+                      @keydown="onFontInputKeydown(family.key, $event)"
                     >
                     <button
                       v-if="fontDraft[family.key]"
@@ -292,12 +456,45 @@ function applyCustomUrls(): void {
                         <path d="M3 3v5h5"/>
                       </svg>
                     </button>
+                    <button
+                      type="button"
+                      class="font-field-toggle"
+                      :title="t('settings.font.choose')"
+                      :aria-label="t('settings.font.choose')"
+                      :aria-expanded="fontDropdown?.key === family.key"
+                      @click.prevent="openFontFromButton(family.key, $event)"
+                    >
+                      <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                    </button>
                   </span>
                 </label>
               </div>
-              <datalist id="font-family-options">
-                <option v-for="name in fontOptions" :key="name" :value="name"></option>
-              </datalist>
+              <Teleport to="body">
+                <div
+                  v-if="fontDropdown"
+                  id="font-family-dropdown"
+                  ref="fontDropdownRef"
+                  class="font-dropdown"
+                  :style="fontDropdownStyle"
+                  role="listbox"
+                  :aria-label="t('settings.font.choose')"
+                >
+                  <button
+                    v-for="(name, index) in fontOptions"
+                    :key="name"
+                    type="button"
+                    class="font-dropdown-option"
+                    :class="{ active: index === fontActiveIndex, selected: name === fontDropdownValue }"
+                    role="option"
+                    :aria-selected="name === fontDropdownValue"
+                    @pointerenter="fontActiveIndex = index"
+                    @click="selectFontOption(name)"
+                  >
+                    <span>{{ name }}</span>
+                    <svg v-if="name === fontDropdownValue" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+                  </button>
+                </div>
+              </Teleport>
               <p v-if="state.font.message" class="settings-meta" role="status">{{ state.font.message }}</p>
             </div>
           </div>

@@ -411,6 +411,7 @@ export interface BrowserBridge {
   manageAbout(action: string, value?: unknown): Promise<{ state?: AboutState; error?: string }>;
   manageAria2(action: string, value?: unknown): Promise<{ state?: Aria2State; error?: string }>;
   manageDownloadSettings(action: string, value?: unknown): Promise<DownloadSettingsResult>;
+  listFonts(): Promise<{ fonts: string[] }>;
   act(action: string, value?: unknown): void;
   onState(callback: (state: BrowserStateUpdate) => void): void;
   initialState(): Promise<BrowserStateUpdate | null>;

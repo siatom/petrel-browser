@@ -32,24 +32,43 @@
 .font-field { display: grid; gap: 7px; font-size: 12px; color: var(--muted); }
 .font-field-control { position: relative; display: flex; min-width: 0; }
 .font-field input {
-  width: 100%; min-width: 0; padding: 9px 34px 9px 11px; border: 1px solid var(--line); border-radius: 7px;
+  width: 100%; min-width: 0; padding: 9px 60px 9px 11px; border: 1px solid var(--line); border-radius: 7px;
   background: var(--input); color: var(--text); font-size: 13px;
 }
 .font-field input::placeholder { color: var(--placeholder); }
 .font-field input:focus-visible { outline: 2px solid var(--focus-strong); outline-offset: 1px; }
-.font-field-clear {
-  position: absolute; top: 50%; right: 4px; transform: translateY(-50%);
+.font-field-clear, .font-field-toggle {
+  position: absolute; top: 50%; transform: translateY(-50%);
   display: grid; place-items: center; width: 26px; height: 26px; border-radius: 6px; color: var(--muted);
   transition: background .15s ease, color .15s ease;
 }
-.font-field-clear:hover { background: var(--hover); color: var(--green); }
-.font-field-clear .lucide-icon { width: 14px; height: 14px; stroke-width: 2; }
+.font-field-clear { right: 30px; }
+.font-field-toggle { right: 4px; }
+.font-field-clear:hover, .font-field-toggle:hover, .font-field-toggle[aria-expanded="true"] { background: var(--hover); color: var(--green); }
+.font-field-clear .lucide-icon, .font-field-toggle .lucide-icon { width: 14px; height: 14px; stroke-width: 2; }
+.font-dropdown {
+  position: fixed; z-index: 40; display: grid; align-content: start; gap: 1px; padding: 5px;
+  border: 1px solid var(--line); border-radius: 9px; background: var(--surface);
+  box-shadow: 0 12px 30px var(--shadow); overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: var(--line) transparent;
+}
+.font-dropdown::-webkit-scrollbar { width: 5px; }
+.font-dropdown::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+.font-dropdown-option {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0;
+  padding: 7px 9px; border-radius: 6px; color: var(--text); font-size: 13px; text-align: left;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.font-dropdown-option span { overflow: hidden; text-overflow: ellipsis; }
+.font-dropdown-option:hover, .font-dropdown-option.active { background: var(--hover); }
+.font-dropdown-option.selected { color: var(--green); font-weight: 600; }
+.font-dropdown-option .lucide-icon { flex: none; width: 14px; height: 14px; stroke-width: 2; }
 @media (max-width: 640px) {
   .font-field-grid { grid-template-columns: 1fr; }
   .font-preview-item { grid-template-columns: 1fr; gap: 4px; }
   .font-preview-label { flex-direction: row; align-items: baseline; gap: 6px; }
 }
-@media (prefers-reduced-motion: reduce) { .font-field-clear { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .font-field-clear, .font-field-toggle { transition: none; } }
 
 .adblock-enable, .settings-switch {
   display: flex; align-items: center; gap: 12px; padding: 12px 14px;

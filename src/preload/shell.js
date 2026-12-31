@@ -27,4 +27,5 @@ contextBridge.exposeInMainWorld('browser', {
   manageAbout: (action, value) => ipcRenderer.invoke('about:manage', action, value),
   manageAria2: (action, value) => ipcRenderer.invoke('aria2:settings', action, value),
   manageDownloadSettings: (action, value) => ipcRenderer.invoke('download:settings', action, value),
+  listFonts: () => ipcRenderer.invoke('font:list'),
 });

@@ -26,6 +26,7 @@ const { createAdBlock } = require('./adblock');
 const { createFullscreenExit } = require('./fullscreen-exit');
 const { readerState, canReadPage } = require('./reader');
 const { defaultFontSettings, isDefaultFontSettings, normalizeFontSettings, loadFontSettings, saveFontSettings, fontWebPreferences, cdpFontSizes, cdpFontFamilies } = require('./font-settings');
+const { listSystemFonts } = require('./font-list');
 const { defaultDownloadSettings, normalizeDownloadSettings, loadDownloadSettings, saveDownloadSettings, isDirectory } = require('./download-settings');
 const { ancestors, updateBookmarks, mergeBookmarks, syncBookmarkIcons, bookmarkIconOrigins, associateBookmarkIcons, bookmarkFolderList, bookmarkFolderPath, resolveBookmarkFolder } = require('./bookmarks');
 const { bookmarkItems, openBookmarkPopup } = require('./bookmark-popup');
@@ -3186,6 +3187,7 @@ app.whenReady().then(() => {
   ipcMain.on('i18n:sync', event => { event.returnValue = i18n.catalog(); });
   ipcMain.handle('aria2:settings', aria2Settings);
   ipcMain.handle('download:settings', manageDownloadSettings);
+  ipcMain.handle('font:list', async event => ({ fonts: trustShell(event) ? await listSystemFonts() : [] }));
   ipcMain.handle('browser:state', event => trustShell(event) ? buildStateMessage(true) : null);
   ipcMain.on('browser:action', handle);
   ipcMain.on('page:reader', handleReaderEvent);
