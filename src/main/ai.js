@@ -361,12 +361,73 @@ async function readChatStream(response, protocol, onDelta) {
   return { content: content.trim(), toolCalls: validCalls, usage };
 }
 
+// S10：模型出站唯一出口钩子（request.beforeSend）。在按协议组装 body 之前调用，
+// 入参为 provider-neutral 请求视图 { system, messages, tools }（浅拷贝），调用方可拦截/改写/拒绝：
+//   - 返回 { payload: { system, messages, tools } } → 使用新视图继续组装与发送；
+//   - 返回 { error: string } → 直接返回该错误，不发任何网络请求；
+//   - 返回 undefined / null → 使用原视图；
+//   - 抛错 → 返回 ai.error.requestError（AbortError → agent.error.cancelled）；
+//   - 调用前/调用中 signal 中止 → 返回 agent.error.cancelled；钩子最长 90s（与请求超时一致）。
+function normalizeBeforeSendView(value, fallback) {
+  if (!value || typeof value !== 'object') return fallback;
+  return {
+    system: typeof value.system === 'string' ? value.system : '',
+    messages: Array.isArray(value.messages) ? value.messages : [],
+    tools: Array.isArray(value.tools) ? value.tools : [],
+  };
+}
+
+function runBeforeSend(beforeSend, view, signal) {
+  const cancelled = { error: t('agent.error.cancelled') };
+  if (signal?.aborted) return Promise.resolve(cancelled);
+  return new Promise(resolve => {
+    let settled = false;
+    let timer = null;
+    const onAbort = () => finish(cancelled);
+    const onTimeout = () => finish({ error: t('ai.error.timeout') });
+    function finish(result) {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+      resolve(result);
+    }
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    timer = setTimeout(onTimeout, 90000);
+    if (typeof timer.unref === 'function') timer.unref();
+    Promise.resolve()
+      .then(() => beforeSend(view))
+      .then(outcome => {
+        if (signal?.aborted) return finish(cancelled);
+        if (!outcome || typeof outcome !== 'object') return finish({ payload: view });
+        if (outcome.error !== undefined && outcome.error !== null) {
+          return finish({ error: typeof outcome.error === 'string' && outcome.error ? outcome.error : t('ai.error.requestError') });
+        }
+        if (outcome.payload && typeof outcome.payload === 'object') {
+          return finish({ payload: normalizeBeforeSendView(outcome.payload, view) });
+        }
+        return finish({ payload: view });
+      }, error => {
+        if (error?.name === 'AbortError' || signal?.aborted) return finish(cancelled);
+        if (error?.name === 'TimeoutError') return finish({ error: t('ai.error.timeout') });
+        return finish({ error: t('ai.error.requestError') });
+      });
+  });
+}
+
 async function chatAI(settings, request, signal, onDelta) {
   const { endpoint, key, model, protocol } = settings;
   const streaming = typeof onDelta === 'function';
-  const system = typeof request?.system === 'string' ? request.system : '';
-  const messages = Array.isArray(request?.messages) ? request.messages : [];
-  const tools = Array.isArray(request?.tools) ? request.tools : [];
+  let system = typeof request?.system === 'string' ? request.system : '';
+  let messages = Array.isArray(request?.messages) ? request.messages : [];
+  let tools = Array.isArray(request?.tools) ? request.tools : [];
+  if (typeof request?.beforeSend === 'function') {
+    const hook = await runBeforeSend(request.beforeSend, { system, messages, tools }, signal);
+    if (hook.error !== undefined) return { error: hook.error };
+    system = hook.payload.system;
+    messages = hook.payload.messages;
+    tools = hook.payload.tools;
+  }
   let url = endpoint;
   const headers = { 'Content-Type': 'application/json' };
   let body;
