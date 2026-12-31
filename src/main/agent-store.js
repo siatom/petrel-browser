@@ -65,19 +65,47 @@ function electronSafeStorage() {
   return null;
 }
 
-async function detectEncryption() {
-  const storage = electronSafeStorage();
-  if (!storage) return null;
-  try {
-    if (!await storage.isAsyncEncryptionAvailable()) return null;
-    if (process.platform === 'linux' && storage.getSelectedStorageBackend() === 'basic_text') return null;
-    return storage;
-  } catch {
-    return null;
+  // 注入的加密实现（测试用假 safeStorage）优先；未注入时按 Electron safeStorage 探测。
+  async function detectEncryption(injectedEncryption) {
+    if (injectedEncryption) {
+      try {
+        const available = typeof injectedEncryption.isAsyncEncryptionAvailable === 'function'
+          ? await injectedEncryption.isAsyncEncryptionAvailable()
+          : true;
+        if (!available) return null;
+        if (typeof injectedEncryption.encryptStringAsync !== 'function' || typeof injectedEncryption.decryptStringAsync !== 'function') return null;
+        return injectedEncryption;
+      } catch {
+        return null;
+      }
+    }
+    const storage = electronSafeStorage();
+    if (!storage) return null;
+    try {
+      if (!await storage.isAsyncEncryptionAvailable()) return null;
+      if (process.platform === 'linux' && storage.getSelectedStorageBackend() === 'basic_text') return null;
+      return storage;
+    } catch {
+      return null;
+    }
   }
-}
 
-function createAgentStore(dataDir) {
+/**
+ * 创建会话持久化存储。
+ * P3 / PF4：运行循环与交互路径上的保存全部走异步合并写（不在调用栈同步落盘）——
+ * - `saveConversation/saveMeta/saveSkills` 只把「最新状态」放进每个文件的槽位（旧状态被覆盖），立即返回；
+ * - 每个文件同一时间只有一个后台 worker（async encrypt + write tmp + rename），
+ *   高频连续保存（如流式输出期间 touchConversation → 400ms 防抖）最终只落盘最新一份，不会排队写 N 次；
+ * - `flush()` 等待所有 worker 结束（退出/切换会话/测试可控），保证数据完整。
+ * @param {string} dataDir
+ * @param {{ encryption?: { isAsyncEncryptionAvailable?: () => boolean|Promise<boolean>, encryptStringAsync: Function, decryptStringAsync: Function } }} [options]
+ *   `encryption` 仅用于测试注入假 safeStorage（生产不传，默认按 Electron safeStorage 探测）。
+ */
+function createAgentStore(dataDir, options) {
+  const storeOptions = options && typeof options === 'object' ? options : {};
+  const injectedEncryption = storeOptions.encryption && typeof storeOptions.encryption === 'object'
+    ? storeOptions.encryption
+    : null;
   const conversationsDir = path.join(dataDir, 'conversations');
   const skillsFile = path.join(dataDir, 'skills.bin');
   const metaFile = path.join(dataDir, 'meta.bin');
@@ -237,7 +265,7 @@ function createAgentStore(dataDir) {
 
   async function init() {
     await fsp.mkdir(conversationsDir, { recursive: true }).catch(() => {});
-    crypto = await detectEncryption();
+    crypto = await detectEncryption(injectedEncryption);
     await migrateLegacy();
 
     const skillsRaw = await readJson(skillsFile, null);

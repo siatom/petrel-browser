@@ -1,7 +1,21 @@
 const { randomUUID } = require('node:crypto');
 const presets = require('../shared/ai-providers.json');
-const { openEncryptedSettings } = require('./encrypted-settings');
-const { t } = require('./i18n');
+
+// ---------------------------------------------------------------------------
+// P3 / PF7 启动懒加载
+// ---------------------------------------------------------------------------
+// 顶层只保留 node:crypto 与 1.5KB 的供应商预设（纯数据，仅用于参数校验/预设匹配）。
+// - encrypted-settings 会 require('electron')（safeStorage），只在 openAI() 打开设置文件时才需要；
+// - i18n 会加载约 160KB 的中英文语言包 JSON，仅错误文案与提示需要。
+// 二者改为首次使用时 require 并缓存，避免 require('ai.js') 承担设置/语言包/Electron 解析成本。
+let i18nModule = null;
+function t(key, vars) {
+  if (!i18nModule) i18nModule = require('./i18n');
+  return i18nModule.t(key, vars);
+}
+function openEncryptedSettings(file, normalize) {
+  return require('./encrypted-settings').openEncryptedSettings(file, normalize);
+}
 
 const protocols = ['openai', 'anthropic', 'gemini', 'ollama'];
 const localHosts = ['localhost', '127.0.0.1', '[::1]'];

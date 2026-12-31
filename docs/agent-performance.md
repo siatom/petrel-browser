@@ -447,11 +447,43 @@ startup.aiModuleColdLoadMs: 相对基线劣化 +64.9%（容差 10.0%）；启动
 - 其余 Electron 指标全部通过：`electron.idle.totalRssMB=394.746MB`（−0.5%）、`electron.idle.mainRssMB=118.645MB`（+0.2%）、`electron.idle.cpuPercent=0.026%`（≤1%）、`electron.idle.eventLoopDelayP95Ms=16.245ms`（+0.6%，≤20ms）、`electron.longPage.eventLoopDelayP95Ms=16.409ms`（+2.3%，≤20ms）、`electron.pageLoadFcpMs=16ms` / `LcpMs=16ms`（≤20ms）、`electron.tabs16.totalRssMB=1694.434MB`（−0.6%）、`electron.tabs16.rssDeltaMB=1298.539MB`（−0.7%）；`electron.longPage.loadMs=148.231ms`（+38.3%）为 `diagnostic`，仅报告不判定。
 - 该次 Electron 报告用 `--out` 写到临时文件，未覆盖默认的 `tests/perf/last-gate.json`（默认报告为 §10.7.1 的 Node 侧运行）。
 
+### 10.7.3 P3（模块懒加载/热路径）落地后的门禁结果（真实运行）
+
+- 命令：`node tests/perf/gate.cjs --json`；`checkedAt 2026-12-31T18:29:39.576Z`；耗时 **4283ms**；共享机器（同期有其他 agent 负载）。
+- 代码：分支 `feat/wt-p3-hotpath`（基于 main `b36863f`，改动未提交时测得；`tests/perf/baseline.json` 与 `tests/perf/gate.cjs` 判定规则/阈值**均未修改**）。
+- **verdict = PASS**（退出码 0）：`pass 12 / fail 0 / skip 15`（共 27 项；11 项 `electron.*` 未指定 `--electron` → `skip`，4 项 `diagnostic` → `skip`）。
+
+| 状态 | 指标 | P3 前（§10.7.1） | P3 后（本次） | 基线 | 生效阈值 | 变化 |
+|---|---|---|---|---|---|---|
+| **PASS** | `startup.agentModuleColdLoadMs` | 46.805 ms（FAIL） | 9.412 ms | 14.471 ms | 17.006 ms（且 ≤30ms） | 相对基线 −35.0%，≤30ms 启动增量预算；较 P3 前 −79.9% |
+| **PASS** | `startup.agentModuleRssDeltaMB` | 5.285 MB（FAIL） | 1.27 MB | 3.406 MB | 3.747 MB | 相对基线 −62.7%；较 P3 前 −76.0% |
+| **PASS** | `startup.aiModuleColdLoadMs` | 17.061 ms（FAIL） | 8.271 ms | 12.997 ms | 14.297 ms | 相对基线 −36.4%；较 P3 前 −51.5% |
+| PASS | `startup.aiModuleRssDeltaMB` | 3.676 MB | 1.297 MB | 3.441 MB | 3.785 MB | 相对基线 −62.3% |
+| PASS | `idle.rssMB` | 52.996 MB | 49.422 MB | 55.488 MB | 61.037 MB | 相对基线 −10.9% |
+| PASS | `idle.cpuPercent` | 0 % | 0 % | 0 % | 2 % | 3×800ms 窗口中位数 0% |
+| PASS | `idle.eventLoopDelayP95Ms` | 16.171 ms | 16.196 ms | 16.056 ms | 17.662 ms（且 ≤20ms） | +0.9% |
+| PASS | `idle.eventLoopDelayMaxMs` | 16.458 ms | 16.531 ms | 16.458 ms | 50 ms | 3×800ms 窗口 |
+| PASS | `idle.agentTimers`（P4） | 0 个 | 0 个 | — | 0 个 | `agentEvents` 空闲 `timerActive=false, active=false, buffered=0` |
+| PASS | `idle.agentListeners`（P4） | 0 个 | 0 个 | — | 0 个 | `agentEvents.subscriberCount() === 0` |
+| PASS | `preprocess.planBudgetTrimP95Ms`（P4 代理） | 1.029 ms | 0.621 ms | — | 30 ms | 50 次采样（夹具同 §10.7.1） |
+| PASS | `pageScript.snapshotScriptP95Ms`（P4 代理） | 0.264 ms | 0.300 ms | — | 50 ms | 50 次采样（合成 DOM 夹具） |
+| SKIP | 其余 `idle.*` diagnostic（`heapUsedMB` 5.184MB / `eventLoopDelayP50Ms` 15.565ms / `cpuWall*` 0） | — | — | — | — | 仅报告 |
+| SKIP | `electron.*`（11 项） | — | — | 见基线 | — | 未指定 `--electron` |
+
+- 说明：P3 前（§10.7.3 表左列）为同一 worktree 内 P3 改动前的真实采集（`checkedAt 2026-12-31T18:19:17.893Z`，`verdict=FAIL`，pass 9 / fail 3 / skip 15，耗时 4388ms）；本次 P3 后列见上。两次都在共享机器上测得，冷加载绝对值随负载波动（早些时候空闲探针 `coldprobe` 得到 agent ≈4.0–5.6ms / ai ≈4.6–5.7ms，RSS 增量 ≈0.85MB / 0.56MB；门禁 5 次子进程取中位数的口径下为 9.4ms / 8.3ms），但均显著低于相对阈值与 ≤30ms 绝对预算。
+- 门禁提示（非失败）：`startup.agentModuleColdLoadMs 基线自身变异 17.5% > 15%，相对门禁按噪声阈值放宽并以绝对上限兜底`——属于基线自身噪声说明，与 P3 改动无关。
+- 自测：`node tests/perf/gate-selftest.cjs` → 9 个场景全部通过（输出同 §10.5），判定逻辑未被改动。
+
+### 10.7.4 P3 之前的历史记录
+
+- 上表「P3 前」列即 §10.7.1 的三项 FAIL 现场（`startup.agentModuleColdLoadMs / agentModuleRssDeltaMB / aiModuleColdLoadMs`），保留作为回归对照；Electron 级 `--electron` 实跑见 §10.7.2。
+
 ## 10.8 基线切换与“改造后基线”
 
 - 默认门禁对比 `tests/perf/baseline.json`（P1 改造前基线，数值未改）。本仓库在 P1 之后已合入阶段 1–3 多个模块；`startup.agentModuleColdLoadMs` / `startup.aiModuleColdLoadMs` / `startup.agentModuleRssDeltaMB` 相对改造前基线已明显增长，而 P3（模块懒加载/热路径优化）尚未合入。这属于**门禁按设计捕获到的真实回归**，本波次不修改基线数值、也不放宽门禁来掩盖它。
 - 有意变更（例如 P3 完成）评审通过后，可用 `node tests/perf/collect-after-baseline.cjs [--electron]` 生成 `tests/perf/baseline.after.json`（独立文件，不覆盖 `baseline.json`），再用 `node tests/perf/gate.cjs --baseline tests/perf/baseline.after.json` 对比；是否提交 `baseline.after.json` 由维护者评审决定，提交说明需附 `capturedAt`、命令与 git commit。
 - 在 P3 落地或基线刷新之前，`node tests/perf/gate.cjs` 在 main 上会如实返回 `verdict=fail`（退出码 1）；`tests/perf/gate-selftest.cjs` 与 `pnpm test` 不受影响（自测只校验判定逻辑本身）。
+- **更新（P3 落地）**：P3 模块懒加载/热路径改造合入后（分支 `feat/wt-p3-hotpath`），同一份 `baseline.json` 与判定规则下 `node tests/perf/gate.cjs` 已恢复 `verdict=pass`（pass 12 / fail 0 / skip 15），无需切换或放宽基线，实测见 §10.7.3。
 
 ## 10.9 P4 未采集 / 代理口径与遗留项
 
@@ -470,3 +502,41 @@ startup.aiModuleColdLoadMs: 相对基线劣化 +64.9%（容差 10.0%）；启动
 
 - 未修改：`src/main/agent.js`、`src/main/index.js`、`src/main/agent-policy-store.js`、`src/renderer/**`、`src/preload/**`、`src/shared/i18n/**`、`src/shared/agent-tool-meta.js`、`package.json`、`tests/perf/baseline.json` 及任何既有 `tests/*.test.cjs`；仅 `.gitignore` 追加 `tests/perf/last-gate.json`。
 - 无新增依赖；新增代码均为 CommonJS、中文注释；`src/main/context/runtime-mode.js` 无定时器/监听（空闲零开销，单测以子进程计数验证）。
+
+## 10.10 P3 热路径与 P2 采集零空闲收口（实现要点与测量方法）
+
+**P2 采集层零空闲（验收）**
+
+- `src/main/context/events.js`（A1 事件总线）：无订阅者时 `publish` 为 O(1) 空操作，不分配环形缓冲、不创建合批定时器；`stats()` 暴露 `subscribers/timerActive/active/buffered`，取消订阅后缓冲与定时器全部释放。门禁 `idle.agentTimers=0`、`idle.agentListeners=0` 与 `tests/agent-perf-hotpath.test.cjs` 子进程探针双重验证。
+- `src/main/context/providers/builtin.js`：5 个内置 Provider（console/storage/network/tabs/downloads）全部 `autoActivate=false`，注册后 `registry.stats().started=0, subscriptions=0`，未启动时零监听零定时器（`tests/agent-context-providers.test.cjs` + 本次新增探针复核）。
+- `src/main/index.js` 启动路径：不再在模块顶层 `require('./agent' | './ai' | './agent-policy-actions' | './page-snapshot')`，也不在启动时创建 Agent 实例；Agent 实例改为 `ensureAgent()` 按需创建——首次打开侧栏（`toggleAgent`）、查询 `state`、发消息或策略/审计动作时才加载 `agent.js` 并实例化（存储初始化、策略/设置读取、审计存储、事件订阅随之延后到真正使用）。`require('./ai').openAI(...)` 仍保留在原 `setImmediate` 启动后流程（翻译/AI 设置依赖该服务），但模块解析不再在启动首帧同步发生。
+
+**P3 懒加载（PF7，门禁三项 FAIL → PASS 的主因）**
+
+- `src/main/agent.js` 顶层只保留 `node:crypto` / `node:fs` / `node:path` 与少量常量；`agent-store / agent-settings / network-capture / redact / agent-policy / agent-policy-store / agent-artifacts / agent-egress / agent-audit / agent-budget / agent-compact / agent-prompt / agent-tool-router / agent-context-assembly / context/events / shared/agent-budget / shared/agent-perf-budget / i18n / ai(supportsVision)` 一律改为 `lazyModule(id)` 首次使用 `require` 并缓存；`t()` 改为薄包装（首次取文案时加载 i18n，317 处调用点不变）。对外导出仍为 `{ createAgent }`，运行期行为不变。
+- 内置工具 schema、系统提示词与 5 个页面注入脚本（约 40KB）从 `agent.js` 拆到新模块 `src/main/agent-tools.js`，只在首次 `buildRequest`（取 `TOOLS`/`SYSTEM_PROMPT`）或首次页面工具调用时加载。`tests/agent-policy.test.cjs` 与 `tests/screenshot.test.cjs` 原先直接扫描 `agent.js` 源码校验工具表，现改为校验 `agent-tools.js`（并断言 `agent.js` 不再内联 `TOOLS`）。
+- `src/main/ai.js` 顶层移除 `encrypted-settings`（会 `require('electron')` 解析 safeStorage）与 `i18n`（约 160KB 中英文 JSON 语言包）：前者只在 `openAI()` 打开设置文件时加载，后者经 `t()` 薄包装按需加载；`presets`（1.5KB 纯数据）保留。导出仍为 `{ openAI, chatAI, supportsVision }`。
+- 测量方法：与 `tests/perf/gate.cjs` 同口径（独立子进程 `require(target)` 前后 `hrtime`/`rss`，5 次取中位数）；另用临时 `coldprobe` 探针复测（agent ≈4.0–5.6ms / +0.85MB，ai ≈4.6–5.7ms / +0.56MB）。
+
+**P3 预处理复用（PF5）**
+
+- 新增 `src/main/agent-preprocess-cache.js`（纯内存、无定时器、无 IO）：`hashText`（FNV-1a 32 位 + 长度，仅作缓存键）+ `createPreprocessCache`（默认 256 条 LRU，`snapshot()` 给出 `entries/hits/misses/sets/evictions/hitRate`）。
+- `agent.js` `buildRequest`：① 工具路由与已选 schema 列表按「运行模式 + maxTools + 最近用户消息 hash + 最近工具」缓存；② 技能段按「技能内容 + 当前页 URL/标题」缓存；③ 稳定前缀（core+skills）与其 `promptPrefixHash` 按内容指纹缓存（每步不再重复拼接/哈希系统前缀）。`snapshot().budget.preprocessCache` 暴露命中统计；`budget.lastPreprocessMs` 继续记录完整 `buildRequest` 耗时（含裁剪）。
+- `src/main/agent-budget.js`：`valueTokens` 对对象/工具 schema 的估算结果按「对象身份（WeakMap）+ 估算配置签名」缓存，同一 schema 对象在后续每步 `trimToBudget` 中不再重复 `JSON.stringify`；配置（校准系数等）变化自动失效。导出新增 `tokenMemoStats()` / `resetTokenMemoStats()`（仅诊断与测试用）。
+- 验收测试：`tests/agent-perf-hotpath.test.cjs` 以 8 轮连续请求实测 `snapshot.budget.lastPreprocessMs`（p95 ≤ 30ms，且断言同内容第二次请求命中缓存、稳定前缀 hash 一致）；同文件覆盖 `hashText`/LRU 与 token 估算命中。
+
+**P3 异步落盘与合并写（PF4）**
+
+- `src/main/agent-store.js` 原已是「每文件单 worker + 最新覆盖 + `flush()`」合并写；本次补充文档化与可测性：`createAgentStore(dataDir, { encryption })` 支持注入假 safeStorage（生产不传，默认 Electron safeStorage 探测），单测证明 60 次连续保存只落盘常数次（≤4 次写文件）、`flush()` 后重开读取为最后一次状态、删除生效。
+- `agent.js` 选择态 `saveSelection()` 改为 30ms 防抖 + 异步 tmp/rename 写（不再在交互路径调用 `writeFileSync`，`flush()` 等待写完成）；会话保存沿用 400ms 防抖 + `unref()` 定时器 + `touchConversation` 脏标记（仅写变更会话）。
+
+**P3 渲染节流（PF6）**
+
+- 流式增量沿用主进程 `80ms` 合批（`flushDelta`）；`AgentSidebar.vue` 以 `messageIndex`（id→消息，O(1)）定位目标消息节点，取消每次增量对整份消息列表的 `find`，Markdown 渲染继续走 `mdCache` 只重算变化消息。
+- `index.js` 的 `onChange` 改为 `queueAgentState`（30ms 尾随防抖 + `unref()` 定时器，只推最新一份 snapshot），工具结果/状态连续变更合并为单次 `agent:state` IPC；`toggleAgent` 打开侧栏前 `flushAgentState()` 立即送达待发状态。
+- Node 侧无法量测 Chromium 帧率/INP（见 §10.9），上述为可直接单测/代码审查的节流与更新范围收敛；真实帧率仍待 Electron/E2E 波次。
+
+**页面侧**
+
+- A2 `page-snapshot.js` 的 `snapshotCache`（2 标签 LRU）已接线到 `agentBrowser.autoContext()`（只读缓存、不触发页面注入，`index.js` 改为按需 require）；`read_page` 仍每次注入独立脚本以刷新 `data-petrel-agent-ref` 引用（模型每步依赖最新 ref，复用旧解析结果会导致点击/输入定位到已变化元素，因此不做跨步复用）。
+- 测试与遗留：`tests/agent-perf-hotpath.test.cjs` 9 项全过；`node scripts/run-tests.mjs` 29/29；`pnpm typecheck`、`pnpm build`、Electron `tests/login-autofill.test.cjs` 13/13 通过。未改 `tests/perf/gate.cjs` 阈值与 `tests/perf/baseline.json`、未改 `package.json` / `tests/e2e/**` / `tests/evals/**`。

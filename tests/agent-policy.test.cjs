@@ -136,13 +136,17 @@ function testMetadataIntegrity() {
 }
 
 function testToolsSyncWithAgentJs() {
+  // P3/PF7：TOOLS / SYSTEM_PROMPT / 页面脚本已拆到按需加载的 src/main/agent-tools.js（agent.js 顶层不再内联大块 schema，
+  // 避免启动冷加载承担 ~40KB 数据与模块解析）；这里改为读取拆分后的工具表，仍与元数据表一一对应校验。
   const agentSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'agent.js'), 'utf8');
-  const start = agentSource.indexOf('const TOOLS = [');
-  const end = agentSource.indexOf('\n];', start);
-  assert.ok(start >= 0 && end > start, '未能定位 agent.js 的 TOOLS 定义');
-  const block = agentSource.slice(start, end);
+  assert.ok(!agentSource.includes('const TOOLS = ['), 'agent.js 不应再在顶层内联 TOOLS（应由 agent-tools.js 按需加载）');
+  const toolsSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'agent-tools.js'), 'utf8');
+  const start = toolsSource.indexOf('const TOOLS = [');
+  const end = toolsSource.indexOf('\n];', start);
+  assert.ok(start >= 0 && end > start, '未能定位 agent-tools.js 的 TOOLS 定义');
+  const block = toolsSource.slice(start, end);
   const names = [...block.matchAll(/^    name: '([^']+)'/gm)].map(match => match[1]);
-  assert.strictEqual(names.length, 38, 'agent.js TOOLS 应有 38 个工具');
+  assert.strictEqual(names.length, 38, 'agent-tools.js TOOLS 应有 38 个工具');
   assert.deepStrictEqual([...names].sort(), [...TOOL_NAMES].sort(), 'agent.js TOOLS 与元数据表必须一一对应');
   for (const name of names) {
     assert.ok(isKnownTool(name), name + ' 未登记元数据');
