@@ -236,7 +236,12 @@ pnpm start
 pnpm typecheck
 pnpm test
 pnpm build
+pnpm test:e2e
 ```
+
+`pnpm test` 自动发现并串行运行 `tests/*.test.cjs`（`tests/login-autofill.test.cjs` 需在 Electron 中单独用 `pnpm test:login-autofill` 运行）。其中 `tests/security-matrix.test.cjs` 是 S14 安全矩阵集成测试（纯 Node，真实 `createAgent` + 假模型），覆盖出站零泄漏、L2 外发确认、策略优先级、确认拒绝与首拒即止、脱敏占位符一致性、设置生效、审计完整性七组用例。
+
+`pnpm test:e2e`（等价于 `node tests/e2e/run-e2e.cjs`，需先 `pnpm build` 生成 `dist/renderer`）用真实 Electron 主进程加载真实渲染层与 preload，在离屏隐藏窗口、临时 `userData`、不访问外网的条件下验证侧栏确认条交互、外发预览（`kind: 'egress'`）与设置页「AI 权限与隐私」的设置生效；也可用 `env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron tests/e2e/run-e2e.cjs` 直接运行，详见 `tests/e2e/README.md`。
 
 按当前平台构建安装包：
 

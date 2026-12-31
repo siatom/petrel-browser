@@ -540,3 +540,11 @@ startup.aiModuleColdLoadMs: 相对基线劣化 +64.9%（容差 10.0%）；启动
 
 - A2 `page-snapshot.js` 的 `snapshotCache`（2 标签 LRU）已接线到 `agentBrowser.autoContext()`（只读缓存、不触发页面注入，`index.js` 改为按需 require）；`read_page` 仍每次注入独立脚本以刷新 `data-petrel-agent-ref` 引用（模型每步依赖最新 ref，复用旧解析结果会导致点击/输入定位到已变化元素，因此不做跨步复用）。
 - 测试与遗留：`tests/agent-perf-hotpath.test.cjs` 9 项全过；`node scripts/run-tests.mjs` 29/29；`pnpm typecheck`、`pnpm build`、Electron `tests/login-autofill.test.cjs` 13/13 通过。未改 `tests/perf/gate.cjs` 阈值与 `tests/perf/baseline.json`、未改 `package.json` / `tests/e2e/**` / `tests/evals/**`。
+
+## 11. S14 安全集成测试与 Electron E2E（交叉引用）
+
+§10.9 中「留待集成/E2E 波次」的完整应用驱动入口已由 S14 补齐（仅测试与文档，不改主链路，不采集性能基线指标）：
+
+- `pnpm test`：`tests/security-matrix.test.cjs`（纯 Node，真实 `createAgent` + 假模型）覆盖出站零泄漏、L2 外发确认、策略优先级、确认拒绝与首拒即止、脱敏占位符一致性、设置生效、审计完整性七组安全矩阵。
+- `pnpm test:e2e`（`tests/e2e/run-e2e.cjs`，需先 `pnpm build`）：真实 Electron 主进程 + 真实渲染层与 preload，在离屏隐藏窗口、临时 `userData`、不访问外网下验证确认条交互、外发预览（`kind: 'egress'`）与权限中心设置生效，详见 `tests/e2e/README.md`。
+- 若后续要把 `sidebar-open` / `single-task` 等场景指标接入门禁，可复用 `tests/e2e/run-e2e.cjs` 的真实窗口与 `service.payloads` 捕获点，在用例内读取 `agent.snapshot().budget` / `context` 等可观测字段。
