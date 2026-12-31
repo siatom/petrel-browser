@@ -10,9 +10,11 @@ import {
   type AgentPolicyMode,
   type AgentPolicySettings,
   type AgentPolicyState,
+  type AgentRuntimeMode,
   type AgentSiteRule,
   type AgentState,
 } from '../../api/bridge';
+import { RUNTIME_MODES, isRuntimeMode, normalizeRuntimeMode } from '../../agent/runtimeMode';
 import { openSettings } from '../../store/browser';
 import ConfirmDialog from '../ConfirmDialog.vue';
 import { language, t } from '../../i18n';
@@ -66,6 +68,7 @@ function translateOptional(key: string, fallback: string): string {
 
 function modeLabel(mode: string): string { return translateOptional('agent.policy.mode.' + mode, mode); }
 function modeHint(mode: string): string { return translateOptional('settings.agentSecurity.mode.' + mode + 'Hint', ''); }
+function runtimeModeHint(mode: string): string { return translateOptional('agent.security.runtimeMode.' + mode, mode); }
 function categoryLabel(category: string): string { return translateOptional('agent.confirm.category.' + category, category); }
 function decisionLabel(decision: string): string { return translateOptional('settings.agentSecurity.decision.' + decision, decision); }
 function outcomeLabel(outcome: string): string { return translateOptional('settings.agentSecurity.outcome.' + outcome, outcome); }
@@ -153,6 +156,14 @@ const siteRuleEntries = computed<SiteRuleRow[]>(() => {
     return { origin, action: rule?.action ?? null, egress: rule?.egress ?? null, tools };
   });
 });
+
+const runtimeModes = computed<AgentRuntimeMode[]>(() => {
+  const list = contract.value?.runtimeModes;
+  if (!Array.isArray(list)) return [...RUNTIME_MODES];
+  const filtered = list.filter(isRuntimeMode);
+  return filtered.length ? filtered : [...RUNTIME_MODES];
+});
+const currentRuntimeMode = computed<AgentRuntimeMode>(() => normalizeRuntimeMode(runtimePolicy.value?.runtimeMode));
 
 const budgetUsage = computed(() => {
   const task = agentState.value?.budget?.task;
@@ -284,6 +295,29 @@ async function setMode(mode: AgentPolicyMode): Promise<void> {
       runtimePolicy.value = policy;
       settings.value = { ...current, mode: policy.mode };
     }
+    setStatus(t('settings.agentSecurity.saved'), 'success');
+  } catch {
+    setStatus(t('common.actionFailed'), 'error');
+  } finally {
+    busy.value = '';
+  }
+}
+
+async function setRuntimeMode(mode: AgentRuntimeMode): Promise<void> {
+  if (busy.value || currentRuntimeMode.value === mode) return;
+  busy.value = 'runtimeMode';
+  clearStatus();
+  try {
+    const result = await bridge.manageAgent('set-runtime-mode', mode);
+    if (result.error) {
+      setStatus(result.error, 'error');
+      return;
+    }
+    const next = normalizeRuntimeMode(result.runtimeMode ?? result.state?.policy?.runtimeMode ?? mode);
+    const base = result.state?.policy ?? runtimePolicy.value;
+    runtimePolicy.value = base
+      ? { ...base, runtimeMode: next }
+      : { mode: settings.value?.mode ?? 'standard', runtimeMode: next };
     setStatus(t('settings.agentSecurity.saved'), 'success');
   } catch {
     setStatus(t('common.actionFailed'), 'error');
@@ -613,6 +647,27 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
+      <section class="settings-card" :aria-label="t('agent.security.runtimeMode.title')">
+        <h2>{{ t('agent.security.runtimeMode.title') }}</h2>
+        <p>{{ t('agent.security.runtimeMode.description') }}</p>
+        <div class="as-mode-options as-runtime-options" role="radiogroup" :aria-label="t('agent.security.runtimeMode.title')">
+          <button
+            v-for="mode in runtimeModes"
+            :key="mode"
+            type="button"
+            role="radio"
+            class="as-mode-option"
+            :class="{ 'is-active': currentRuntimeMode === mode }"
+            :aria-checked="currentRuntimeMode === mode"
+            :disabled="Boolean(busy)"
+            @click="setRuntimeMode(mode)"
+          >
+            <span class="as-mode-title">{{ modeLabel(mode) }}</span>
+            <span class="as-mode-hint">{{ runtimeModeHint(mode) }}</span>
+          </button>
+        </div>
+      </section>
+
       <section class="settings-card" :aria-label="t('settings.agentSecurity.categories.section')">
         <h2>{{ t('settings.agentSecurity.categories.section') }}</h2>
         <p>{{ t('settings.agentSecurity.categories.description') }}</p>
@@ -871,6 +926,7 @@ onBeforeUnmount(() => {
 .as-head p { margin: 6px 0 0; color: var(--muted); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 1.7; }
 .as-head > .settings-link, .as-head > .as-button { flex: none; }
 .as-mode-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.as-runtime-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .as-mode-option { display: grid; gap: 5px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: inherit; text-align: left; cursor: pointer; transition: border-color .15s ease, background .15s ease; }
 .as-mode-option:hover:not(:disabled) { background: var(--canvas); }
 .as-mode-option:disabled { cursor: default; opacity: .6; }

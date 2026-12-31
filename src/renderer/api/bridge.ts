@@ -259,11 +259,66 @@ export interface AgentConfirmRequest {
 export type AgentPolicyMode = 'strict' | 'standard';
 export type AgentRuntimeMode = 'readonly' | 'standard' | 'agent';
 
+// A8 运行模式能力边界（policy.caps）：字段全部可选，兼容尚未推送 caps 的主进程分支。
+export interface AgentPolicyCaps {
+  toolScope?: string;
+  egressMaxLevel?: string;
+  autoContextTokens?: number;
+  memoryGranularity?: string;
+  confirmMemory?: boolean;
+  collect?: string;
+  screenshot?: boolean;
+  screenshotPrefetch?: boolean;
+  [key: string]: unknown;
+}
+
 export interface AgentPolicyState {
   mode: AgentPolicyMode;
   runtimeMode: AgentRuntimeMode;
+  caps?: AgentPolicyCaps;
   siteRules?: number;
   warning?: string;
+}
+
+// P4 自动降级状态：同时兼容 runtime-mode.js 的 snapshot（state/level 0|1|2/reason/reasons…）
+// 与归一化包装（active/level 'none'|'soft'|'hard'）。
+export interface AgentDegradeState {
+  active?: boolean;
+  state?: 'normal' | 'degraded' | string;
+  level?: number | 'none' | 'soft' | 'hard' | string;
+  reason?: string | null;
+  reasons?: string[];
+  preferPerformance?: boolean;
+  autoCollect?: boolean;
+  diffHistory?: boolean;
+  bufferFactor?: number;
+  screenshotPrefetch?: boolean;
+  since?: number;
+  reasonSince?: number;
+  hardRulesIntact?: boolean;
+  hardRules?: Record<string, boolean>;
+  actions?: string[];
+  transitions?: number;
+  samplesSeen?: number;
+  eventErrors?: number;
+  disposed?: boolean;
+  [key: string]: unknown;
+}
+
+// A9 工具调用 trace 摘要（仅统计与最近任务元信息，不含敏感正文）。
+export interface AgentTraceState {
+  runs?: number;
+  lastTaskId?: string | null;
+  lastTask?: unknown;
+  [key: string]: unknown;
+}
+
+// A7 一等入口事件（主进程 'agent:entry' 推送）。
+export type AgentEntryAction = 'ask' | 'summarize' | 'explain' | 'translate';
+
+export interface AgentEntryPayload {
+  action: AgentEntryAction;
+  text: string;
 }
 
 // S13 权限中心：策略持久化配置（与 src/main/agent-policy-store.js 的归一化输出一致）。
@@ -288,6 +343,7 @@ export interface AgentPolicySettings {
 export interface AgentPolicyContract {
   categories: string[];
   modes: AgentPolicyMode[];
+  runtimeModes?: AgentRuntimeMode[];
   tokenBounds: { min: number; max: number };
   defaultTaskMaxInputTokens: number;
   degradeBounds: {
@@ -355,6 +411,8 @@ export interface AgentState {
   storageWarning: string;
   policyWarning?: string;
   policy?: AgentPolicyState;
+  degrade?: AgentDegradeState;
+  trace?: AgentTraceState;
   confirm: AgentConfirmRequest | null;
   selection: { providerId: string; model: string } | null;
   models: AgentModelOption[];
@@ -386,6 +444,9 @@ export interface AgentManageResult {
   removed?: number | boolean;
   audit?: AgentAuditPage | AgentAuditExport | AgentAuditClear | AgentAuditStats;
   stats?: AgentAuditStats;
+  runtimeMode?: AgentRuntimeMode;
+  trace?: AgentTraceState;
+  degrade?: AgentDegradeState;
 }
 
 export interface BrowserState {
@@ -705,6 +766,8 @@ export interface BrowserBridge {
   manageAgent(action: string, value?: unknown): Promise<AgentManageResult>;
   onAgentState(callback: (state: AgentState) => void): () => void;
   onAgentDelta(callback: (delta: AgentDelta) => void): () => void;
+  // A7 入口事件：主进程推送 'agent:entry'；当前分支 preload 可能尚未暴露，故声明为可选。
+  onAgentEntry?(callback: (payload: AgentEntryPayload) => void): () => void;
   manageAbout(action: string, value?: unknown): Promise<{ state?: AboutState; error?: string }>;
   manageAria2(action: string, value?: unknown): Promise<{ state?: Aria2State; error?: string }>;
   manageDownloadSettings(action: string, value?: unknown): Promise<DownloadSettingsResult>;
@@ -761,3 +824,16 @@ declare global {
 }
 
 export const bridge: BrowserBridge = window.browser;
+
+// 包装主进程 'agent:entry' 订阅：window.browser.onAgentEntry 尚未暴露（或异常）时返回空取消函数兜底，
+// 调用方无需关心 preload 是否已提供该能力。
+export function onAgentEntry(callback: (payload: AgentEntryPayload) => void): () => void {
+  const api = window.browser;
+  if (!api || typeof api.onAgentEntry !== 'function') return () => {};
+  try {
+    const unsubscribe = api.onAgentEntry(callback);
+    return typeof unsubscribe === 'function' ? unsubscribe : () => {};
+  } catch {
+    return () => {};
+  }
+}
