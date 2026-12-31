@@ -1268,5 +1268,15 @@
   "agent.screenshot.degradedNote": "请改用 read_page 获取页面正文与可交互元素继续分析。",
   "agent.error.screenshotUnavailable": "当前环境不支持截图。",
   "agent.error.screenshotFailed": "截图失败",
-  "agent.error.screenshotTooLarge": "截图体积超出上限，已拒绝发送。"
+  "agent.error.screenshotTooLarge": "截图体积超出上限，已拒绝发送。",
+  "agent.selection.ask": "问海燕",
+  "agent.selection.summarize": "总结选中",
+  "agent.selection.explain": "解释选中",
+  "agent.selection.translate": "翻译选中",
+  "agent.selection.close": "关闭",
+  "agent.selection.ariaLabel": "选中文本快捷操作",
+  "agent.entry.ask": "问海燕",
+  "agent.entry.summarize": "总结选中",
+  "agent.entry.explain": "解释选中",
+  "agent.entry.translate": "翻译选中"
 }
