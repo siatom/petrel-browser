@@ -16,6 +16,12 @@
 // 文件格式（明文或解密后）：{ "version": 1, "savedAt": <epoch ms>, "entries": [ ... ] }
 // 条目字段顺序（与 CSV 表头一致）：id, ts, kind, tool, risk, dataLevel, egressLevel, categories, origin,
 //   decision, reason, outcome, grantScope, durationMs, tokens, error, summary。
+//
+// 写入调度：record 只更新内存并排一个 unref 去抖定时器（默认 300ms，多次 record 合并为一次落盘）；
+//   定时器到点后一律走异步原子写（即使加密适配器同步返回），不阻塞主线程；flush()/clear() 同步原子写
+//   （异步加密适配器或去抖后台写未完成时返回 Promise<boolean>）。
+// stats().persisted 语义：file 模式且初始化完成、无待写定时器/在途异步写、最近一次写盘未失败时为 true；
+//   纯内存模式恒为 false。stats() 额外暴露 pendingTimer / pendingWrite / writes / lastWriteError 便于观测与测试。
 
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
@@ -733,7 +739,7 @@ function createAuditLog(options = {}) {
     };
   }
 
-  /** 清空全部条目；有 file 时立即持久化。返回 false（纯内存）或 true / Promise<boolean>（异步加密适配器）。 */
+  /** 清空全部条目；有 file 时立即持久化。返回 false（纯内存）或 true（同步落盘）/ Promise<boolean>（异步适配器或后台写进行中）。 */
   function clear() {
     cancelTimer();
     entries = [];
@@ -743,7 +749,10 @@ function createAuditLog(options = {}) {
     return writeNow();
   }
 
-  /** 立即持久化：无 file 返回 false；同步路径返回 boolean；异步加密适配器返回 Promise<boolean>。 */
+  /**
+   * 立即持久化：无 file 返回 false；同步路径返回 boolean（同步原子写 tmp + rename）；
+   * 加密适配器异步返回或去抖后台写仍在进行时返回 Promise<boolean>（等待在途写完成后再写最新快照，避免旧快照覆盖新数据）。
+   */
   function flush() {
     if (!file) return false;
     cancelTimer();

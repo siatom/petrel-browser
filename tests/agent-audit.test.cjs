@@ -1081,6 +1081,51 @@ async function testMemoryModeNoTimers() {
 }
 
 // ---------------------------------------------------------------------------
+// 11.5 flush 等待在途后台写并写入最新快照（异步加密适配器）
+// ---------------------------------------------------------------------------
+
+async function testFlushWaitsForInflightWrite(dir) {
+  let releaseGate;
+  const gate = new Promise(resolve => { releaseGate = resolve; });
+  let encryptCalls = 0;
+  const encryption = {
+    encrypt(text) {
+      encryptCalls += 1;
+      // 第一次加密卡在 gate 上模拟耗时的异步加密；后续直接返回明文 Buffer（测试用假加密）。
+      if (encryptCalls === 1) return gate.then(() => Buffer.from(text, 'utf8'));
+      return Promise.resolve(Buffer.from(text, 'utf8'));
+    },
+    decrypt(input) {
+      return Buffer.isBuffer(input) ? input.toString('utf8') : String(input);
+    },
+  };
+  const file = path.join(dir, 'inflight', 'audit.json');
+  const log = createAuditLog({ file, encryption, now: createClock(10000, 1), debounceMs: 10 });
+  log.record({ kind: 'system', summary: '第一条' });
+  await sleep(90); // 去抖定时器已触发，后台异步写卡在第一次 encrypt
+  const inflight = log.stats();
+  assert.strictEqual(inflight.pendingTimer, false);
+  assert.strictEqual(inflight.pendingWrite, true, '后台异步写未完成时 pendingWrite 为 true');
+  assert.strictEqual(inflight.persisted, false);
+  assert.strictEqual(fs.existsSync(file), false);
+
+  log.record({ kind: 'system', summary: '第二条' });
+  const flushing = log.flush();
+  assert.ok(flushing && typeof flushing.then === 'function', '存在在途后台写时 flush 返回 Promise');
+  releaseGate();
+  assert.strictEqual(await flushing, true);
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.strictEqual(saved.entries.length, 2, 'flush 完成后磁盘应为最新快照（含第二条）');
+  assert.strictEqual(encryptCalls, 2);
+  const done = log.stats();
+  assert.strictEqual(done.pendingTimer, false);
+  assert.strictEqual(done.pendingWrite, false);
+  assert.strictEqual(done.persisted, true);
+  assert.strictEqual(done.writes, 2);
+  assert.deepStrictEqual(listTmpFiles(path.dirname(file)), []);
+}
+
+// ---------------------------------------------------------------------------
 // 12. 写盘失败路径：不抛异常、tmp 清理、persisted=false
 // ---------------------------------------------------------------------------
 
@@ -1128,6 +1173,7 @@ async function main() {
     await testSyncEncryption(dir);
     await testAsyncEncryption(dir);
     await testDebounceCoalescing(dir);
+    await testFlushWaitsForInflightWrite(dir);
     await testMemoryModeNoTimers();
     testWriteFailure(dir);
     console.log('agent-audit tests passed');
