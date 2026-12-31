@@ -28,3 +28,6 @@ Thumbs.db
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+
+# P4 性能门禁本地报告（自动生成，不提交）
+tests/perf/last-gate.json
