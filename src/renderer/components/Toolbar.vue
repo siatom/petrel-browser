@@ -16,6 +16,7 @@ const reloadTitle = computed(() => loading.value ? t('toolbar.stopTitle') : t('t
 const backTitle = computed(() => t('toolbar.backTitle', { shortcut: isMac ? '⌘[' : 'Alt+←' }));
 const forwardTitle = computed(() => t('toolbar.forwardTitle', { shortcut: isMac ? '⌘]' : 'Alt+→' }));
 const toolsTitle = computed(() => t('toolbar.toolsTitle', { shortcut: isMac ? 'F10' : 'Alt+F' }));
+const agentTitle = computed(() => t('toolbar.agentTitle', { shortcut: shortcutLabel('F8') }));
 const ongoing = computed(() => downloads.rows.filter(row => row.state === 'active' || row.state === 'paused').length);
 const toolsLabel = computed(() => ongoing.value ? t('toolbar.toolsLabelOngoing', { count: ongoing.value }) : t('toolbar.toolsLabel'));
 const bookmarked = computed(() => state.bookmarks.some(item => item.url === url.value));
@@ -86,6 +87,21 @@ const bookmarkTitle = computed(() => bookmarkLabel.value + ' (' + shortcutLabel(
       </button>
       <AddressBar />
     </div>
+    <button
+      id="agent"
+      class="icon"
+      :title="agentTitle"
+      :aria-label="t('toolbar.agent')"
+      aria-keyshortcuts="F8"
+      :aria-expanded="state.agent.open"
+      @click="act('agent-toggle')"
+    >
+      <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 8V4H8"/>
+        <rect width="16" height="12" x="4" y="8" rx="2"/>
+        <path d="M2 14h2M20 14h2M15 13v2M9 13v2"/>
+      </svg>
+    </button>
     <button
       id="tools"
       class="icon"

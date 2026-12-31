@@ -18,6 +18,12 @@ contextBridge.exposeInMainWorld('browser', {
   onAddressClosed: callback => ipcRenderer.on('address:closed', (_event, reason) => callback(reason)),
   manageTranslation: (action, value) => ipcRenderer.invoke('translation:settings', action, value),
   manageAI: (action, value) => ipcRenderer.invoke('ai:settings', action, value),
+  manageAgent: (action, value) => ipcRenderer.invoke('agent:manage', action, value),
+  onAgentState: callback => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('agent:state', listener);
+    return () => ipcRenderer.removeListener('agent:state', listener);
+  },
   manageAbout: (action, value) => ipcRenderer.invoke('about:manage', action, value),
   manageAria2: (action, value) => ipcRenderer.invoke('aria2:settings', action, value),
   manageDownloadSettings: (action, value) => ipcRenderer.invoke('download:settings', action, value),

@@ -1,0 +1,269 @@
+const fsp = require('node:fs/promises');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+
+// 加密文件带固定魔数前缀，便于识别密文与历史明文，也避免依赖 JSON 首字符判断。
+const MAGIC = Buffer.from('PBE1');
+const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+function electronSafeStorage() {
+  try {
+    const electron = require('electron');
+    const storage = electron?.safeStorage;
+    if (storage &&
+        typeof storage.encryptStringAsync === 'function' &&
+        typeof storage.decryptStringAsync === 'function' &&
+        typeof storage.isAsyncEncryptionAvailable === 'function') {
+      return storage;
+    }
+  } catch {
+    // 非 Electron 环境（如单元测试）退化为明文存储。
+  }
+  return null;
+}
+
+async function detectEncryption() {
+  const storage = electronSafeStorage();
+  if (!storage) return null;
+  try {
+    if (!await storage.isAsyncEncryptionAvailable()) return null;
+    if (process.platform === 'linux' && storage.getSelectedStorageBackend() === 'basic_text') return null;
+    return storage;
+  } catch {
+    return null;
+  }
+}
+
+function createAgentStore(dataDir) {
+  const conversationsDir = path.join(dataDir, 'conversations');
+  const skillsFile = path.join(dataDir, 'skills.bin');
+  const metaFile = path.join(dataDir, 'meta.bin');
+  const legacyConversationsFile = path.join(dataDir, 'conversations.json');
+  const legacySkillsFile = path.join(dataDir, 'skills.json');
+
+  let crypto = null;
+  let temporaryId = 0;
+  // 每个文件同一时间只有一个写入任务；期间产生的新状态会覆盖旧状态，只写最新一份。
+  const pending = new Map();
+  const workers = new Map();
+
+  function conversationFile(id) {
+    return path.join(conversationsDir, id + '.bin');
+  }
+
+  async function exists(file) {
+    try {
+      await fsp.access(file);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function encode(value) {
+    const json = JSON.stringify(value);
+    if (!crypto) return Buffer.from(json, 'utf8');
+    return Buffer.concat([MAGIC, await crypto.encryptStringAsync(json)]);
+  }
+
+  async function decode(buffer) {
+    if (buffer.length >= MAGIC.length && buffer.subarray(0, MAGIC.length).equals(MAGIC)) {
+      if (!crypto) throw new Error('encryption unavailable');
+      const { result } = await crypto.decryptStringAsync(buffer.subarray(MAGIC.length));
+      return JSON.parse(result);
+    }
+    return JSON.parse(buffer.toString('utf8'));
+  }
+
+  async function atomicWrite(file, payload) {
+    await fsp.mkdir(path.dirname(file), { recursive: true });
+    const temporary = `${file}.${process.pid}.${++temporaryId}.tmp`;
+    try {
+      await fsp.writeFile(temporary, payload, { mode: 0o600 });
+      await fsp.rename(temporary, file);
+    } finally {
+      await fsp.rm(temporary, { force: true }).catch(() => {});
+    }
+  }
+
+  // 文件无法解析或解密时先改名备份，避免后续写入把原数据直接覆盖掉。
+  async function quarantine(file) {
+    const backup = file + '.corrupt';
+    try {
+      await fsp.rm(backup, { force: true });
+      await fsp.rename(file, backup);
+    } catch {
+      // 备份失败时保持原文件不变。
+    }
+  }
+
+  async function readJson(file, fallback) {
+    let buffer;
+    try {
+      buffer = await fsp.readFile(file);
+    } catch (error) {
+      if (error.code === 'ENOENT') return fallback;
+      await quarantine(file);
+      return fallback;
+    }
+    try {
+      return await decode(buffer);
+    } catch {
+      await quarantine(file);
+      return fallback;
+    }
+  }
+
+  async function readPlain(file) {
+    try {
+      return JSON.parse(await fsp.readFile(file, 'utf8'));
+    } catch {
+      return null;
+    }
+  }
+
+  async function hasConversationFiles() {
+    try {
+      const names = await fsp.readdir(conversationsDir);
+      return names.some(name => name.endsWith('.bin'));
+    } catch {
+      return false;
+    }
+  }
+
+  async function migrateLegacy() {
+    if (await exists(legacySkillsFile)) {
+      let migrated = await exists(skillsFile);
+      if (!migrated) {
+        const parsed = await readPlain(legacySkillsFile);
+        const list = Array.isArray(parsed?.skills) ? parsed.skills : [];
+        if (!list.length) {
+          migrated = true;
+        } else {
+          try {
+            await atomicWrite(skillsFile, await encode({ skills: list }));
+            migrated = true;
+          } catch {
+            // 迁移写入失败时保留旧文件，下次启动重试。
+          }
+        }
+      }
+      if (migrated) await fsp.rm(legacySkillsFile, { force: true }).catch(() => {});
+    }
+
+    if (await exists(legacyConversationsFile)) {
+      const parsed = await readPlain(legacyConversationsFile);
+      if (!parsed) {
+        await quarantine(legacyConversationsFile);
+      } else {
+        let migrated = await hasConversationFiles();
+        if (!migrated) {
+          const list = Array.isArray(parsed.conversations) ? parsed.conversations : [];
+          if (!list.length) {
+            migrated = true;
+          } else {
+            try {
+              let lastId = '';
+              for (const item of list) {
+                if (!item || typeof item !== 'object' || !Array.isArray(item.messages)) continue;
+                const id = typeof item.id === 'string' && SAFE_ID.test(item.id) ? item.id : randomUUID();
+                await atomicWrite(conversationFile(id), await encode({ ...item, id }));
+                if (item.id === parsed.lastId) lastId = id;
+              }
+              await atomicWrite(metaFile, await encode({ lastId }));
+              migrated = true;
+            } catch {
+              // 迁移中途失败时保留旧文件，下次启动重新迁移。
+              migrated = false;
+            }
+          }
+        }
+        if (migrated) await fsp.rm(legacyConversationsFile, { force: true }).catch(() => {});
+      }
+    }
+  }
+
+  async function init() {
+    await fsp.mkdir(conversationsDir, { recursive: true }).catch(() => {});
+    crypto = await detectEncryption();
+    await migrateLegacy();
+
+    const skillsRaw = await readJson(skillsFile, null);
+    const metaRaw = await readJson(metaFile, null);
+    const conversations = [];
+    let names = [];
+    try {
+      names = await fsp.readdir(conversationsDir);
+    } catch {
+      // 目录不存在时按空数据处理。
+    }
+    for (const name of names) {
+      if (!name.endsWith('.bin')) continue;
+      const value = await readJson(path.join(conversationsDir, name), null);
+      if (value && typeof value === 'object' && !Array.isArray(value)) conversations.push(value);
+    }
+    return {
+      skills: Array.isArray(skillsRaw?.skills) ? skillsRaw.skills : [],
+      conversations,
+      lastId: typeof metaRaw?.lastId === 'string' ? metaRaw.lastId : '',
+    };
+  }
+
+  function enqueue(file, operation) {
+    pending.set(file, operation);
+    if (workers.has(file)) return;
+    const worker = (async () => {
+      try {
+        while (pending.has(file)) {
+          const next = pending.get(file);
+          pending.delete(file);
+          try {
+            if (next.type === 'delete') await fsp.rm(file, { force: true });
+            else await atomicWrite(file, await encode(next.data));
+          } catch {
+            // 单个文件写入失败不影响其他文件，也不阻塞后续写入。
+          }
+        }
+      } finally {
+        workers.delete(file);
+      }
+    })();
+    workers.set(file, worker);
+  }
+
+  function saveConversation(conversation) {
+    const id = conversation?.id;
+    if (typeof id !== 'string' || !SAFE_ID.test(id)) return;
+    enqueue(conversationFile(id), { type: 'write', data: conversation });
+  }
+
+  function deleteConversation(id) {
+    if (typeof id !== 'string' || !SAFE_ID.test(id)) return;
+    enqueue(conversationFile(id), { type: 'delete' });
+  }
+
+  function saveMeta(lastId) {
+    enqueue(metaFile, { type: 'write', data: { lastId: typeof lastId === 'string' ? lastId : '' } });
+  }
+
+  function saveSkills(skills) {
+    enqueue(skillsFile, { type: 'write', data: { skills: Array.isArray(skills) ? skills : [] } });
+  }
+
+  async function flush() {
+    while (workers.size) {
+      await Promise.allSettled([...workers.values()]);
+    }
+  }
+
+  return {
+    init,
+    saveConversation,
+    deleteConversation,
+    saveMeta,
+    saveSkills,
+    flush,
+  };
+}
+
+module.exports = { createAgentStore };

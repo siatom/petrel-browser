@@ -1,0 +1,1226 @@
+const { randomUUID } = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createAgentStore } = require('./agent-store');
+const { createNetworkCapture } = require('./network-capture');
+const { t } = require('./i18n');
+
+const MAX_STEPS = 20;
+const MAX_OUTPUT = 14000;
+const MAX_MESSAGES = 200;
+const MAX_CONVERSATIONS = 50;
+const STORED_MESSAGE_LIMIT = 12000;
+const STORED_TOOL_LIMIT = 8000;
+
+const SYSTEM_PROMPT = `你是 Petrel 浏览器（中文名：海燕）内置的 Agent 助手，负责帮助用户控制浏览器以及分析、操作当前网页。
+
+工作规则：
+1. 只能通过提供的工具获取信息和执行操作，不要臆测工具结果，每次调用后等待结果再决定下一步。
+2. 用户的问题默认以当前页面为上下文。需要了解页面内容时，先调用 read_page 获取正文和可交互元素列表；元素带有 ref 编号，click_element 和 type_text 通过 ref 定位元素。
+3. 页面跳转、点击或输入后页面可能发生变化，再次操作前应重新调用 read_page 获取最新的 ref。
+4. 涉及浏览器设置（主题、语言、字体、广告拦截、缩放、书签栏、面板开关、标签页、书签增删改、历史记录等）时，使用对应的浏览器控制工具。
+5. 如果当前没有打开网页，页面相关工具会返回错误，请如实告知用户。
+6. 工具返回错误时，根据错误信息调整参数重试，或向用户说明原因。
+7. 如果系统提示中给出了匹配当前页面的技能（Skill），优先按照技能中的步骤和注意事项操作；技能与当前页面不符时以实际页面为准。
+8. 用户要求记住某个网站的操作方法时，使用 save_skill 将其保存为技能。
+9. 需要查看页面调用后端接口的请求和返回时，先用 get_network_requests 列出请求，再用 get_response_body 按 id 读取响应体。网络监听只在 Agent 运行期间开启，只能看到开启之后的请求；列表为空或缺少目标请求时，先执行点击、输入、刷新等页面操作，再重新调用 get_network_requests。
+10. 使用与用户相同的语言回答，回答简洁清晰，操作完成后简要说明做了什么、结果如何。`;
+
+const TOOLS = [
+  {
+    name: 'get_browser_state',
+    description: '获取浏览器当前状态：主题、语言、字体、广告拦截、缩放、书签栏模式、标签页列表、当前页面信息、书签数量等。',
+    parameters: { type: 'object', properties: {}, required: [] },
+  },
+  {
+    name: 'set_theme',
+    description: '设置浏览器主题外观。',
+    parameters: {
+      type: 'object',
+      properties: { mode: { type: 'string', enum: ['system', 'light', 'dark'], description: 'system 跟随系统，light 浅色，dark 深色' } },
+      required: ['mode'],
+    },
+  },
+  {
+    name: 'set_language',
+    description: '设置浏览器界面语言。',
+    parameters: {
+      type: 'object',
+      properties: { language: { type: 'string', enum: ['zh-CN', 'en-US', 'system'], description: 'zh-CN 简体中文，en-US English，system 跟随系统' } },
+      required: ['language'],
+    },
+  },
+  {
+    name: 'set_font',
+    description: '设置网页字体，可只传入需要修改的字段。size 为基准字号（9/12/16/20/24），字体族留空字符串表示恢复默认。',
+    parameters: {
+      type: 'object',
+      properties: {
+        size: { type: 'integer', enum: [9, 12, 16, 20, 24], description: '基准字号' },
+        standard: { type: 'string', description: '标准字体' },
+        serif: { type: 'string', description: '衬线字体' },
+        sansSerif: { type: 'string', description: '无衬线字体' },
+        monospace: { type: 'string', description: '等宽字体' },
+        math: { type: 'string', description: '数学字体' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'set_adblock',
+    description: '开启或关闭广告拦截。',
+    parameters: {
+      type: 'object',
+      properties: { enabled: { type: 'boolean', description: 'true 开启，false 关闭' } },
+      required: ['enabled'],
+    },
+  },
+  {
+    name: 'set_bookmark_bar_mode',
+    description: '设置书签栏显示方式。',
+    parameters: {
+      type: 'object',
+      properties: { mode: { type: 'string', enum: ['home', 'always'], description: 'home 仅主页显示，always 始终显示' } },
+      required: ['mode'],
+    },
+  },
+  {
+    name: 'zoom_page',
+    description: '缩放当前网页。',
+    parameters: {
+      type: 'object',
+      properties: { action: { type: 'string', enum: ['in', 'out', 'reset'], description: '放大、缩小或重置为 100%' } },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'open_panel',
+    description: '打开浏览器的内置面板页面。',
+    parameters: {
+      type: 'object',
+      properties: {
+        panel: {
+          type: 'string',
+          enum: ['settings', 'history', 'downloads', 'bookmarks', 'passwords', 'ai', 'translation', 'engines', 'about'],
+          description: '要打开的面板',
+        },
+      },
+      required: ['panel'],
+    },
+  },
+  {
+    name: 'close_panel',
+    description: '关闭当前打开的内置面板页面，回到网页。',
+    parameters: { type: 'object', properties: {}, required: [] },
+  },
+  {
+    name: 'navigate',
+    description: '在当前标签页打开网址。',
+    parameters: {
+      type: 'object',
+      properties: { url: { type: 'string', description: '要打开的网址（http 或 https）' } },
+      required: ['url'],
+    },
+  },
+  {
+    name: 'open_tab',
+    description: '在新标签页中打开网址。',
+    parameters: {
+      type: 'object',
+      properties: { url: { type: 'string', description: '要打开的网址' } },
+      required: ['url'],
+    },
+  },
+  {
+    name: 'close_tab',
+    description: '关闭当前标签页。',
+    parameters: { type: 'object', properties: {}, required: [] },
+  },
+  {
+    name: 'page_history',
+    description: '控制当前网页的导航：后退、前进或重新加载。',
+    parameters: {
+      type: 'object',
+      properties: { action: { type: 'string', enum: ['back', 'forward', 'reload'], description: '导航动作' } },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'add_bookmark',
+    description: '添加书签。不传 url 时收藏当前页面。',
+    parameters: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: '书签网址，省略则使用当前页面' },
+        title: { type: 'string', description: '书签标题，省略则使用页面标题' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'remove_bookmark',
+    description: '删除书签。不传 url 时删除当前页面对应的书签。',
+    parameters: {
+      type: 'object',
+      properties: { url: { type: 'string', description: '书签网址，省略则使用当前页面' } },
+      required: [],
+    },
+  },
+  {
+    name: 'list_bookmarks',
+    description: '列出或搜索书签。',
+    parameters: {
+      type: 'object',
+      properties: { query: { type: 'string', description: '按标题或网址筛选的关键词' } },
+      required: [],
+    },
+  },
+  {
+    name: 'update_bookmark',
+    description: '修改已有书签的标题或网址。不传 url 时以当前页面地址定位书签。',
+    parameters: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: '要修改的书签当前网址，省略则使用当前页面' },
+        title: { type: 'string', description: '新的书签标题' },
+        new_url: { type: 'string', description: '新的书签网址（http 或 https）' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'switch_tab',
+    description: '切换（激活）指定标签页。可按序号、标题或网址匹配。',
+    parameters: {
+      type: 'object',
+      properties: {
+        index: { type: 'integer', description: '标签页序号，从 1 开始' },
+        title: { type: 'string', description: '按标题关键词匹配' },
+        url: { type: 'string', description: '按网址关键词匹配' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'search_history',
+    description: '搜索浏览历史记录。',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: '搜索关键词' },
+        limit: { type: 'integer', description: '返回条数，默认 10，最大 30' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'read_page',
+    description: '读取当前网页：返回标题、网址、正文文本和可交互元素列表（每个元素带 ref 编号，用于 click_element / type_text）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        selector: { type: 'string', description: '可选，CSS 选择器，只读取该容器内的内容' },
+        max_length: { type: 'integer', description: '正文最大字符数，默认 4000' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'click_element',
+    description: '点击当前网页中指定 ref 的元素。',
+    parameters: {
+      type: 'object',
+      properties: { ref: { type: 'string', description: 'read_page 返回的元素 ref 编号' } },
+      required: ['ref'],
+    },
+  },
+  {
+    name: 'type_text',
+    description: '在网页的输入框、文本域或可编辑元素中输入文本。',
+    parameters: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string', description: 'read_page 返回的元素 ref 编号' },
+        text: { type: 'string', description: '要输入的文本' },
+        submit: { type: 'boolean', description: '输入后是否提交（触发 Enter / 表单提交），默认 false' },
+      },
+      required: ['ref', 'text'],
+    },
+  },
+  {
+    name: 'scroll_page',
+    description: '滚动当前网页。',
+    parameters: {
+      type: 'object',
+      properties: {
+        direction: { type: 'string', enum: ['up', 'down', 'top', 'bottom'], description: '滚动方向' },
+        amount: { type: 'integer', description: '滚动像素数，默认 600' },
+      },
+      required: ['direction'],
+    },
+  },
+  {
+    name: 'wait',
+    description: '等待一段时间，用于等待页面加载或动态内容出现。',
+    parameters: {
+      type: 'object',
+      properties: { ms: { type: 'integer', description: '毫秒数，默认 1000，最大 10000' } },
+      required: [],
+    },
+  },
+  {
+    name: 'run_page_script',
+    description: '在当前网页上下文中执行 JavaScript。code 可以是一个表达式，或包含 return 的语句块；返回结果会被序列化为 JSON。适合提取复杂信息或执行自定义操作。',
+    parameters: {
+      type: 'object',
+      properties: { code: { type: 'string', description: '要执行的 JavaScript 代码' } },
+      required: ['code'],
+    },
+  },
+  {
+    name: 'get_network_requests',
+    description: '列出当前页面最近的网络请求，默认只返回 XHR/Fetch 接口请求（含 URL、方法、状态码、耗时、请求体）。网络监听在 Agent 运行期间自动开启，只能看到开启之后的请求；用 get_response_body 按 id 读取响应体。',
+    parameters: {
+      type: 'object',
+      properties: {
+        type: { type: 'string', enum: ['api', 'all'], description: 'api 只返回 XHR/Fetch 接口请求（默认），all 返回全部类型' },
+        url_contains: { type: 'string', description: '可选，只返回 URL 包含该字符串的请求' },
+        limit: { type: 'integer', description: '返回条数，默认 20，最大 50' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'get_response_body',
+    description: '读取指定网络请求的响应体，同时返回状态码和响应头（敏感请求头已脱敏）。id 来自 get_network_requests 返回的请求编号。',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'integer', description: 'get_network_requests 返回的请求 id' },
+        max_length: { type: 'integer', description: '响应体最大字符数，默认 8000，最大 20000' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'list_skills',
+    description: '列出已保存的技能（针对特定网站的操作方法）。',
+    parameters: { type: 'object', properties: {}, required: [] },
+  },
+  {
+    name: 'save_skill',
+    description: '新建或修改技能。技能用于记录特定网站上的固定操作步骤，之后访问匹配的网站时会自动作为操作指引提供给你。',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '要修改的技能 id，省略表示新建' },
+        name: { type: 'string', description: '技能名称' },
+        description: { type: 'string', description: '技能用途的简要说明' },
+        sites: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '适用站点，例如 example.com、*.example.com 或 example.com/path',
+        },
+        instructions: { type: 'string', description: '详细的操作步骤、元素选择器和注意事项' },
+        enabled: { type: 'boolean', description: '是否启用，默认 true' },
+      },
+      required: ['name', 'instructions'],
+    },
+  },
+  {
+    name: 'delete_skill',
+    description: '删除指定技能。',
+    parameters: {
+      type: 'object',
+      properties: { id: { type: 'string', description: '要删除的技能 id' } },
+      required: ['id'],
+    },
+  },
+];
+
+function truncate(text, limit) {
+  const value = typeof text === 'string' ? text : String(text ?? '');
+  return value.length > limit ? value.slice(0, limit) + '\n…(已截断)' : value;
+}
+
+function json(value, limit = MAX_OUTPUT) {
+  let text;
+  try {
+    text = JSON.stringify(value);
+  } catch {
+    text = String(value);
+  }
+  if (text === undefined) return 'null';
+  // 超长时包裹为合法 JSON，避免把截断的半个对象直接交给模型。
+  if (text.length > limit) return JSON.stringify({ truncated: true, content: text.slice(0, limit) });
+  return text;
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function errorResult(message) {
+  return json({ error: message });
+}
+
+// 以下脚本会通过 executeJavaScript 注入页面，必须完全自包含。
+function readPageScript(args) {
+  const maxLength = Math.min(Math.max(Number(args.max_length) || 4000, 200), 20000);
+  const root = args.selector ? document.querySelector(args.selector) : document.body;
+  if (!root) return { error: '未找到元素: ' + args.selector };
+  const clean = value => String(value ?? '').replace(/\s+/g, ' ').trim();
+  for (const el of document.querySelectorAll('[data-petrel-agent-ref]')) el.removeAttribute('data-petrel-agent-ref');
+  const text = clean(root.innerText || '').slice(0, maxLength);
+  const selector = 'a[href],button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="searchbox"],[role="checkbox"],[role="tab"],[contenteditable="true"],[contenteditable=""],[onclick]';
+  const elements = [];
+  let count = 0;
+  for (const el of root.querySelectorAll(selector)) {
+    if (elements.length >= 80) break;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    const style = getComputedStyle(el);
+    if (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0') continue;
+    if (el.disabled || el.getAttribute('aria-hidden') === 'true') continue;
+    const tag = el.tagName.toLowerCase();
+    const ref = String(++count);
+    el.setAttribute('data-petrel-agent-ref', ref);
+    const item = { ref, tag };
+    const label = clean(el.getAttribute('aria-label') || el.getAttribute('title') || '');
+    const content = clean(el.innerText || el.textContent || '');
+    if (tag === 'a') {
+      item.text = (content || label).slice(0, 80);
+      if (el.getAttribute('href')) item.href = el.href;
+    } else if (tag === 'input') {
+      item.type = el.type || 'text';
+      if (el.name) item.name = el.name;
+      if (label) item.label = label.slice(0, 60);
+      if (el.placeholder) item.placeholder = el.placeholder.slice(0, 60);
+      if (el.type === 'checkbox' || el.type === 'radio') item.checked = el.checked;
+      else if (el.type !== 'password') item.value = clean(el.value).slice(0, 80);
+    } else if (tag === 'textarea') {
+      if (el.name) item.name = el.name;
+      if (label) item.label = label.slice(0, 60);
+      if (el.placeholder) item.placeholder = el.placeholder.slice(0, 60);
+      item.value = clean(el.value).slice(0, 80);
+    } else if (tag === 'select') {
+      if (el.name) item.name = el.name;
+      item.value = el.value;
+      item.options = Array.from(el.options).slice(0, 20).map(option => clean(option.textContent).slice(0, 40));
+    } else {
+      item.text = (content || label).slice(0, 80);
+      const role = el.getAttribute('role');
+      if (role) item.role = role;
+    }
+    if (el.id) item.id = el.id;
+    elements.push(item);
+  }
+  return { title: document.title, url: location.href, text, elements };
+}
+
+function clickElementScript(args) {
+  const ref = String(args.ref ?? '');
+  if (!/^[A-Za-z0-9_-]{1,16}$/.test(ref)) return { error: '无效的 ref' };
+  const el = document.querySelector('[data-petrel-agent-ref="' + ref + '"]');
+  if (!el) return { error: '未找到 ref=' + ref + ' 的元素，请重新调用 read_page 获取最新的 ref' };
+  el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+  if (typeof el.focus === 'function') el.focus({ preventScroll: true });
+  el.click();
+  return {
+    ok: true,
+    tag: el.tagName.toLowerCase(),
+    text: String(el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 80),
+  };
+}
+
+function typeTextScript(args) {
+  const ref = String(args.ref ?? '');
+  const text = String(args.text ?? '');
+  if (!/^[A-Za-z0-9_-]{1,16}$/.test(ref)) return { error: '无效的 ref' };
+  const el = document.querySelector('[data-petrel-agent-ref="' + ref + '"]');
+  if (!el) return { error: '未找到 ref=' + ref + ' 的元素，请重新调用 read_page 获取最新的 ref' };
+  el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+  if (typeof el.focus === 'function') el.focus({ preventScroll: true });
+  if (el.isContentEditable) {
+    el.textContent = text;
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+  } else {
+    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    if (setter) setter.call(el, text);
+    else el.value = text;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  if (args.submit) {
+    if (el.form && typeof el.form.requestSubmit === 'function') el.form.requestSubmit();
+    else {
+      const init = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
+      el.dispatchEvent(new KeyboardEvent('keydown', init));
+      el.dispatchEvent(new KeyboardEvent('keypress', init));
+      el.dispatchEvent(new KeyboardEvent('keyup', init));
+    }
+  }
+  return { ok: true, submitted: Boolean(args.submit) };
+}
+
+function scrollPageScript(args) {
+  const amount = Math.min(Math.max(Number(args.amount) || 600, 50), 5000);
+  const direction = args.direction || 'down';
+  if (direction === 'top') window.scrollTo({ top: 0, behavior: 'instant' });
+  else if (direction === 'bottom') window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
+  else window.scrollBy({ top: direction === 'up' ? -amount : amount, behavior: 'instant' });
+  return {
+    ok: true,
+    scrollY: Math.round(window.scrollY),
+    pageHeight: document.documentElement.scrollHeight,
+    viewportHeight: window.innerHeight,
+  };
+}
+
+function pageExec(page, fn, args) {
+  const code = '(' + fn.toString() + ')(' + JSON.stringify(args ?? {}) + ')';
+  return page.executeJavaScript(code, true);
+}
+
+function normalizeSite(value) {
+  return String(value ?? '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
+}
+
+function skillMatchesUrl(skill, url) {
+  if (!skill?.enabled) return false;
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  const host = parsed.host.toLowerCase();
+  const target = host + parsed.pathname.toLowerCase().replace(/\/+$/, '');
+  return (skill.sites ?? []).some(raw => {
+    const pattern = normalizeSite(raw);
+    if (!pattern) return false;
+    if (pattern.includes('/')) return target === pattern || target.startsWith(pattern + '/');
+    if (pattern.startsWith('*.')) {
+      const base = pattern.slice(2);
+      return host === base || host.endsWith('.' + base);
+    }
+    return host === pattern || host.endsWith('.' + pattern);
+  });
+}
+
+function cleanSites(value) {
+  const list = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[\n,，]+/) : [];
+  const seen = new Set();
+  const result = [];
+  for (const item of list) {
+    const text = String(item ?? '').trim().slice(0, 200);
+    const key = text.toLowerCase();
+    if (!text || seen.has(key)) continue;
+    seen.add(key);
+    result.push(text);
+    if (result.length >= 20) break;
+  }
+  return result;
+}
+
+function cleanSkill(input, base) {
+  const name = String(input?.name ?? base?.name ?? '').trim().slice(0, 80);
+  const instructions = String(input?.instructions ?? base?.instructions ?? '').trim().slice(0, 8000);
+  if (!name || !instructions) return { error: t('agent.error.invalidSkill') };
+  const now = Date.now();
+  return {
+    skill: {
+      id: base?.id ?? randomUUID(),
+      name,
+      description: String(input?.description ?? base?.description ?? '').trim().slice(0, 400),
+      sites: input?.sites !== undefined ? cleanSites(input.sites) : base?.sites ?? [],
+      instructions,
+      enabled: typeof input?.enabled === 'boolean' ? input.enabled : base?.enabled ?? true,
+      createdAt: base?.createdAt ?? now,
+      updatedAt: now,
+    },
+  };
+}
+
+function serializeConversation(item) {
+  return {
+    id: item.id,
+    title: item.title || '',
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+    messages: item.messages.slice(-MAX_MESSAGES).map(message => ({
+      ...message,
+      content: truncate(message.content ?? '', message.role === 'tool' ? STORED_TOOL_LIMIT : STORED_MESSAGE_LIMIT),
+    })),
+  };
+}
+
+function createAgent({ getAI, browser, selectionFile, dataDir, onChange }) {
+  const store = dataDir ? createAgentStore(dataDir) : null;
+  const network = createNetworkCapture();
+  let messages = [];
+  let conversations = [];
+  let currentId = '';
+  let skills = [];
+  let ready = !store;
+  let running = false;
+  let streaming = false;
+  let error = '';
+  let cancelled = false;
+  let runId = 0;
+  let activeController = null;
+  let saveTimer;
+  let savedLastId = '';
+  const dirtyIds = new Set();
+  let selection = loadSelection();
+
+  function loadSelection() {
+    if (!selectionFile) return null;
+    try {
+      const value = JSON.parse(fs.readFileSync(selectionFile, 'utf8'));
+      if (value && typeof value.providerId === 'string' && typeof value.model === 'string') {
+        return { providerId: value.providerId, model: value.model };
+      }
+    } catch {
+      // 无已保存的模型选择。
+    }
+    return null;
+  }
+
+  function saveSelection() {
+    if (!selectionFile) return;
+    try {
+      fs.mkdirSync(path.dirname(selectionFile), { recursive: true });
+      fs.writeFileSync(selectionFile, JSON.stringify(selection), 'utf8');
+    } catch {
+      // 保存失败不影响当前会话。
+    }
+  }
+
+  function applyConversations(rawList, lastId) {
+    const loaded = [];
+    for (const item of Array.isArray(rawList) ? rawList : []) {
+      if (!item || typeof item.id !== 'string' || !Array.isArray(item.messages)) continue;
+      const restored = {
+        id: item.id,
+        title: typeof item.title === 'string' ? item.title : '',
+        createdAt: Number(item.createdAt) || Date.now(),
+        updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now(),
+        messages: item.messages
+          .filter(message => message && typeof message.id === 'string' && ['user', 'assistant', 'tool'].includes(message.role))
+          .map(message => {
+            if (message.role !== 'assistant' || !Array.isArray(message.toolCalls)) return message;
+            // 上次运行未正常结束时，把残留的运行中工具标记为已取消，避免界面一直转圈。
+            return { ...message, toolCalls: message.toolCalls.map(call => call?.status === 'running' ? { ...call, status: 'cancelled' } : call) };
+          }),
+      };
+      if (restored.messages.length) loaded.push(restored);
+    }
+    loaded.sort((a, b) => b.updatedAt - a.updatedAt);
+    conversations = loaded;
+    const last = loaded.find(item => item.id === lastId);
+    if (last) {
+      currentId = last.id;
+      messages = last.messages;
+    }
+  }
+
+  function applySkills(rawList) {
+    const loaded = [];
+    for (const item of Array.isArray(rawList) ? rawList : []) {
+      if (!item || typeof item !== 'object') continue;
+      const cleaned = cleanSkill(item, null);
+      if (cleaned.error) continue;
+      loaded.push({
+        ...cleaned.skill,
+        id: typeof item.id === 'string' && item.id ? item.id : cleaned.skill.id,
+        createdAt: Number(item.createdAt) || cleaned.skill.createdAt,
+        updatedAt: Number(item.updatedAt) || cleaned.skill.updatedAt,
+      });
+    }
+    skills = loaded;
+  }
+
+  async function init() {
+    if (!store) {
+      ready = true;
+      emit();
+      return;
+    }
+    try {
+      const data = await store.init();
+      applyConversations(data.conversations, data.lastId);
+      applySkills(data.skills);
+      savedLastId = data.lastId || '';
+    } catch {
+      // 读取失败时以空数据启动，不阻塞侧栏使用。
+    }
+    ready = true;
+    emit();
+  }
+
+  // 只把发生变化的会话写回对应文件，并记录当前会话 id。
+  function persist() {
+    if (!store || !ready) return;
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = undefined;
+    }
+    for (const id of dirtyIds) {
+      const conv = conversations.find(item => item.id === id);
+      if (conv && conv.messages.length) store.saveConversation(serializeConversation(conv));
+    }
+    dirtyIds.clear();
+    if (currentId !== savedLastId) {
+      savedLastId = currentId;
+      store.saveMeta(currentId);
+    }
+  }
+
+  function scheduleSave() {
+    if (!store) return;
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      saveTimer = undefined;
+      persist();
+    }, 400);
+    saveTimer.unref?.();
+  }
+
+  function flush() {
+    persist();
+    return store ? store.flush() : Promise.resolve();
+  }
+
+  function saveSkills() {
+    if (store && ready) store.saveSkills(skills);
+  }
+
+  function currentConversation() {
+    return conversations.find(item => item.id === currentId) ?? null;
+  }
+
+  function ensureConversation() {
+    const existing = currentConversation();
+    if (existing) {
+      existing.messages = messages;
+      return existing;
+    }
+    const created = { id: randomUUID(), title: '', createdAt: Date.now(), updatedAt: Date.now(), messages };
+    conversations.unshift(created);
+    currentId = created.id;
+    if (conversations.length > MAX_CONVERSATIONS) conversations = conversations.slice(0, MAX_CONVERSATIONS);
+    return created;
+  }
+
+  function touchConversation() {
+    const conv = currentConversation();
+    if (!conv) return;
+    conv.updatedAt = Date.now();
+    dirtyIds.add(conv.id);
+    scheduleSave();
+  }
+
+  const initPromise = init();
+
+  function availableModels() {
+    const service = getAI();
+    if (!service) return [];
+    let state;
+    try {
+      state = service.read();
+    } catch {
+      return [];
+    }
+    const list = [];
+    for (const provider of state.providers ?? []) {
+      if (!provider.enabled) continue;
+      for (const model of provider.models ?? []) {
+        list.push({ providerId: provider.id, providerName: provider.name, model });
+      }
+    }
+    return list;
+  }
+
+  function selectedModel() {
+    const models = availableModels();
+    if (!models.length) return null;
+    const match = models.find(item => item.providerId === selection?.providerId && item.model === selection?.model);
+    if (match) return { providerId: match.providerId, model: match.model };
+    return { providerId: models[0].providerId, model: models[0].model };
+  }
+
+  function emit() {
+    if (typeof onChange === 'function') onChange(snapshot());
+  }
+
+  function snapshot() {
+    return {
+      running,
+      streaming,
+      error,
+      selection: selectedModel(),
+      models: availableModels(),
+      page: browser.pageInfo ? browser.pageInfo() : null,
+      conversations: conversations
+        .filter(item => item.messages.length)
+        .map(item => ({
+          id: item.id,
+          title: item.title,
+          updatedAt: item.updatedAt,
+          count: item.messages.filter(message => message.role !== 'tool').length,
+        }))
+        .sort((a, b) => b.updatedAt - a.updatedAt),
+      currentId: currentId || null,
+      skills: skills.map(item => ({ ...item })),
+      messages: messages
+        .filter(message => message.role !== 'tool')
+        .map(message => ({
+          id: message.id,
+          role: message.role,
+          content: message.content,
+          createdAt: message.createdAt,
+          toolCalls: message.toolCalls?.map(call => ({
+            id: call.id,
+            name: call.name,
+            arguments: call.arguments,
+            status: call.status,
+            result: call.result,
+            isError: call.isError,
+          })),
+        })),
+    };
+  }
+
+  function buildSkillsPrompt() {
+    const enabled = skills.filter(item => item.enabled);
+    if (!enabled.length) {
+      return '## 技能（Skills）\n当前没有配置技能。如果用户希望记住某个网站的操作方法，可以调用 save_skill 保存为技能。';
+    }
+    const info = browser.pageInfo ? browser.pageInfo() : null;
+    const matched = info ? enabled.filter(item => skillMatchesUrl(item, info.url)) : [];
+    const lines = [
+      '## 技能（Skills）',
+      '技能是用户沉淀的针对特定网站的操作方法。匹配当前页面的技能应优先遵循；未匹配的技能仅在用户明确要求时参考。',
+    ];
+    if (matched.length) {
+      lines.push('', '当前页面匹配的技能：');
+      for (const skill of matched.slice(0, 5)) {
+        lines.push(
+          '### ' + skill.name + (skill.description ? ' — ' + skill.description : ''),
+          '适用站点：' + (skill.sites.join(', ') || '不限'),
+          truncate(skill.instructions, 4000),
+          '',
+        );
+      }
+    }
+    const others = enabled.filter(item => !matched.includes(item));
+    if (others.length) {
+      lines.push('', '其他已启用技能（当前页面未匹配）：');
+      for (const skill of others.slice(0, 20)) {
+        lines.push('- ' + skill.name + (skill.description ? '：' + skill.description : '') + '（' + (skill.sites.join(', ') || '不限') + '）');
+      }
+    }
+    return truncate(lines.join('\n'), 12000);
+  }
+
+  function buildSystemPrompt() {
+    const info = browser.pageInfo ? browser.pageInfo() : null;
+    const page = info
+      ? '\n\n当前页面：\n- 标题：' + (info.title || '(无标题)') + '\n- URL：' + info.url + (info.loading ? '\n- 状态：正在加载' : '')
+      : '\n\n当前没有打开网页。';
+    return SYSTEM_PROMPT + page + '\n\n' + buildSkillsPrompt();
+  }
+
+  function buildRequest() {
+    const list = [];
+    // 从 user 消息处截断，避免拆散 assistant tool_calls 与对应 tool 结果的配对。
+    let recent = messages;
+    if (recent.length > 80) {
+      let start = recent.length - 80;
+      while (start < recent.length && recent[start].role !== 'user') start++;
+      recent = recent.slice(start);
+    }
+    for (const message of recent) {
+      if (message.role === 'user') list.push({ role: 'user', content: message.content });
+      else if (message.role === 'assistant') {
+        list.push({
+          role: 'assistant',
+          content: message.content || '',
+          toolCalls: message.toolCalls?.map(call => ({ id: call.id, name: call.name, arguments: call.arguments })),
+        });
+      } else if (message.role === 'tool') {
+        list.push({ role: 'tool', toolCallId: message.toolCallId, name: message.name, content: truncate(message.content, MAX_OUTPUT) });
+      }
+    }
+    return { system: buildSystemPrompt(), messages: list, tools: TOOLS };
+  }
+
+  async function runPageTool(name, args) {
+    const page = browser.page ? browser.page() : null;
+    if (!page || page.isDestroyed()) return errorResult(t('agent.error.noPage'));
+    if (name === 'read_page') return json(await pageExec(page, readPageScript, args));
+    if (name === 'click_element') return json(await pageExec(page, clickElementScript, args));
+    if (name === 'type_text') return json(await pageExec(page, typeTextScript, args));
+    if (name === 'scroll_page') return json(await pageExec(page, scrollPageScript, args));
+    if (name === 'run_page_script') {
+      const code = typeof args.code === 'string' ? args.code.trim() : '';
+      if (!code) return errorResult('code 不能为空');
+      if (code.length > 20000) return errorResult('code 过长');
+      const wrapped = /(^|\n)\s*return\b/.test(code) || code.includes(';')
+        ? '(async () => { ' + code + ' })()'
+        : '(async () => (' + code + '))()';
+      const timeout = new Promise(resolve => setTimeout(() => resolve({ __timeout: true }), 8000));
+      const result = await Promise.race([page.executeJavaScript(wrapped, true), timeout]);
+      if (result && result.__timeout) return errorResult('脚本执行超时（8 秒）');
+      return json(result === undefined ? null : result);
+    }
+    return errorResult('未知页面工具: ' + name);
+  }
+
+  function saveSkill(value) {
+    if (!ready) return { error: t('agent.error.notReady') };
+    const input = value && typeof value === 'object' ? value : {};
+    const id = typeof input.id === 'string' ? input.id : '';
+    const base = id ? skills.find(item => item.id === id) : null;
+    if (id && !base) return { error: t('agent.error.invalidSkill') };
+    const cleaned = cleanSkill(input, base);
+    if (cleaned.error) return cleaned;
+    skills = base ? skills.map(item => item === base ? cleaned.skill : item) : [...skills, cleaned.skill];
+    saveSkills();
+    emit();
+    return { state: snapshot(), skillId: cleaned.skill.id };
+  }
+
+  function deleteSkill(value) {
+    if (!ready) return { error: t('agent.error.notReady') };
+    const id = typeof value === 'string' ? value : value?.id;
+    if (!skills.some(item => item.id === id)) return { error: t('agent.error.invalidSkill') };
+    skills = skills.filter(item => item.id !== id);
+    saveSkills();
+    emit();
+    return { state: snapshot() };
+  }
+
+  async function followPage() {
+    if (typeof browser.page !== 'function') return;
+    try {
+      await network.follow(browser.page());
+    } catch {
+      // 网络监听失败不影响正常对话。
+    }
+  }
+
+  async function runTool(name, args) {
+    try {
+      switch (name) {
+        case 'get_browser_state':
+          return json(browser.snapshot());
+        case 'set_theme':
+        case 'set_language':
+        case 'set_font':
+        case 'set_adblock':
+        case 'set_bookmark_bar_mode':
+        case 'zoom_page':
+        case 'open_panel':
+        case 'close_panel':
+        case 'navigate':
+        case 'open_tab':
+        case 'close_tab':
+        case 'switch_tab':
+        case 'page_history':
+        case 'add_bookmark':
+        case 'remove_bookmark':
+        case 'update_bookmark':
+        case 'list_bookmarks':
+        case 'search_history':
+          return json(await browser.control(name, args ?? {}));
+        case 'list_skills':
+          return json({
+            count: skills.length,
+            skills: skills.map(({ id, name, description, sites, enabled }) => ({ id, name, description, sites, enabled })),
+          });
+        case 'save_skill': {
+          const result = saveSkill(args ?? {});
+          if (result.error) return errorResult(result.error);
+          const saved = result.state.skills.find(item => item.id === result.skillId);
+          return json({ ok: true, skill: saved ? { id: saved.id, name: saved.name, sites: saved.sites, enabled: saved.enabled } : null });
+        }
+        case 'delete_skill': {
+          const id = typeof args?.id === 'string' ? args.id : '';
+          if (!skills.some(item => item.id === id)) return errorResult(t('agent.error.invalidSkill'));
+          deleteSkill(id);
+          return json({ ok: true });
+        }
+        case 'read_page':
+        case 'click_element':
+        case 'type_text':
+        case 'scroll_page':
+        case 'run_page_script':
+          return await runPageTool(name, args ?? {});
+        case 'get_network_requests':
+          return json(network.list(args ?? {}));
+        case 'get_response_body': {
+          const result = await network.body(args ?? {});
+          return result?.error ? errorResult(result.error) : json(result);
+        }
+        case 'wait': {
+          const ms = Math.min(Math.max(Number(args.ms) || 1000, 100), 10000);
+          await sleep(ms);
+          return json({ ok: true, waited: ms });
+        }
+        default:
+          return errorResult('未知工具: ' + name);
+      }
+    } catch (err) {
+      return errorResult(err?.message || String(err));
+    }
+  }
+
+  function stopRun() {
+    if (!running) return;
+    cancelled = true;
+    activeController?.abort();
+    activeController = null;
+    running = false;
+    streaming = false;
+    runId++;
+    network.stop();
+    const last = [...messages].reverse().find(message => message.role === 'assistant' && message.toolCalls?.some(call => call.status === 'running'));
+    for (const call of last?.toolCalls ?? []) {
+      if (call.status === 'running') call.status = 'cancelled';
+    }
+  }
+
+  async function runLoop(service, model, id) {
+    const controller = new AbortController();
+    activeController = controller;
+    try {
+      for (let step = 0; step < MAX_STEPS; step++) {
+        if (cancelled || id !== runId) break;
+        await followPage();
+        let streamTimer;
+        let streamMessage = null;
+        const onDelta = delta => {
+          if (cancelled || id !== runId || typeof delta !== 'string' || !delta) return;
+          if (!streamMessage) {
+            streamMessage = { id: randomUUID(), role: 'assistant', content: '', createdAt: Date.now(), toolCalls: [] };
+            messages.push(streamMessage);
+          }
+          streamMessage.content += delta;
+          if (!streaming) streaming = true;
+          // 节流刷新界面，避免每个增量都跨进程推送整份状态。
+          if (!streamTimer) {
+            streamTimer = setTimeout(() => {
+              streamTimer = undefined;
+              if (id !== runId) return;
+              touchConversation();
+              emit();
+            }, 50);
+          }
+        };
+        const result = await service.chat(model, buildRequest(), controller.signal, onDelta);
+        if (streamTimer) {
+          clearTimeout(streamTimer);
+          streamTimer = undefined;
+        }
+        streaming = false;
+        if (cancelled || id !== runId) break;
+        if (result.error) {
+          error = result.error;
+          if (streamMessage) {
+            // 没有实际内容的流式占位消息直接移除，避免留下空白气泡。
+            if (!streamMessage.content.trim()) {
+              const index = messages.indexOf(streamMessage);
+              if (index >= 0) messages.splice(index, 1);
+            }
+            touchConversation();
+            emit();
+          }
+          break;
+        }
+        const toolCalls = (result.toolCalls ?? []).map(call => ({
+          id: call.id || randomUUID(),
+          name: call.name,
+          arguments: call.arguments ?? {},
+          status: 'running',
+          result: '',
+          isError: false,
+        }));
+        let assistant = streamMessage;
+        if (assistant) {
+          assistant.content = result.content || assistant.content;
+          assistant.toolCalls = toolCalls;
+        } else {
+          assistant = {
+            id: randomUUID(),
+            role: 'assistant',
+            content: result.content || '',
+            createdAt: Date.now(),
+            toolCalls,
+          };
+          messages.push(assistant);
+        }
+        touchConversation();
+        emit();
+        if (!toolCalls.length) break;
+        for (const call of toolCalls) {
+          if (cancelled || id !== runId) {
+            call.status = 'cancelled';
+            break;
+          }
+          await followPage();
+          const output = await runTool(call.name, call.arguments);
+          if (cancelled || id !== runId) {
+            call.status = 'cancelled';
+            break;
+          }
+          call.status = 'done';
+          call.result = truncate(output, 600);
+          try {
+            call.isError = Boolean(JSON.parse(output)?.error);
+          } catch {
+            call.isError = false;
+          }
+          messages.push({
+            id: randomUUID(),
+            role: 'tool',
+            toolCallId: call.id,
+            name: call.name,
+            content: output,
+            createdAt: Date.now(),
+          });
+          if (messages.length > MAX_MESSAGES) {
+            let start = messages.length - MAX_MESSAGES;
+            while (start < messages.length && messages[start].role !== 'user') start++;
+            messages = messages.slice(start);
+            const conv = currentConversation();
+            if (conv) conv.messages = messages;
+          }
+          touchConversation();
+          emit();
+          if (call.name === 'click_element' || call.name === 'type_text') await sleep(300);
+        }
+        if (cancelled || id !== runId) break;
+      }
+    } catch (err) {
+      if (!cancelled) error = t('agent.error.failed');
+    } finally {
+      if (activeController === controller) activeController = null;
+      if (id === runId) {
+        network.stop();
+        running = false;
+        streaming = false;
+        flush();
+        emit();
+      }
+    }
+  }
+
+  return {
+    snapshot,
+    refresh() {
+      emit();
+    },
+    flush,
+    whenReady: () => initPromise,
+    send(text) {
+      if (!ready) return { error: t('agent.error.notReady') };
+      if (running) return { error: t('agent.error.busy') };
+      if (typeof text !== 'string' || !text.trim()) return { error: t('agent.error.emptyInput') };
+      const service = getAI();
+      if (!service) return { error: t('agent.error.notReady') };
+      const model = selectedModel();
+      if (!model) return { error: t('agent.error.noModel') };
+      const content = text.trim().slice(0, 8000);
+      const conv = ensureConversation();
+      messages.push({ id: randomUUID(), role: 'user', content, createdAt: Date.now() });
+      if (!conv.title) conv.title = content.replace(/\s+/g, ' ').slice(0, 40);
+      conv.messages = messages;
+      touchConversation();
+      error = '';
+      running = true;
+      cancelled = false;
+      const id = ++runId;
+      emit();
+      void runLoop(service, model, id);
+      return {};
+    },
+    cancel() {
+      if (!running) return {};
+      stopRun();
+      flush();
+      emit();
+      return {};
+    },
+    reset() {
+      if (!ready) return { error: t('agent.error.notReady') };
+      stopRun();
+      messages = [];
+      currentId = '';
+      error = '';
+      flush();
+      emit();
+      return { state: snapshot() };
+    },
+    openChat(value) {
+      if (!ready) return { error: t('agent.error.notReady') };
+      if (running) return { error: t('agent.error.busy') };
+      const id = typeof value === 'string' ? value : '';
+      const conv = conversations.find(item => item.id === id);
+      if (!conv) return { error: t('agent.error.invalidChat') };
+      currentId = conv.id;
+      messages = conv.messages;
+      error = '';
+      flush();
+      emit();
+      return { state: snapshot() };
+    },
+    deleteChat(value) {
+      if (!ready) return { error: t('agent.error.notReady') };
+      const id = typeof value === 'string' ? value : '';
+      const conv = conversations.find(item => item.id === id);
+      if (!conv) return { error: t('agent.error.invalidChat') };
+      if (id === currentId) {
+        stopRun();
+        messages = [];
+        currentId = '';
+      }
+      conversations = conversations.filter(item => item.id !== id);
+      dirtyIds.delete(id);
+      if (store) store.deleteConversation(id);
+      error = '';
+      flush();
+      emit();
+      return { state: snapshot() };
+    },
+    renameChat(value) {
+      if (!ready) return { error: t('agent.error.notReady') };
+      const id = typeof value?.id === 'string' ? value.id : '';
+      const conv = conversations.find(item => item.id === id);
+      if (!conv) return { error: t('agent.error.invalidChat') };
+      const title = typeof value?.title === 'string' ? value.title.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+      if (!title) return { error: t('agent.error.invalidTitle') };
+      conv.title = title;
+      dirtyIds.add(conv.id);
+      flush();
+      emit();
+      return { state: snapshot() };
+    },
+    selectModel(value) {
+      const providerId = typeof value?.providerId === 'string' ? value.providerId : '';
+      const model = typeof value?.model === 'string' ? value.model : '';
+      const match = availableModels().find(item => item.providerId === providerId && item.model === model);
+      if (!match) return { error: t('agent.error.invalidModel') };
+      selection = { providerId: match.providerId, model: match.model };
+      saveSelection();
+      emit();
+      return { state: snapshot() };
+    },
+    saveSkill,
+    deleteSkill,
+  };
+}
+
+module.exports = { createAgent };

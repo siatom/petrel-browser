@@ -49,7 +49,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; }
 [hidden] { display: none !important; }
-button, input { font: inherit; color: inherit; }
+button, input, textarea, select { font: inherit; color: inherit; }
 button { border: 0; cursor: pointer; background: transparent; padding: 0; }
 button:disabled { opacity: .31; cursor: default; }
 button:focus-visible { outline: 2px solid var(--focus-strong); outline-offset: 2px; }

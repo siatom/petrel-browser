@@ -88,11 +88,77 @@ export interface TopSite {
   favicon?: string;
 }
 
+export interface AgentModelOption {
+  providerId: string;
+  providerName: string;
+  model: string;
+}
+
+export interface AgentToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  status: 'running' | 'done' | 'cancelled' | string;
+  result: string;
+  isError: boolean;
+}
+
+export interface AgentMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: number;
+  toolCalls?: AgentToolCall[];
+}
+
+export interface AgentPageInfo {
+  url: string;
+  title: string;
+  loading: boolean;
+}
+
+export interface AgentConversation {
+  id: string;
+  title: string;
+  updatedAt: number;
+  count: number;
+}
+
+export interface AgentSkill {
+  id: string;
+  name: string;
+  description: string;
+  sites: string[];
+  instructions: string;
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AgentState {
+  running: boolean;
+  streaming: boolean;
+  error: string;
+  selection: { providerId: string; model: string } | null;
+  models: AgentModelOption[];
+  page: AgentPageInfo | null;
+  conversations: AgentConversation[];
+  currentId: string | null;
+  skills: AgentSkill[];
+  messages: AgentMessage[];
+}
+
+export interface AgentManageResult {
+  state?: AgentState;
+  error?: string;
+}
+
 export interface BrowserState {
   language: string;
   languagePreference: string;
   systemLanguage: string;
   languageMessage: string;
+  agent: { open: boolean; width: number; position: 'left' | 'right' };
   bookmarkLinkCheck: {
     checking: boolean;
     completed: number;
@@ -320,6 +386,8 @@ export type BrowserStateUpdate = Partial<Omit<BrowserState, 'tabs'>> & {
 export interface BrowserBridge {
   platform: string;
   manageAI(action: string, value?: unknown): Promise<{ settings?: AISettings | null; result?: string; error?: string }>;
+  manageAgent(action: string, value?: unknown): Promise<AgentManageResult>;
+  onAgentState(callback: (state: AgentState) => void): () => void;
   manageAbout(action: string, value?: unknown): Promise<{ state?: AboutState; error?: string }>;
   manageAria2(action: string, value?: unknown): Promise<{ state?: Aria2State; error?: string }>;
   manageDownloadSettings(action: string, value?: unknown): Promise<DownloadSettingsResult>;

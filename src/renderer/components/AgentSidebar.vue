@@ -1,0 +1,680 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { act, state } from '../store/browser';
+import { bridge, type AgentState, type AgentToolCall, type AgentConversation, type AgentSkill } from '../api/bridge';
+import { shortcutLabel } from '../utils/platform';
+import { renderMarkdown } from '../utils/markdown';
+import { t } from '../i18n';
+
+const props = defineProps<{ width: number; position: 'left' | 'right' }>();
+
+const emptyState = (): AgentState => ({
+  running: false,
+  streaming: false,
+  error: '',
+  selection: null,
+  models: [],
+  page: null,
+  conversations: [],
+  currentId: null,
+  skills: [],
+  messages: [],
+});
+
+const session = ref<AgentState>(emptyState());
+const draft = ref('');
+const localError = ref('');
+const listRef = ref<HTMLDivElement>();
+const inputRef = ref<HTMLTextAreaElement>();
+const expanded = ref<Record<string, boolean>>({});
+const autoScroll = ref(true);
+const drawer = ref<'' | 'history' | 'skills'>('');
+const renamingId = ref('');
+const renameDraft = ref('');
+const skillForm = ref<{ id: string; name: string; description: string; sites: string; instructions: string; enabled: boolean } | null>(null);
+const skillError = ref('');
+let unsubscribe: (() => void) | undefined;
+let stopResize: (() => void) | undefined;
+
+const errorText = computed(() => localError.value || session.value.error);
+
+const inputStyle = computed(() => {
+  const standard = state.font.standard.replace(/["\\\r\n]/g, '').trim();
+  return { fontFamily: standard ? `"${standard}", "Times New Roman", serif` : '"Times New Roman", serif' };
+});
+
+const lastAssistantId = computed(() => {
+  const list = session.value.messages;
+  for (let index = list.length - 1; index >= 0; index--) {
+    if (list[index].role === 'assistant') return list[index].id;
+  }
+  return '';
+});
+
+const pageHost = computed(() => {
+  const page = session.value.page;
+  if (!page) return '';
+  try {
+    return new URL(page.url).host;
+  } catch {
+    return '';
+  }
+});
+
+const suggestions = computed(() => [
+  t('agent.suggestion.summarize'),
+  t('agent.suggestion.theme'),
+  t('agent.suggestion.history'),
+]);
+
+watch(session, () => {
+  if (!autoScroll.value) return;
+  void nextTick(() => {
+    const list = listRef.value;
+    if (list) list.scrollTop = list.scrollHeight;
+  });
+}, { deep: true });
+
+function onScroll(): void {
+  const list = listRef.value;
+  if (!list) return;
+  autoScroll.value = list.scrollHeight - list.scrollTop - list.clientHeight < 120;
+}
+
+function scrollToBottom(): void {
+  autoScroll.value = true;
+  void nextTick(() => {
+    const list = listRef.value;
+    if (list) list.scrollTop = list.scrollHeight;
+  });
+}
+
+const MAX_INPUT_HEIGHT = 140;
+
+function resizeInput(): void {
+  const input = inputRef.value;
+  if (!input) return;
+  // 先隐藏滚动条再测量，避免滚动条占宽导致换行变化；只有达到最大高度后才允许滚动
+  input.style.overflowY = 'hidden';
+  input.style.height = 'auto';
+  const content = input.scrollHeight;
+  input.style.height = Math.min(content, MAX_INPUT_HEIGHT) + 'px';
+  input.style.overflowY = content > MAX_INPUT_HEIGHT ? 'auto' : 'hidden';
+}
+
+function useSuggestion(text: string): void {
+  draft.value = text;
+  void submit();
+}
+
+async function call(action: string, value?: unknown): Promise<boolean> {
+  localError.value = '';
+  const result = await bridge.manageAgent(action, value);
+  if (result.state) session.value = result.state;
+  if (result.error) {
+    localError.value = result.error;
+    return false;
+  }
+  return true;
+}
+
+async function submit(): Promise<void> {
+  const text = draft.value.trim();
+  if (!text || session.value.running) return;
+  localError.value = '';
+  draft.value = '';
+  void nextTick(resizeInput);
+  const result = await bridge.manageAgent('send', text);
+  if (result.error) {
+    localError.value = result.error;
+    if (!draft.value) draft.value = text;
+    return;
+  }
+  if (result.state) session.value = result.state;
+  scrollToBottom();
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    void submit();
+  }
+}
+
+async function stop(): Promise<void> {
+  await bridge.manageAgent('cancel');
+}
+
+async function newChat(): Promise<void> {
+  if (session.value.running) return;
+  localError.value = '';
+  expanded.value = {};
+  draft.value = '';
+  drawer.value = '';
+  renamingId.value = '';
+  skillForm.value = null;
+  await call('reset');
+  void nextTick(() => {
+    resizeInput();
+    inputRef.value?.focus();
+  });
+}
+
+function toggleCall(id: string): void {
+  expanded.value[id] = !expanded.value[id];
+}
+
+function toolLabel(name: string): string {
+  const key = 'agent.tool.' + name;
+  const label = t(key);
+  return label === key ? name : label;
+}
+
+function argsSummary(call: AgentToolCall): string {
+  const entries = Object.entries(call.arguments ?? {});
+  if (!entries.length) return '';
+  const text = entries
+    .map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`)
+    .join(', ')
+    .replace(/\s+/g, ' ');
+  return text.length > 48 ? text.slice(0, 48) + '…' : text;
+}
+
+function toggleDrawer(name: 'history' | 'skills'): void {
+  drawer.value = drawer.value === name ? '' : name;
+  renamingId.value = '';
+  skillForm.value = null;
+  skillError.value = '';
+}
+
+function formatTime(value: number): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const now = new Date();
+  if (date.toDateString() === now.toDateString()) {
+    return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  }
+  return `${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+async function openChat(conv: AgentConversation): Promise<void> {
+  if (session.value.running) return;
+  if (conv.id === session.value.currentId) {
+    drawer.value = '';
+    return;
+  }
+  expanded.value = {};
+  if (await call('open-chat', conv.id)) {
+    drawer.value = '';
+    scrollToBottom();
+  }
+}
+
+function startRename(conv: AgentConversation): void {
+  renamingId.value = conv.id;
+  renameDraft.value = conv.title || '';
+  void nextTick(() => {
+    const input = document.querySelector<HTMLInputElement>('.agent-conv-rename');
+    input?.focus();
+    input?.select();
+  });
+}
+
+async function commitRename(conv: AgentConversation): Promise<void> {
+  if (renamingId.value !== conv.id) return;
+  const title = renameDraft.value.trim();
+  renamingId.value = '';
+  if (!title || title === conv.title) return;
+  await call('rename-chat', { id: conv.id, title });
+}
+
+async function removeChat(conv: AgentConversation): Promise<void> {
+  if (session.value.running && conv.id === session.value.currentId) return;
+  if (!window.confirm(t('agent.deleteConfirm'))) return;
+  await call('delete-chat', conv.id);
+}
+
+function editSkill(skill?: AgentSkill): void {
+  skillError.value = '';
+  skillForm.value = skill
+    ? {
+        id: skill.id,
+        name: skill.name,
+        description: skill.description,
+        sites: skill.sites.join('\n'),
+        instructions: skill.instructions,
+        enabled: skill.enabled,
+      }
+    : { id: '', name: '', description: '', sites: '', instructions: '', enabled: true };
+}
+
+async function saveSkillForm(): Promise<void> {
+  const form = skillForm.value;
+  if (!form) return;
+  if (!form.name.trim() || !form.instructions.trim()) {
+    skillError.value = t('agent.skillRequired');
+    return;
+  }
+  skillError.value = '';
+  const ok = await call('save-skill', {
+    ...(form.id ? { id: form.id } : {}),
+    name: form.name.trim(),
+    description: form.description.trim(),
+    sites: form.sites.split(/[\n,，]+/).map(item => item.trim()).filter(Boolean),
+    instructions: form.instructions.trim(),
+    enabled: form.enabled,
+  });
+  if (ok) skillForm.value = null;
+  else skillError.value = localError.value;
+}
+
+async function toggleSkill(skill: AgentSkill): Promise<void> {
+  await call('save-skill', { id: skill.id, enabled: !skill.enabled });
+}
+
+async function removeSkill(skill: AgentSkill): Promise<void> {
+  if (!window.confirm(t('agent.skillDeleteConfirm'))) return;
+  await call('delete-skill', skill.id);
+}
+
+function closeSkillStep(): void {
+  if (skillForm.value) skillForm.value = null;
+  else drawer.value = '';
+}
+
+function startResize(event: MouseEvent): void {
+  event.preventDefault();
+  const startX = event.clientX;
+  const startWidth = props.width;
+  const left = props.position === 'left';
+  const move = (moveEvent: MouseEvent) => {
+    const delta = left ? moveEvent.clientX - startX : startX - moveEvent.clientX;
+    act('agent-width', startWidth + delta);
+  };
+  const up = () => {
+    document.removeEventListener('mousemove', move);
+    document.removeEventListener('mouseup', up);
+    document.body.classList.remove('agent-resizing');
+    stopResize = undefined;
+  };
+  stopResize?.();
+  document.body.classList.add('agent-resizing');
+  document.addEventListener('mousemove', move);
+  document.addEventListener('mouseup', up);
+  stopResize = up;
+}
+
+onMounted(() => {
+  unsubscribe = bridge.onAgentState(state => {
+    session.value = state;
+  });
+  void bridge.manageAgent('state').then(result => {
+    if (result.state) session.value = result.state;
+  });
+  void nextTick(() => inputRef.value?.focus());
+});
+
+onBeforeUnmount(() => {
+  unsubscribe?.();
+  stopResize?.();
+});
+</script>
+
+<template>
+  <aside id="agent-sidebar" :class="{ 'is-left': props.position === 'left' }" :style="{ width: props.width + 'px' }" :aria-label="t('agent.title')">
+    <div class="agent-resize" role="separator" aria-orientation="vertical" :title="t('agent.resize')" @mousedown="startResize"></div>
+    <header class="agent-head">
+      <div class="agent-heading">
+        <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>
+        </svg>
+        <span>{{ t('agent.title') }}</span>
+      </div>
+      <div class="agent-head-actions">
+        <button type="button" class="icon" :title="t('agent.history')" :aria-label="t('agent.history')" :aria-expanded="drawer === 'history'" @click="toggleDrawer('history')">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+        </button>
+        <button type="button" class="icon" :title="t('agent.skills')" :aria-label="t('agent.skills')" :aria-expanded="drawer === 'skills'" @click="toggleDrawer('skills')">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>
+        </button>
+        <button type="button" class="icon" :disabled="session.running" :title="t('agent.newChat')" :aria-label="t('agent.newChat')" @click="newChat">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button type="button" class="icon" :title="t('agent.closeTitle', { shortcut: shortcutLabel('F8') })" :aria-label="t('agent.close')" aria-keyshortcuts="F8" @click="act('agent-toggle', false)">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+    </header>
+    <div v-if="session.page" class="agent-context" :title="session.page.url">
+      <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+      <span class="agent-context-title">{{ session.page.title || session.page.url }}</span>
+      <span v-if="pageHost" class="agent-context-host">{{ pageHost }}</span>
+    </div>
+    <div v-else class="agent-context agent-context-empty">
+      <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+      <span>{{ t('agent.contextNone') }}</span>
+    </div>
+    <div ref="listRef" class="agent-messages" @scroll="onScroll">
+      <div v-if="!session.messages.length" class="agent-empty">
+        <div class="agent-empty-icon">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>
+        </div>
+        <h2>{{ t('agent.emptyTitle') }}</h2>
+        <p>{{ t('agent.emptyHint') }}</p>
+        <div class="agent-suggestions">
+          <button v-for="item in suggestions" :key="item" type="button" class="agent-suggestion" @click="useSuggestion(item)">{{ item }}</button>
+        </div>
+      </div>
+      <template v-for="message in session.messages" :key="message.id">
+        <div v-if="message.role === 'user'" class="agent-message is-user">
+          <div class="agent-bubble agent-md" v-html="renderMarkdown(message.content)"></div>
+        </div>
+        <div v-else class="agent-message is-assistant">
+          <div
+            v-if="message.content"
+            class="agent-text agent-md"
+            :class="{ 'is-streaming': session.streaming && message.id === lastAssistantId }"
+            v-html="renderMarkdown(message.content)"
+          ></div>
+          <div
+            v-for="call in message.toolCalls ?? []"
+            :key="call.id"
+            class="agent-tool"
+            :data-status="call.status"
+            :data-error="call.isError"
+          >
+            <button type="button" class="agent-tool-head" :aria-expanded="Boolean(expanded[call.id])" @click="toggleCall(call.id)">
+              <span class="agent-tool-state">
+                <svg v-if="call.status === 'running'" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+                <svg v-else-if="call.status === 'cancelled'" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></svg>
+                <svg v-else-if="call.isError" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
+                <svg v-else class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+              </span>
+              <span class="agent-tool-name">{{ toolLabel(call.name) }}</span>
+              <span class="agent-tool-args">{{ argsSummary(call) }}</span>
+              <svg class="lucide-icon agent-tool-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <pre v-if="expanded[call.id]" class="agent-tool-result">{{ call.result || '…' }}</pre>
+          </div>
+        </div>
+      </template>
+      <div v-if="session.running && !session.streaming" class="agent-thinking" role="status">
+        <span class="agent-dot"></span><span class="agent-dot"></span><span class="agent-dot"></span>
+        <span>{{ t('agent.thinking') }}</span>
+      </div>
+    </div>
+    <p v-if="errorText" class="agent-error" role="alert">{{ errorText }}</p>
+    <form class="agent-composer" @submit.prevent="submit">
+      <textarea
+        ref="inputRef"
+        v-model="draft"
+        class="agent-input"
+        rows="1"
+        :placeholder="t('agent.placeholder')"
+        :aria-label="t('agent.placeholder')"
+        :style="inputStyle"
+        @input="resizeInput"
+        @keydown="onKeydown"
+      ></textarea>
+      <button v-if="session.running" type="button" class="agent-send" :title="t('agent.stop')" :aria-label="t('agent.stop')" @click="stop">
+        <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="12" height="12" x="6" y="6" rx="1"/></svg>
+      </button>
+      <button v-else type="submit" class="agent-send" :title="t('agent.send')" :aria-label="t('agent.send')" :disabled="!draft.trim()">
+        <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.714 3.048a.498.498 0 0 0-.683.627l2.843 7.627a2 2 0 0 1 0 1.396l-2.842 7.627a.498.498 0 0 0 .682.627l18-8.5a.5.5 0 0 0 0-.904z"/><path d="M6 12h16"/></svg>
+      </button>
+    </form>
+    <div v-if="drawer" class="agent-drawer">
+      <template v-if="drawer === 'history'">
+        <div class="agent-drawer-head">
+          <button type="button" class="icon" :title="t('agent.back')" :aria-label="t('agent.back')" @click="drawer = ''">
+            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
+          </button>
+          <span class="agent-drawer-title">{{ t('agent.historyTitle') }}</span>
+          <button type="button" class="icon" :disabled="session.running" :title="t('agent.newChat')" :aria-label="t('agent.newChat')" @click="newChat">
+            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </div>
+        <div class="agent-drawer-body">
+          <p v-if="!session.conversations.length" class="agent-drawer-empty">{{ t('agent.historyEmpty') }}</p>
+          <div v-for="conv in session.conversations" :key="conv.id" class="agent-conv" :data-active="conv.id === session.currentId">
+            <input
+              v-if="renamingId === conv.id"
+              v-model="renameDraft"
+              class="agent-conv-rename"
+              maxlength="80"
+              :aria-label="t('agent.rename')"
+              @keydown.enter.prevent="commitRename(conv)"
+              @keydown.esc="renamingId = ''"
+              @blur="commitRename(conv)"
+            />
+            <template v-else>
+              <button type="button" class="agent-conv-main" :disabled="session.running" @click="openChat(conv)">
+                <span class="agent-conv-title">{{ conv.title || t('agent.untitled') }}</span>
+                <span class="agent-conv-meta">{{ formatTime(conv.updatedAt) }} · {{ conv.count }}</span>
+              </button>
+              <button type="button" class="icon agent-row-action" :title="t('agent.rename')" :aria-label="t('agent.rename')" @click="startRename(conv)">
+                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+              </button>
+              <button type="button" class="icon agent-row-action" :title="t('agent.delete')" :aria-label="t('agent.delete')" :disabled="session.running && conv.id === session.currentId" @click="removeChat(conv)">
+                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+              </button>
+            </template>
+          </div>
+        </div>
+      </template>
+      <template v-else>
+        <div class="agent-drawer-head">
+          <button type="button" class="icon" :title="t('agent.back')" :aria-label="t('agent.back')" @click="closeSkillStep">
+            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
+          </button>
+          <span class="agent-drawer-title">{{ skillForm ? (skillForm.id ? t('agent.skillEdit') : t('agent.skillNew')) : t('agent.skillsTitle') }}</span>
+          <button v-if="!skillForm" type="button" class="icon" :title="t('agent.skillNew')" :aria-label="t('agent.skillNew')" @click="editSkill()">
+            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </div>
+        <div v-if="skillForm" class="agent-skill-form">
+          <label class="agent-field">
+            <span>{{ t('agent.skillName') }}</span>
+            <input v-model="skillForm.name" maxlength="80" :placeholder="t('agent.skillNamePlaceholder')" />
+          </label>
+          <label class="agent-field">
+            <span>{{ t('agent.skillSites') }}</span>
+            <textarea v-model="skillForm.sites" rows="2" :placeholder="t('agent.skillSitesPlaceholder')"></textarea>
+            <small>{{ t('agent.skillSitesHint') }}</small>
+          </label>
+          <label class="agent-field">
+            <span>{{ t('agent.skillDescription') }}</span>
+            <input v-model="skillForm.description" maxlength="400" :placeholder="t('agent.skillDescriptionPlaceholder')" />
+          </label>
+          <label class="agent-field">
+            <span>{{ t('agent.skillInstructions') }}</span>
+            <textarea v-model="skillForm.instructions" rows="6" :placeholder="t('agent.skillInstructionsPlaceholder')"></textarea>
+          </label>
+          <label class="agent-check">
+            <input v-model="skillForm.enabled" type="checkbox" />
+            <span>{{ t('agent.skillEnabled') }}</span>
+          </label>
+          <p v-if="skillError" class="agent-skill-error" role="alert">{{ skillError }}</p>
+          <div class="agent-form-actions">
+            <button type="button" class="agent-btn-primary" @click="saveSkillForm">{{ t('agent.skillSave') }}</button>
+            <button type="button" class="agent-btn" @click="skillForm = null">{{ t('agent.skillCancel') }}</button>
+          </div>
+        </div>
+        <div v-else class="agent-drawer-body">
+          <p v-if="!session.skills.length" class="agent-drawer-empty">{{ t('agent.skillsEmpty') }}</p>
+          <div v-for="skill in session.skills" :key="skill.id" class="agent-skill" :data-enabled="skill.enabled">
+            <div class="agent-skill-top">
+              <button type="button" class="agent-switch" role="switch" :aria-checked="skill.enabled" :aria-label="t('agent.skillEnabled')" :title="t('agent.skillEnabled')" @click="toggleSkill(skill)">
+                <span class="agent-switch-dot"></span>
+              </button>
+              <span class="agent-skill-name">{{ skill.name }}</span>
+              <button type="button" class="icon agent-row-action" :title="t('agent.skillEdit')" :aria-label="t('agent.skillEdit')" @click="editSkill(skill)">
+                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+              </button>
+              <button type="button" class="icon agent-row-action" :title="t('agent.delete')" :aria-label="t('agent.delete')" @click="removeSkill(skill)">
+                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+              </button>
+            </div>
+            <p v-if="skill.description" class="agent-skill-desc">{{ skill.description }}</p>
+            <p class="agent-skill-sites">{{ skill.sites.length ? skill.sites.join(' · ') : t('agent.skillNoSites') }}</p>
+          </div>
+        </div>
+      </template>
+    </div>
+  </aside>
+</template>
+
+<style scoped>
+#agent-sidebar {
+  position: absolute; top: 0; right: 0; bottom: 0; z-index: 5;
+  display: flex; flex-direction: column; min-width: 280px;
+  background: var(--canvas); border-left: 1px solid var(--line);
+  overflow: hidden; container-type: inline-size;
+}
+#agent-sidebar.is-left { right: auto; left: 0; border-left: 0; border-right: 1px solid var(--line); }
+.agent-resize { position: absolute; top: 0; bottom: 0; left: 0; width: 6px; cursor: col-resize; z-index: 6; }
+#agent-sidebar.is-left .agent-resize { left: auto; right: 0; }
+.agent-resize:hover { background: var(--focus); opacity: .35; }
+:global(body.agent-resizing) { cursor: col-resize; user-select: none; }
+:global(body.agent-resizing) .agent-resize { background: var(--focus); opacity: .35; }
+.agent-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; height: 46px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--line); }
+.agent-heading { display: flex; align-items: center; gap: 7px; flex: none; color: var(--text); font-size: 13px; font-weight: 600; }
+.agent-heading .lucide-icon { width: 17px; height: 17px; color: var(--green); }
+.agent-head-actions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; flex: 1; min-width: 0; }
+.icon { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 7px; color: var(--muted); }
+.icon:not(:disabled):hover { background: var(--hover); color: var(--text); }
+.icon:disabled { opacity: .45; cursor: default; }
+.icon[aria-expanded="true"] { background: var(--hover); color: var(--green); }
+.icon .lucide-icon { width: 16px; height: 16px; stroke-width: 1.8; }
+@container (max-width: 330px) {
+  .agent-heading span { display: none; }
+  .agent-head { padding-left: 8px; }
+}
+.agent-context { display: flex; align-items: center; gap: 6px; flex: none; padding: 7px 14px; border-bottom: 1px solid var(--line); background: var(--surface); color: var(--muted); font-size: 11px; line-height: 1.5; }
+.agent-context .lucide-icon { flex: none; width: 13px; height: 13px; }
+.agent-context-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.agent-context-host { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-context-empty { color: var(--muted); }
+.agent-messages { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 14px 14px 10px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.agent-empty { margin: auto 0; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 20px 6px; text-align: center; }
+.agent-empty-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--subtle); color: var(--green); }
+.agent-empty-icon .lucide-icon { width: 24px; height: 24px; }
+.agent-empty h2 { margin: 4px 0 0; color: var(--text); font-size: 15px; font-weight: 600; }
+.agent-empty p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.75; }
+.agent-suggestions { display: flex; flex-direction: column; gap: 6px; width: 100%; margin-top: 10px; }
+.agent-suggestion { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 12px; text-align: left; }
+.agent-suggestion:hover { background: var(--hover); color: var(--green); }
+.agent-message { display: flex; flex-direction: column; min-width: 0; }
+.agent-message.is-user { align-self: flex-end; max-width: 88%; }
+.agent-bubble { padding: 8px 11px; border-radius: 12px 12px 4px 12px; background: var(--subtle); color: var(--text); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+.agent-message.is-assistant { align-self: stretch; gap: 8px; }
+.agent-text { color: var(--text); font-size: 13px; line-height: 1.75; overflow-wrap: anywhere; }
+.agent-md :deep(pre) { margin: 8px 0; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font: 12px/1.6 Consolas, "Courier New", monospace; white-space: pre; overflow-x: auto; }
+.agent-md :deep(code) { padding: 1px 4px; border-radius: 4px; background: var(--subtle); font: 12px Consolas, "Courier New", monospace; }
+.agent-md :deep(pre code) { padding: 0; background: transparent; }
+.agent-md :deep(strong) { font-weight: 600; }
+.agent-md :deep(> :first-child) { margin-top: 0; }
+.agent-md :deep(> :last-child) { margin-bottom: 0; }
+.agent-md :deep(p) { margin: 0 0 8px; }
+.agent-md :deep(h1), .agent-md :deep(h2), .agent-md :deep(h3), .agent-md :deep(h4), .agent-md :deep(h5), .agent-md :deep(h6) { margin: 12px 0 6px; font-weight: 600; line-height: 1.45; }
+.agent-md :deep(h1) { font-size: 17px; }
+.agent-md :deep(h2) { font-size: 15px; }
+.agent-md :deep(h3) { font-size: 14px; }
+.agent-md :deep(h4), .agent-md :deep(h5), .agent-md :deep(h6) { font-size: 13px; }
+.agent-md :deep(ul), .agent-md :deep(ol) { margin: 0 0 8px; padding-left: 20px; }
+.agent-md :deep(li) { margin: 2px 0; }
+.agent-md :deep(li > ul), .agent-md :deep(li > ol) { margin: 2px 0 0; }
+.agent-md :deep(li > p) { margin: 0 0 4px; }
+.agent-md :deep(blockquote) { margin: 8px 0; padding: 2px 0 2px 10px; border-left: 3px solid var(--line); color: var(--muted); }
+.agent-md :deep(hr) { margin: 10px 0; border: 0; border-top: 1px solid var(--line); }
+.agent-md :deep(a) { color: var(--green); text-decoration: underline; text-underline-offset: 2px; }
+.agent-md :deep(a:hover) { color: var(--primary-hover); }
+.agent-md :deep(.md-table) { margin: 8px 0; max-width: 100%; overflow-x: auto; }
+.agent-md :deep(table) { border-collapse: collapse; font-size: 12px; line-height: 1.6; }
+.agent-md :deep(th), .agent-md :deep(td) { padding: 5px 8px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+.agent-md :deep(th) { background: var(--surface); font-weight: 600; white-space: nowrap; }
+.agent-md :deep(.tok-comment) { color: light-dark(#7b8478, #8b998e); font-style: italic; }
+.agent-md :deep(.tok-keyword) { color: light-dark(#8a3fa0, #cba6e3); }
+.agent-md :deep(.tok-string) { color: light-dark(#2e6b45, #a3d1a8); }
+.agent-md :deep(.tok-number), .agent-md :deep(.tok-literal) { color: light-dark(#a35a1c, #e3b27c); }
+.agent-md :deep(.tok-tag), .agent-md :deep(.tok-property) { color: light-dark(#2f6f9f, #8fc0e8); }
+.agent-md :deep(.tok-attr) { color: light-dark(#8a6d1f, #e2c97a); }
+.agent-text.is-streaming::after { content: ""; display: inline-block; width: 2px; height: 1em; margin-left: 2px; vertical-align: -0.15em; background: var(--green); animation: agent-caret 1s step-end infinite; }
+@keyframes agent-caret { 50% { opacity: 0; } }
+.agent-tool { border: 1px solid var(--line); border-radius: 9px; background: var(--surface); overflow: hidden; }
+.agent-tool-head { display: flex; align-items: center; gap: 7px; width: 100%; padding: 7px 9px; color: var(--muted); font-size: 12px; text-align: left; }
+.agent-tool-head:hover { background: var(--hover); }
+.agent-tool-state { display: grid; place-items: center; flex: none; width: 16px; height: 16px; color: var(--muted); }
+.agent-tool-state .lucide-icon { width: 14px; height: 14px; }
+.agent-tool[data-status="running"] .agent-tool-state { color: var(--green); }
+.agent-tool[data-status="running"] .agent-tool-state .lucide-icon { animation: agent-spin 1s linear infinite; }
+.agent-tool[data-error="true"] .agent-tool-state { color: var(--danger); }
+.agent-tool-name { flex: none; color: var(--text); font-weight: 600; }
+.agent-tool-args { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px Consolas, "Courier New", monospace; }
+.agent-tool-chevron { flex: none; width: 13px; height: 13px; transition: transform .15s ease; }
+.agent-tool-head[aria-expanded="true"] .agent-tool-chevron { transform: rotate(180deg); }
+.agent-tool-result { margin: 0; padding: 9px 10px; border-top: 1px solid var(--line); background: var(--input); color: var(--text); font: 11px/1.6 Consolas, "Courier New", monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }
+.agent-thinking { display: flex; align-items: center; gap: 4px; padding: 2px; color: var(--muted); font-size: 12px; }
+.agent-thinking span:last-child { margin-left: 4px; }
+.agent-dot { width: 4px; height: 4px; border-radius: 50%; background: var(--muted); animation: agent-bounce 1.2s ease-in-out infinite; }
+.agent-dot:nth-child(2) { animation-delay: .15s; }
+.agent-dot:nth-child(3) { animation-delay: .3s; }
+@keyframes agent-bounce { 0%, 60%, 100% { opacity: .3; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-3px); } }
+@keyframes agent-spin { to { transform: rotate(360deg); } }
+.agent-error { flex: none; margin: 0; padding: 8px 14px; border-top: 1px solid var(--line); background: var(--danger-bg); color: var(--danger); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.agent-composer { display: flex; align-items: flex-end; gap: 6px; flex: none; padding: 10px 12px 12px; border-top: 1px solid var(--line); background: var(--canvas); }
+.agent-input { flex: 1; min-width: 0; max-height: 140px; resize: none; overflow-y: hidden; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--input); color: var(--text); font-size: 13px; line-height: 1.55; }
+.agent-input::-webkit-scrollbar { width: 5px; }
+.agent-input::-webkit-scrollbar-track { background: transparent; }
+.agent-input::-webkit-scrollbar-thumb { border-radius: 3px; background: var(--line); }
+.agent-input::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+.agent-input:focus-visible { outline: 2px solid var(--focus-strong); outline-offset: 1px; }
+.agent-input::placeholder { color: var(--placeholder); }
+.agent-send { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 9px; background: var(--primary); color: #fff; }
+.agent-send:not(:disabled):hover { background: var(--primary-hover); }
+.agent-send:disabled { background: var(--field); color: var(--muted); opacity: .6; }
+.agent-send .lucide-icon { width: 17px; height: 17px; }
+.agent-drawer { position: absolute; top: 46px; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; flex-direction: column; background: var(--canvas); }
+.agent-drawer-head { display: flex; align-items: center; gap: 6px; flex: none; height: 42px; padding: 0 8px; border-bottom: 1px solid var(--line); }
+.agent-drawer-title { flex: 1; min-width: 0; color: var(--text); font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-drawer-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 4px; scrollbar-width: thin; }
+.agent-drawer-empty { margin: 24px 8px; color: var(--muted); font-size: 12px; line-height: 1.7; text-align: center; }
+.agent-conv { display: flex; align-items: center; gap: 2px; border-radius: 8px; }
+.agent-conv[data-active="true"] { background: var(--subtle); }
+.agent-conv:hover { background: var(--hover); }
+.agent-conv-main { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; flex: 1; min-width: 0; padding: 7px 8px; text-align: left; }
+.agent-conv-main:disabled { opacity: .55; cursor: default; }
+.agent-conv-title { width: 100%; color: var(--text); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-conv-meta { color: var(--muted); font-size: 10px; }
+.agent-conv-rename { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border: 1px solid var(--focus); border-radius: 7px; background: var(--input); color: var(--text); font-size: 12px; }
+.agent-row-action { width: 26px; height: 26px; opacity: .7; }
+.agent-row-action:hover { opacity: 1; }
+.agent-row-action .lucide-icon { width: 14px; height: 14px; }
+.agent-skill-form { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; scrollbar-width: thin; }
+.agent-field { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 11px; }
+.agent-field input, .agent-field textarea { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--input); color: var(--text); font-size: 12px; line-height: 1.55; resize: vertical; }
+.agent-field input:focus-visible, .agent-field textarea:focus-visible { outline: 2px solid var(--focus-strong); outline-offset: 1px; }
+.agent-field small { color: var(--muted); font-size: 10px; line-height: 1.5; }
+.agent-check { display: flex; align-items: center; gap: 6px; color: var(--text); font-size: 12px; }
+.agent-skill-error { margin: 0; color: var(--danger); font-size: 12px; }
+.agent-form-actions { display: flex; gap: 8px; }
+.agent-btn, .agent-btn-primary { height: 30px; padding: 0 12px; border-radius: 8px; font-size: 12px; }
+.agent-btn { border: 1px solid var(--line); background: var(--surface); color: var(--text); }
+.agent-btn:hover { background: var(--hover); }
+.agent-btn-primary { background: var(--primary); color: #fff; }
+.agent-btn-primary:hover { background: var(--primary-hover); }
+.agent-skill { display: flex; flex-direction: column; gap: 3px; padding: 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+.agent-skill[data-enabled="false"] { opacity: .62; }
+.agent-skill-top { display: flex; align-items: center; gap: 6px; }
+.agent-skill-name { flex: 1; min-width: 0; color: var(--text); font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-switch { position: relative; flex: none; width: 26px; height: 15px; border-radius: 10px; background: var(--field); transition: background .15s ease; }
+.agent-switch[aria-checked="true"] { background: var(--green); }
+.agent-switch-dot { position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: #fff; transition: transform .15s ease; }
+.agent-switch[aria-checked="true"] .agent-switch-dot { transform: translateX(11px); }
+.agent-skill-desc { margin: 0; color: var(--text); font-size: 11px; line-height: 1.6; }
+.agent-skill-sites { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) {
+  .agent-dot, .agent-tool[data-status="running"] .agent-tool-state .lucide-icon, .agent-text.is-streaming::after { animation: none; }
+  .agent-tool-chevron, .agent-switch, .agent-switch-dot { transition: none; }
+}
+</style>

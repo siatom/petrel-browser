@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { act, state } from '../../store/browser';
 import {
   bridge,
@@ -7,6 +7,7 @@ import {
   type AIProtocol,
   type AIProvider,
   type AISettings,
+  type AgentState,
 } from '../../api/bridge';
 import providerPresets from '../../../shared/ai-providers.json';
 import { shortcutLabel } from '../../utils/platform';
@@ -43,12 +44,33 @@ const busy = ref('');
 const ready = ref(false);
 const status = ref('');
 const statusKind = ref('');
+const agent = ref<AgentState | null>(null);
 let originalEndpoint = '';
 let revision = 0;
+let unsubscribeAgent: (() => void) | undefined;
 
 const endpointHint = computed(() => editor.value?.protocol === 'gemini'
   ? t('aiPanel.endpointHint.gemini')
   : t('aiPanel.endpointHint.default'));
+
+const agentModelValue = computed(() => agent.value?.selection
+  ? `${agent.value.selection.providerId}::${agent.value.selection.model}`
+  : '');
+
+const agentModelGroups = computed(() => {
+  const groups: { providerId: string; providerName: string; models: string[] }[] = [];
+  for (const item of agent.value?.models ?? []) {
+    let group = groups.find(entry => entry.providerId === item.providerId);
+    if (!group) {
+      group = { providerId: item.providerId, providerName: item.providerName, models: [] };
+      groups.push(group);
+    }
+    group.models.push(item.model);
+  }
+  return groups;
+});
+
+const agentPosition = computed<'left' | 'right'>(() => state.agent?.position === 'left' ? 'left' : 'right');
 
 const translationNotice = computed(() => {
   const selection = translation.value;
@@ -61,6 +83,34 @@ const translationNotice = computed(() => {
   }
   return '';
 });
+
+async function loadAgent(): Promise<void> {
+  try {
+    const result = await bridge.manageAgent('state');
+    if (result.state) agent.value = result.state;
+  } catch {
+    // 读取海燕状态失败时保持当前展示。
+  }
+}
+
+async function changeAgentModel(event: Event): Promise<void> {
+  const value = (event.target as HTMLSelectElement).value;
+  const index = value.indexOf('::');
+  if (index < 0) return;
+  try {
+    const result = await bridge.manageAgent('select-model', {
+      providerId: value.slice(0, index),
+      model: value.slice(index + 2),
+    });
+    if (result.state) agent.value = result.state;
+  } catch {
+    // 切换失败时保持原选择。
+  }
+}
+
+function setAgentPosition(position: 'left' | 'right'): void {
+  if (agentPosition.value !== position) act('agent-position', position);
+}
 
 function presetName(preset: { id: string; name: string }): string {
   const key = 'ai.preset.' + preset.id;
@@ -197,6 +247,7 @@ watch(() => [state.panel, state.translationStatus] as const, async () => {
   providersList.value = [];
   translation.value = null;
   if (!panelOpen.value) return;
+  void loadAgent();
   busy.value = 'read';
   try {
     const result = await bridge.manageAI('read');
@@ -308,6 +359,15 @@ async function removeProvider(provider: AIProvider): Promise<void> {
     if (busy.value === 'remove') busy.value = '';
   }
 }
+onMounted(() => {
+  unsubscribeAgent = bridge.onAgentState(next => {
+    agent.value = next;
+  });
+});
+
+onBeforeUnmount(() => {
+  unsubscribeAgent?.();
+});
 </script>
 
 <template>
@@ -457,6 +517,50 @@ async function removeProvider(provider: AIProvider): Promise<void> {
         </fieldset>
         <p v-if="status" id="ai-status" role="status" :data-state="statusKind">{{ status }}</p>
       </form>
+      <div class="settings-card ai-agent">
+        <div class="ai-list-heading">
+          <div>
+            <h2>{{ t('aiPanel.agent.title') }}</h2>
+            <p>{{ t('aiPanel.agent.description') }}</p>
+          </div>
+        </div>
+        <div class="ai-agent-row">
+          <label for="ai-agent-model">{{ t('aiPanel.agent.model') }}</label>
+          <select v-if="agentModelGroups.length" id="ai-agent-model" :value="agentModelValue" @change="changeAgentModel">
+            <optgroup v-for="group in agentModelGroups" :key="group.providerId" :label="group.providerName">
+              <option v-for="model in group.models" :key="group.providerId + '::' + model" :value="group.providerId + '::' + model">{{ model }}</option>
+            </optgroup>
+          </select>
+          <p v-else class="ai-agent-hint">{{ t('aiPanel.agent.noModel') }}</p>
+        </div>
+        <div class="ai-agent-row">
+          <span id="ai-agent-position-label">{{ t('aiPanel.agent.position') }}</span>
+          <div class="ai-position" role="group" aria-labelledby="ai-agent-position-label">
+            <button
+              type="button"
+              class="icon"
+              :class="{ 'is-active': agentPosition === 'left' }"
+              :title="t('agent.positionLeft')"
+              :aria-label="t('agent.positionLeft')"
+              :aria-pressed="agentPosition === 'left'"
+              @click="setAgentPosition('left')"
+            >
+              <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
+            </button>
+            <button
+              type="button"
+              class="icon"
+              :class="{ 'is-active': agentPosition === 'right' }"
+              :title="t('agent.positionRight')"
+              :aria-label="t('agent.positionRight')"
+              :aria-pressed="agentPosition === 'right'"
+              @click="setAgentPosition('right')"
+            >
+              <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
       <div class="settings-card ai-features">
         <div><h2>{{ t('aiPanel.translation.title') }}</h2><p>{{ t('aiPanel.translation.description') }}</p></div>
         <button class="settings-link" @click="act('translation')">{{ t('aiPanel.translation.settings') }} <span aria-hidden="true">→</span></button>
@@ -502,6 +606,21 @@ async function removeProvider(provider: AIProvider): Promise<void> {
 .ai-editor-actions { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding-top: 4px; }
 .ai-editor-actions p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
 .ai-warning { margin: 12px 0 0; padding: 9px 11px; border-radius: 7px; background: var(--warning); color: var(--text); font-size: 12px; line-height: 1.7; }
+.ai-agent { display: grid; gap: 12px; }
+.ai-agent .ai-list-heading { margin-bottom: 0; }
+.ai-agent-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.ai-agent-row + .ai-agent-row { padding-top: 12px; border-top: 1px solid var(--line); }
+.ai-agent-row > label, .ai-agent-row > span { flex: none; font-size: 13px; font-weight: 500; }
+.ai-agent select { width: auto; min-width: 180px; max-width: 240px; height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--input); color: inherit; font: inherit; font-size: 13px; }
+.ai-agent-hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; text-align: right; }
+.ai-position { display: flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--input); }
+.ai-position .icon { width: 28px; height: 28px; border-radius: 6px; }
+.ai-position .icon.is-active { background: var(--surface); color: var(--green); box-shadow: 0 1px 2px #0000001a; }
+@media (max-width: 640px) {
+  .ai-agent-row { flex-direction: column; align-items: stretch; gap: 8px; }
+  .ai-agent select { max-width: none; width: 100%; }
+  .ai-agent-hint { text-align: left; }
+}
 @media (max-width: 640px) {
   .ai-provider-row, .ai-editor-actions { flex-direction: column; align-items: stretch; gap: 10px; }
   .ai-provider-actions { justify-content: flex-end; }

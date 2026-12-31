@@ -14,6 +14,7 @@ export const state = reactive<BrowserState>({
   languagePreference: 'system',
   systemLanguage: 'zh-CN',
   languageMessage: '',
+  agent: { open: false, width: 380, position: 'right' },
   pageControls: { zoomFactor: 1, canZoomIn: false, canZoomOut: false, canResetZoom: false, fullScreen: false, devToolsOpen: false },
   theme: { mode: 'system', dark: false, message: '' },
   font: { size: 16, standard: '', serif: '', sansSerif: '', monospace: '', math: '', message: '' },

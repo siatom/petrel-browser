@@ -157,6 +157,318 @@ async function requestAI(settings, system, text, maxTokens, timeout) {
   }
 }
 
+function parseToolArguments(value) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+  if (typeof value === 'string' && value.trim()) {
+    try {
+      const parsed = JSON.parse(value);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function chatToolResult(protocol, data) {
+  let content = '';
+  let toolCalls = [];
+  if (protocol === 'anthropic') {
+    const blocks = Array.isArray(data.content) ? data.content : [];
+    content = blocks.filter(block => block.type === 'text').map(block => block.text ?? '').join('\n').trim();
+    toolCalls = blocks.filter(block => block.type === 'tool_use').map(block => ({
+      id: block.id || randomUUID(), name: block.name, arguments: parseToolArguments(block.input),
+    }));
+  } else if (protocol === 'gemini') {
+    const parts = data.candidates?.[0]?.content?.parts ?? [];
+    content = parts.filter(part => !part.thought && typeof part.text === 'string').map(part => part.text).join('\n').trim();
+    toolCalls = parts.filter(part => part.functionCall).map(part => ({
+      id: randomUUID(), name: part.functionCall.name, arguments: parseToolArguments(part.functionCall.args),
+    }));
+  } else if (protocol === 'ollama') {
+    const message = data.message ?? {};
+    content = typeof message.content === 'string' ? message.content.trim() : '';
+    toolCalls = (message.tool_calls ?? []).map(call => ({
+      id: randomUUID(), name: call.function?.name, arguments: parseToolArguments(call.function?.arguments),
+    }));
+  } else {
+    const message = data.choices?.[0]?.message ?? {};
+    content = typeof message.content === 'string'
+      ? message.content.trim()
+      : Array.isArray(message.content) ? message.content.map(part => part.text ?? '').join('').trim() : '';
+    toolCalls = (message.tool_calls ?? []).map(call => ({
+      id: call.id || randomUUID(), name: call.function?.name, arguments: parseToolArguments(call.function?.arguments),
+    }));
+  }
+  toolCalls = toolCalls.filter(call => typeof call.name === 'string' && call.name);
+  if (!content && !toolCalls.length) return { error: t('ai.error.emptyResponse') };
+  return { content, toolCalls };
+}
+
+async function readLines(response, onLine) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let index;
+      while ((index = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, index).replace(/\r$/, '');
+        buffer = buffer.slice(index + 1);
+        if (line) onLine(line);
+      }
+    }
+    buffer += decoder.decode();
+    const tail = buffer.replace(/\r$/, '');
+    if (tail) onLine(tail);
+  } finally {
+    try { reader.releaseLock(); } catch { /* 流已关闭 */ }
+  }
+}
+
+async function readChatStream(response, protocol, onDelta) {
+  let content = '';
+  let streamError = '';
+  const toolCalls = [];
+  const openaiCalls = new Map();
+  const anthropicBlocks = new Map();
+  const pushDelta = text => {
+    if (typeof text !== 'string' || !text) return;
+    content += text;
+    if (typeof onDelta === 'function') {
+      try { onDelta(text); } catch { /* 回调异常不影响解析 */ }
+    }
+  };
+  await readLines(response, line => {
+    let payload = line;
+    if (protocol !== 'ollama') {
+      if (!line.startsWith('data:')) return;
+      payload = line.slice(5).trim();
+      if (!payload || payload === '[DONE]') return;
+    }
+    let data;
+    try { data = JSON.parse(payload); } catch { return; }
+    if (data?.error) {
+      const message = typeof data.error === 'string' ? data.error : data.error.message || '';
+      if (message) streamError = message;
+      return;
+    }
+    if (protocol === 'anthropic') {
+      if (data.type === 'content_block_start') {
+        const block = data.content_block ?? {};
+        if (block.type === 'text') pushDelta(block.text ?? '');
+        else if (block.type === 'tool_use') {
+          anthropicBlocks.set(data.index, { id: block.id || randomUUID(), name: block.name, json: '' });
+        }
+      } else if (data.type === 'content_block_delta') {
+        const delta = data.delta ?? {};
+        if (delta.type === 'text_delta') pushDelta(delta.text ?? '');
+        else if (delta.type === 'input_json_delta') {
+          const entry = anthropicBlocks.get(data.index);
+          if (entry && typeof delta.partial_json === 'string') entry.json += delta.partial_json;
+        }
+      } else if (data.type === 'content_block_stop') {
+        const entry = anthropicBlocks.get(data.index);
+        if (entry) {
+          toolCalls.push({ id: entry.id, name: entry.name, arguments: parseToolArguments(entry.json) });
+          anthropicBlocks.delete(data.index);
+        }
+      }
+      return;
+    }
+    if (protocol === 'gemini') {
+      const parts = data.candidates?.[0]?.content?.parts ?? [];
+      for (const part of parts) {
+        if (part.thought) continue;
+        if (typeof part.text === 'string') pushDelta(part.text);
+        else if (part.functionCall) {
+          toolCalls.push({ id: randomUUID(), name: part.functionCall.name, arguments: parseToolArguments(part.functionCall.args) });
+        }
+      }
+      return;
+    }
+    if (protocol === 'ollama') {
+      const message = data.message ?? {};
+      if (typeof message.content === 'string') pushDelta(message.content);
+      for (const call of message.tool_calls ?? []) {
+        toolCalls.push({ id: randomUUID(), name: call.function?.name, arguments: parseToolArguments(call.function?.arguments) });
+      }
+      return;
+    }
+    const delta = data.choices?.[0]?.delta ?? {};
+    if (typeof delta.content === 'string') pushDelta(delta.content);
+    else if (Array.isArray(delta.content)) {
+      for (const part of delta.content) if (typeof part?.text === 'string') pushDelta(part.text);
+    }
+    for (const call of delta.tool_calls ?? []) {
+      const index = typeof call.index === 'number' ? call.index : openaiCalls.size;
+      let entry = openaiCalls.get(index);
+      if (!entry) {
+        entry = { id: call.id || randomUUID(), name: '', args: '' };
+        openaiCalls.set(index, entry);
+      }
+      if (call.id) entry.id = call.id;
+      if (typeof call.function?.name === 'string') entry.name += call.function.name;
+      if (typeof call.function?.arguments === 'string') entry.args += call.function.arguments;
+    }
+  });
+  for (const entry of openaiCalls.values()) {
+    toolCalls.push({ id: entry.id, name: entry.name, arguments: parseToolArguments(entry.args) });
+  }
+  if (streamError) return { error: streamError };
+  const validCalls = toolCalls.filter(call => typeof call.name === 'string' && call.name);
+  if (!content.trim() && !validCalls.length) return { error: t('ai.error.emptyResponse') };
+  return { content: content.trim(), toolCalls: validCalls };
+}
+
+async function chatAI(settings, request, signal, onDelta) {
+  const { endpoint, key, model, protocol } = settings;
+  const streaming = typeof onDelta === 'function';
+  const system = typeof request?.system === 'string' ? request.system : '';
+  const messages = Array.isArray(request?.messages) ? request.messages : [];
+  const tools = Array.isArray(request?.tools) ? request.tools : [];
+  let url = endpoint;
+  const headers = { 'Content-Type': 'application/json' };
+  let body;
+  const openaiMessages = () => {
+    const list = [];
+    if (system) list.push({ role: 'system', content: system });
+    for (const message of messages) {
+      if (message.role === 'tool') {
+        list.push({ role: 'tool', tool_call_id: message.toolCallId, content: String(message.content ?? '') });
+      } else if (message.role === 'assistant') {
+        const item = { role: 'assistant', content: message.content || '' };
+        if (message.toolCalls?.length) {
+          item.tool_calls = message.toolCalls.map(call => ({
+            id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.arguments ?? {}) },
+          }));
+        }
+        list.push(item);
+      } else {
+        list.push({ role: 'user', content: String(message.content ?? '') });
+      }
+    }
+    return list;
+  };
+  const openaiTools = () => tools.map(tool => ({
+    type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.parameters },
+  }));
+
+  if (protocol === 'anthropic') {
+    headers['x-api-key'] = key;
+    headers['anthropic-version'] = '2023-06-01';
+    const list = [];
+    for (const message of messages) {
+      if (message.role === 'tool') {
+        const block = { type: 'tool_result', tool_use_id: message.toolCallId, content: String(message.content ?? '') };
+        const last = list.at(-1);
+        if (last && last.role === 'user' && Array.isArray(last.content) && last.toolResults) last.content.push(block);
+        else list.push({ role: 'user', content: [block], toolResults: true });
+      } else if (message.role === 'assistant') {
+        const content = [];
+        if (message.content) content.push({ type: 'text', text: message.content });
+        for (const call of message.toolCalls ?? []) content.push({ type: 'tool_use', id: call.id, name: call.name, input: call.arguments ?? {} });
+        if (content.length) list.push({ role: 'assistant', content });
+      } else {
+        list.push({ role: 'user', content: [{ type: 'text', text: String(message.content ?? '') }] });
+      }
+    }
+    for (const item of list) delete item.toolResults;
+    body = { model, max_tokens: 4096, messages: list };
+    if (system) body.system = system;
+    if (streaming) body.stream = true;
+    if (tools.length) body.tools = tools.map(tool => ({ name: tool.name, description: tool.description, input_schema: tool.parameters }));
+  } else if (protocol === 'gemini') {
+    delete headers.Authorization;
+    headers['x-goog-api-key'] = key;
+    const contents = [];
+    for (const message of messages) {
+      if (message.role === 'tool') {
+        const part = { functionResponse: { name: message.name, response: { content: String(message.content ?? '') } } };
+        const last = contents.at(-1);
+        if (last && last.role === 'user' && last.toolResult) last.parts.push(part);
+        else contents.push({ role: 'user', parts: [part], toolResult: true });
+      } else if (message.role === 'assistant') {
+        const parts = [];
+        if (message.content) parts.push({ text: message.content });
+        for (const call of message.toolCalls ?? []) parts.push({ functionCall: { name: call.name, args: call.arguments ?? {} } });
+        if (parts.length) contents.push({ role: 'model', parts });
+      } else {
+        contents.push({ role: 'user', parts: [{ text: String(message.content ?? '') }] });
+      }
+    }
+    for (const item of contents) delete item.toolResult;
+    const target = new URL(endpoint);
+    target.pathname = target.pathname.replace(/\/$/, '') + '/models/' + encodeURIComponent(model) + (streaming ? ':streamGenerateContent' : ':generateContent');
+    if (streaming) target.searchParams.set('alt', 'sse');
+    url = target.href;
+    body = { contents, generationConfig: { maxOutputTokens: 4096 } };
+    if (system) body.systemInstruction = { parts: [{ text: system }] };
+    if (tools.length) {
+      body.tools = [{
+        functionDeclarations: tools.map(tool => {
+          const declaration = { name: tool.name, description: tool.description };
+          // Gemini 不接受空的 OBJECT schema，无参数工具直接省略 parameters。
+          if (tool.parameters && Object.keys(tool.parameters.properties ?? {}).length) declaration.parameters = tool.parameters;
+          return declaration;
+        }),
+      }];
+    }
+  } else if (protocol === 'ollama') {
+    const list = [];
+    if (system) list.push({ role: 'system', content: system });
+    for (const message of messages) {
+      if (message.role === 'tool') {
+        list.push({ role: 'tool', content: String(message.content ?? ''), tool_name: message.name });
+      } else if (message.role === 'assistant') {
+        const item = { role: 'assistant', content: message.content || '' };
+        if (message.toolCalls?.length) {
+          item.tool_calls = message.toolCalls.map(call => ({ function: { name: call.name, arguments: call.arguments ?? {} } }));
+        }
+        list.push(item);
+      } else {
+        list.push({ role: 'user', content: String(message.content ?? '') });
+      }
+    }
+    body = { model, stream: streaming, messages: list, options: { num_predict: 4096 } };
+    if (tools.length) body.tools = openaiTools();
+  } else {
+    if (key) headers.Authorization = 'Bearer ' + key;
+    body = { model, stream: streaming, messages: openaiMessages() };
+    if (tools.length) {
+      body.tools = openaiTools();
+      body.tool_choice = 'auto';
+    }
+  }
+
+  try {
+    const timeout = AbortSignal.timeout(90000);
+    const combined = signal ? AbortSignal.any([timeout, signal]) : timeout;
+    if (streaming && protocol !== 'ollama') headers.Accept = 'text/event-stream';
+    const response = await fetch(url, {
+      method: 'POST', redirect: 'error', credentials: 'omit', signal: combined,
+      headers, body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+      const hints = { 400: 'ai.http.400', 401: 'ai.http.401', 403: 'ai.http.403', 404: 'ai.http.404', 429: 'ai.http.429' };
+      return { error: t('ai.error.http', { message: hints[response.status] ? t(hints[response.status]) : t('ai.error.requestFailed'), status: response.status }) };
+    }
+    const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+    // 部分兼容网关会忽略 stream 参数直接返回 JSON，此时按非流式结果解析。
+    if (streaming && response.body && !contentType.includes('application/json')) {
+      return await readChatStream(response, protocol, onDelta);
+    }
+    return chatToolResult(protocol, await response.json());
+  } catch (error) {
+    if (error.name === 'TimeoutError') return { error: t('ai.error.timeout') };
+    if (error.name === 'AbortError') return { error: t('agent.error.cancelled') };
+    return { error: t('ai.error.requestError') };
+  }
+}
+
 async function openAI(file, legacyFile) {
   const store = await openEncryptedSettings(file, normalizeStore);
   const initial = store.read();
@@ -321,7 +633,16 @@ async function openAI(file, legacyFile) {
       const provider = state.providers.find(item => item.id === state.translation.providerId);
       return requestAI({ ...provider, model: state.translation.model }, system, text, 8192, 29000);
     },
+    async chat(selection, request, signal, onDelta) {
+      const state = raw();
+      const provider = state.providers.find(item => item.id === selection?.providerId);
+      if (!provider) return { error: t('ai.error.noProvider') };
+      if (!provider.enabled || !provider.models.includes(selection.model)) {
+        return { error: t('ai.error.noEnabledProvider') };
+      }
+      return chatAI({ ...provider, model: selection.model }, request, signal, onDelta);
+    },
   };
 }
 
-module.exports = { openAI };
+module.exports = { openAI, chatAI };

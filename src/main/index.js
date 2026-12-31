@@ -13,6 +13,7 @@ const { clearBrowsingData } = require('./browsing-data');
 const { openHistory } = require('./history');
 const { openTranslation } = require('./translation');
 const { openAI } = require('./ai');
+const { createAgent } = require('./agent');
 const { menuItem, menuIconDataUrl } = require('./menu-icons');
 const { createPageControls } = require('./page-controls');
 const { createAddressSuggestions } = require('./address-suggestions');
@@ -126,6 +127,14 @@ let offerTimer;
 let translation;
 let ai;
 let aiTesting = false;
+let agent;
+let agentOpen = false;
+let agentWidth = 380;
+let agentPosition = 'right';
+let agentWidthTimer;
+const agentMinWidth = 280;
+const agentMaxWidth = 680;
+const agentMinPageWidth = 360;
 let translationStatus = 'loading';
 let translationError = '';
 const translationRequests = new Map();
@@ -161,16 +170,20 @@ async function aiSettings(event, action, value) {
   if (!trustShell(event) || panel !== 'ai') return { error: t('ai.error.panelClosed') };
   if (!ai) return { error: translationStatusText() };
   try {
-    if (action === 'read') return { settings: ai.read() };
-    if (action === 'save') return { settings: await ai.save(value) };
-    if (action === 'save-provider') return { settings: await ai.saveProvider(value) };
-    if (action === 'toggle-provider') return { settings: await ai.setProviderEnabled(value) };
-    if (action === 'remove-provider') return { settings: await ai.removeProvider(value) };
-    if (action !== 'test') return { error: t('ai.error.invalidAction') };
-    if (aiTesting) return { error: t('ai.error.testing') };
-    aiTesting = true;
-    try { return await ai.test(value); }
-    finally { aiTesting = false; }
+    let result;
+    if (action === 'read') result = { settings: ai.read() };
+    else if (action === 'save') result = { settings: await ai.save(value) };
+    else if (action === 'save-provider') result = { settings: await ai.saveProvider(value) };
+    else if (action === 'toggle-provider') result = { settings: await ai.setProviderEnabled(value) };
+    else if (action === 'remove-provider') result = { settings: await ai.removeProvider(value) };
+    else if (action === 'test') {
+      if (aiTesting) return { error: t('ai.error.testing') };
+      aiTesting = true;
+      try { return await ai.test(value); }
+      finally { aiTesting = false; }
+    } else return { error: t('ai.error.invalidAction') };
+    agent?.refresh?.();
+    return result;
   } catch (error) {
     return { error: error.code ? t('ai.error.saveFailed') : error.message };
   }
@@ -559,6 +572,7 @@ function buildStateMessage(full = false) {
     theme: { mode: nativeTheme.themeSource, dark: nativeTheme.shouldUseDarkColors, message: themeMessage },
     font: { ...fontSettings, message: fontSettingsMessage },
     active, panel, offer,
+    agent: { open: agentOpen, width: agentWidth, position: agentPosition },
     bookmarkMessage, bookmarkRevision, bookmarkIconSyncing, bookmarkLinkCheck,
     bookmarkBarVisible: showBookmarkBar(), bookmarkBarMode, toolsOpen, historyRevision, historyMessage,
     defaultBrowser: { ...defaultBrowserState, message: defaultBrowserMessage },
@@ -969,16 +983,20 @@ function layout() {
   if (!window || window.isDestroyed()) return;
   const [width, height] = window.getContentSize();
   const top = window.isFullScreen() ? 0 : chromeHeight + (passwordOffer ? 48 : 0) + (showBookmarkBar() ? bookmarkBarHeight : 1) + (!panel && tabs.get(active)?.findOpen ? 44 : 0);
+  // 海燕侧栏可停靠左右两侧，网页视图让出侧栏宽度以保持并排可见。
+  const sidebar = agentSidebarWidth(width);
+  const pageWidth = Math.max(0, width - sidebar);
+  const pageX = agentPosition === 'left' ? sidebar : 0;
   for (const tab of tabs.values()) {
     const { id, view, home, error } = tab;
     if (!view) continue;
     const visible = id === active && !panel && !home && !error && (tab.hasContent || !tab.pendingUrl);
     // 只有可见性或尺寸真正变化时才调用原生接口，避免每次导航/停载都刷一遍全部标签。
-    const boundsKey = visible ? `${top}:${width}:${Math.max(0, height - top)}` : '';
+    const boundsKey = visible ? `${pageX}:${top}:${pageWidth}:${Math.max(0, height - top)}` : '';
     if (tab.layoutKey === boundsKey) continue;
     tab.layoutKey = boundsKey;
     view.setVisible(visible);
-    if (visible) view.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top) });
+    if (visible) view.setBounds({ x: pageX, y: top, width: pageWidth, height: Math.max(0, height - top) });
   }
 }
 
@@ -1361,12 +1379,17 @@ function applyFontSettingsToPage(page, force = false) {
   const previous = fontApplyQueues.get(page) ?? Promise.resolve();
   const next = previous.catch(() => {}).then(async () => {
     if (page.isDestroyed()) return;
+    // 若调试器已被其他功能（如 Agent 网络监听）附加，借用现有会话，不要分离。
+    let attachedByUs = false;
     try {
-      if (!page.debugger.isAttached()) page.debugger.attach('1.3');
+      if (!page.debugger.isAttached()) {
+        page.debugger.attach('1.3');
+        attachedByUs = true;
+      }
       await page.debugger.sendCommand('Page.setFontSizes', { fontSizes: cdpFontSizes(fontSettings) });
       await page.debugger.sendCommand('Page.setFontFamilies', { fontFamilies: cdpFontFamilies(fontSettings) });
     } catch {} finally {
-      if (!page.isDestroyed() && page.debugger.isAttached()) page.debugger.detach();
+      if (attachedByUs && !page.isDestroyed() && page.debugger.isAttached()) page.debugger.detach();
     }
     if (page.isDestroyed()) return;
     try {
@@ -1614,6 +1637,292 @@ function panelForward(tab) {
   return true;
 }
 
+function agentSidebarWidth(winWidth) {
+  if (!agentOpen) return 0;
+  const max = Math.max(agentMinWidth, Math.min(agentMaxWidth, winWidth - agentMinPageWidth));
+  return Math.min(Math.max(agentWidth, agentMinWidth), max);
+}
+
+function agentPage() {
+  const tab = tabs.get(active);
+  if (!tab || tab.home || tab.error) return null;
+  const page = tab.view?.webContents;
+  if (!page || page.isDestroyed()) return null;
+  return httpUrl(page.getURL()) ? page : null;
+}
+
+function agentPageInfo() {
+  const page = agentPage();
+  if (!page) return null;
+  return { url: httpUrl(page.getURL()), title: page.getTitle(), loading: page.isLoading() };
+}
+
+function saveAgentWidth() {
+  if (agentWidthTimer) {
+    clearTimeout(agentWidthTimer);
+    agentWidthTimer = undefined;
+  }
+  try {
+    fs.writeFileSync(path.join(app.getPath('userData'), 'agent-width'), String(agentWidth), 'utf8');
+  } catch {
+    // 宽度保存失败不影响当前会话。
+  }
+}
+
+function setAgentWidth(value) {
+  if (!window || window.isDestroyed()) return;
+  const width = Number(value);
+  if (!Number.isFinite(width)) return;
+  const [winWidth] = window.getContentSize();
+  const max = Math.max(agentMinWidth, Math.min(agentMaxWidth, winWidth - agentMinPageWidth));
+  const next = Math.min(Math.max(Math.round(width), agentMinWidth), max);
+  if (next === agentWidth) return;
+  agentWidth = next;
+  layout();
+  schedulePublish();
+  if (agentWidthTimer) clearTimeout(agentWidthTimer);
+  agentWidthTimer = setTimeout(() => {
+    agentWidthTimer = undefined;
+    saveAgentWidth();
+  }, 400);
+  agentWidthTimer.unref?.();
+}
+
+function setAgentPosition(value) {
+  const next = value === 'left' ? 'left' : 'right';
+  if (next === agentPosition) return;
+  agentPosition = next;
+  try {
+    fs.writeFileSync(path.join(app.getPath('userData'), 'agent-position'), next, 'utf8');
+  } catch {
+    // 位置保存失败不影响当前布局。
+  }
+  layout();
+  publish();
+}
+
+function toggleAgent(open = !agentOpen) {
+  if (!window || window.isDestroyed()) return;
+  const next = Boolean(open);
+  if (next === agentOpen) return;
+  agentOpen = next;
+  addressSuggestions?.close('dismiss');
+  layout();
+  publish();
+  const tab = tabs.get(active);
+  if (agentOpen) {
+    if (agent) send('agent:state', agent.snapshot());
+    window.webContents.focus();
+  } else if (!panel && tab && !tab.home && !tab.error && tab.view) {
+    tab.view.webContents.focus();
+  }
+}
+
+const agentBrowser = {
+  pageInfo: agentPageInfo,
+  page: agentPage,
+  snapshot() {
+    const adblock = adBlocker?.state();
+    return {
+      theme: { mode: nativeTheme.themeSource, dark: nativeTheme.shouldUseDarkColors },
+      language: { current: i18n.getLanguage(), preference: i18n.getPreference() },
+      font: { ...fontSettings },
+      adblock: adblock ? {
+        enabled: adblock.enabled,
+        updating: adblock.updating,
+        rules: adblock.rules.map(rule => ({ id: rule.id, name: rule.name, enabled: rule.enabled })),
+        customUrlCount: adblock.customUrls.length,
+      } : null,
+      bookmarkBarMode,
+      zoomFactor: pageControls.state().zoomFactor,
+      panel,
+      agentOpen,
+      bookmarksCount: bookmarks.filter(item => item.url).length,
+      tabs: [...tabs.values()].map(item => {
+        const state = tabState(item);
+        return { id: item.id, title: state.title, url: state.url, active: item.id === active, loading: state.loading, incognito: item.incognito };
+      }),
+      currentPage: agentPageInfo(),
+    };
+  },
+  async control(name, args) {
+    const input = args && typeof args === 'object' ? args : {};
+    switch (name) {
+      case 'set_theme': {
+        if (!['system', 'light', 'dark'].includes(input.mode)) return { error: 'mode 只能是 system、light 或 dark' };
+        setTheme(input.mode);
+        return { ok: true, theme: nativeTheme.themeSource, dark: nativeTheme.shouldUseDarkColors };
+      }
+      case 'set_language': {
+        if (!['zh-CN', 'en-US', 'system'].includes(input.language)) return { error: 'language 只能是 zh-CN、en-US 或 system' };
+        setLanguage(input.language);
+        return { ok: true, language: i18n.getLanguage(), preference: i18n.getPreference() };
+      }
+      case 'set_font': {
+        const patch = {};
+        for (const key of ['size', 'standard', 'serif', 'sansSerif', 'monospace', 'math']) {
+          if (input[key] !== undefined) patch[key] = input[key];
+        }
+        if (!Object.keys(patch).length) return { error: '没有提供要修改的字体字段' };
+        setFontSettings(patch);
+        return { ok: true, font: { ...fontSettings } };
+      }
+      case 'set_adblock': {
+        if (typeof input.enabled !== 'boolean') return { error: 'enabled 必须是布尔值' };
+        adBlocker?.setEnabled(input.enabled);
+        return { ok: true, adblock: adBlocker?.state().enabled };
+      }
+      case 'set_bookmark_bar_mode': {
+        if (!['home', 'always'].includes(input.mode)) return { error: 'mode 只能是 home 或 always' };
+        setBookmarkBarMode(input.mode);
+        return { ok: true, bookmarkBarMode };
+      }
+      case 'zoom_page': {
+        const actions = { in: 'zoom-in', out: 'zoom-out', reset: 'zoom-reset' };
+        if (!actions[input.action]) return { error: 'action 只能是 in、out 或 reset' };
+        if (!agentPage() || panel) return { error: '当前没有可缩放的网页' };
+        pageControls.act(actions[input.action]);
+        return { ok: true, zoomFactor: pageControls.state().zoomFactor };
+      }
+      case 'open_panel': {
+        if (typeof input.panel !== 'string' || !internalPages.has(input.panel)) return { error: '不支持的面板: ' + input.panel };
+        togglePanel(input.panel, true);
+        return { ok: true, panel };
+      }
+      case 'close_panel': {
+        if (panel) togglePanel(panel, false);
+        return { ok: true, panel };
+      }
+      case 'navigate': {
+        if (typeof input.url !== 'string' || !input.url.trim()) return { error: 'url 不能为空' };
+        const url = httpUrl(input.url.trim()) || address(input.url.trim());
+        if (!httpUrl(url)) return { error: '无效的网址（仅支持 http/https）' };
+        const tab = tabs.get(active);
+        if (!tab) return { error: '没有可用标签页' };
+        navigate(tab, url);
+        return { ok: true, url };
+      }
+      case 'open_tab': {
+        const url = httpUrl(typeof input.url === 'string' ? input.url.trim() : '');
+        if (!url) return { error: '无效的网址（仅支持 http/https）' };
+        createTab(url, true);
+        return { ok: true, url };
+      }
+      case 'close_tab': {
+        if (!tabs.has(active)) return { error: '没有可关闭的标签页' };
+        close(active);
+        return { ok: true };
+      }
+      case 'page_history': {
+        const page = agentPage();
+        if (!page) return { error: '当前没有打开的网页' };
+        if (input.action === 'back') {
+          if (!page.navigationHistory.canGoBack()) return { error: '无法后退' };
+          page.navigationHistory.goBack();
+        } else if (input.action === 'forward') {
+          if (!page.navigationHistory.canGoForward()) return { error: '无法前进' };
+          page.navigationHistory.goForward();
+        } else if (input.action === 'reload') {
+          page.reload();
+        } else {
+          return { error: 'action 只能是 back、forward 或 reload' };
+        }
+        return { ok: true };
+      }
+      case 'add_bookmark': {
+        const page = agentPage();
+        const url = typeof input.url === 'string' && input.url.trim() ? httpUrl(input.url.trim()) : page ? httpUrl(page.getURL()) : null;
+        if (!url) return { error: '没有可收藏的网址' };
+        const existing = bookmarks.find(item => item.url === url);
+        if (existing) return { ok: true, existed: true, url, title: existing.title };
+        const title = (typeof input.title === 'string' && input.title.trim().slice(0, 256)) ||
+          (page && page.getURL() === url && page.getTitle()) || url;
+        const favicon = page && page.getURL() === url ? tabs.get(active)?.favicon : undefined;
+        saveBookmarks([{ url, title, ...(favicon && { favicon }) }, ...bookmarks]);
+        return { ok: true, url, title };
+      }
+      case 'remove_bookmark': {
+        const page = agentPage();
+        const url = typeof input.url === 'string' && input.url.trim() ? httpUrl(input.url.trim()) : page ? httpUrl(page.getURL()) : null;
+        if (!url) return { error: '没有可删除的网址' };
+        if (!bookmarks.some(item => item.url === url)) return { error: '未找到对应书签' };
+        saveBookmarks(bookmarks.filter(item => item.url !== url));
+        return { ok: true, url };
+      }
+      case 'update_bookmark': {
+        const page = agentPage();
+        const target = typeof input.url === 'string' && input.url.trim() ? httpUrl(input.url.trim()) : page ? httpUrl(page.getURL()) : null;
+        if (!target) return { error: '没有可修改的网址' };
+        const existing = bookmarks.find(item => item.url === target);
+        if (!existing) return { error: '未找到对应书签' };
+        const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim().slice(0, 256) : existing.title;
+        const nextUrl = typeof input.new_url === 'string' && input.new_url.trim() ? httpUrl(input.new_url.trim()) : existing.url;
+        if (!nextUrl) return { error: '无效的新网址（仅支持 http/https）' };
+        if (!title) return { error: '标题不能为空' };
+        if (title === existing.title && nextUrl === existing.url) return { ok: true, unchanged: true, bookmark: { title, url: nextUrl } };
+        try {
+          saveBookmarks(updateBookmarks(bookmarks, 'bookmark-edit', { key: existing.url, title, url: nextUrl }, httpUrl));
+        } catch (error) {
+          return { error: error.message };
+        }
+        return { ok: true, bookmark: { title, url: nextUrl } };
+      }
+      case 'switch_tab': {
+        const list = [...tabs.values()];
+        if (!list.length) return { error: '没有可用标签页' };
+        let target;
+        if (Number.isInteger(input.index)) target = list[input.index - 1];
+        else if (typeof input.title === 'string' && input.title.trim()) {
+          const query = input.title.trim().toLowerCase();
+          target = list.find(item => String(tabState(item).title ?? '').toLowerCase().includes(query));
+        } else if (typeof input.url === 'string' && input.url.trim()) {
+          const query = input.url.trim().toLowerCase();
+          target = list.find(item => String(tabState(item).url ?? '').toLowerCase().includes(query));
+        }
+        if (!target) return { error: '未找到匹配的标签页' };
+        select(target.id);
+        const state = tabState(target);
+        return { ok: true, id: target.id, title: state.title, url: state.url };
+      }
+      case 'list_bookmarks': {
+        const query = typeof input.query === 'string' ? input.query.trim().toLowerCase() : '';
+        const rows = bookmarks
+          .filter(item => item.url)
+          .filter(item => !query || item.title.toLowerCase().includes(query) || item.url.toLowerCase().includes(query))
+          .slice(0, 40)
+          .map(item => ({ title: item.title, url: item.url }));
+        return { total: bookmarks.filter(item => item.url).length, count: rows.length, bookmarks: rows };
+      }
+      case 'search_history': {
+        if (!browsingHistory) return { error: '历史记录不可用' };
+        const query = typeof input.query === 'string' ? input.query.trim() : '';
+        if (!query) return { error: 'query 不能为空' };
+        const limit = Math.min(Math.max(Number(input.limit) || 10, 1), 30);
+        const result = browsingHistory.list(query, 0);
+        return { rows: (result.rows ?? []).slice(0, limit).map(row => ({ title: row.title, url: row.url, visitedAt: row.visitedAt })) };
+      }
+      default:
+        return { error: '未知控制动作: ' + name };
+    }
+  },
+};
+
+async function manageAgent(event, action, value) {
+  if (!trustShell(event)) return { error: t('common.error.notAllowed') };
+  if (!agent) return { error: t('agent.error.notReady') };
+  if (action === 'state') return { state: agent.snapshot() };
+  if (action === 'send') return agent.send(value);
+  if (action === 'cancel') return agent.cancel();
+  if (action === 'reset') return agent.reset();
+  if (action === 'select-model') return agent.selectModel(value);
+  if (action === 'open-chat') return agent.openChat(value);
+  if (action === 'delete-chat') return agent.deleteChat(value);
+  if (action === 'rename-chat') return agent.renameChat(value);
+  if (action === 'save-skill') return agent.saveSkill(value);
+  if (action === 'delete-skill') return agent.deleteSkill(value);
+  return { error: t('agent.error.invalidAction') };
+}
+
 function toggleTranslation() {
   togglePanel('translation');
   const tab = tabs.get(active);
@@ -1782,6 +2091,8 @@ function shortcuts(event, input) {
     openFind();
   } else if (plainControl && key === ',') {
     togglePanel('settings', true);
+  } else if (!control && !input.alt && !input.shift && key === 'f8') {
+    toggleAgent();
   } else if ((!control && !input.alt && key === 'f3') || (control && !input.alt && key === 'g')) {
     const tab = tabs.get(active);
     if (!tab?.findOpen) openFind();
@@ -2258,6 +2569,9 @@ function handle(event, action, value) {
     case 'bookmark-bar-mode': if (typeof value === 'string') setBookmarkBarMode(value); break;
     case 'default-browser-set': void requestDefaultBrowser(); break;
     case 'ai': togglePanel('ai'); break;
+    case 'agent-toggle': toggleAgent(typeof value === 'boolean' ? value : undefined); break;
+    case 'agent-width': setAgentWidth(value); break;
+    case 'agent-position': setAgentPosition(value); break;
     case 'translation': toggleTranslation(); break;
     case 'settings': togglePanel('settings'); break;
     case 'open-settings': togglePanel('settings', true); break;
@@ -2453,6 +2767,18 @@ app.whenReady().then(() => {
   loadBookmarks();
   loadAria2Path();
   try {
+    const savedWidth = Number(fs.readFileSync(path.join(app.getPath('userData'), 'agent-width'), 'utf8'));
+    if (Number.isFinite(savedWidth)) agentWidth = Math.min(Math.max(Math.round(savedWidth), agentMinWidth), agentMaxWidth);
+  } catch {
+    // 没有保存过侧栏宽度时使用默认值。
+  }
+  try {
+    const savedPosition = fs.readFileSync(path.join(app.getPath('userData'), 'agent-position'), 'utf8').trim();
+    if (savedPosition === 'left' || savedPosition === 'right') agentPosition = savedPosition;
+  } catch {
+    // 没有保存过侧栏位置时默认停靠右侧。
+  }
+  try {
     fs.mkdirSync(app.getPath('userData'), { recursive: true });
     browsingHistory = openHistory(path.join(app.getPath('userData'), 'history.sqlite'));
   } catch {
@@ -2531,6 +2857,13 @@ app.whenReady().then(() => {
   });
   aboutUpdater = createUpdater({ onChange: () => publish(), aria2Command });
   aboutUpdater.start();
+  agent = createAgent({
+    getAI: () => ai,
+    browser: agentBrowser,
+    selectionFile: path.join(app.getPath('userData'), 'agent-model.json'),
+    dataDir: path.join(app.getPath('userData'), 'agent'),
+    onChange: state => send('agent:state', state),
+  });
   siteControls = createSiteControls({
     owner: window,
     rendererUrl: devServer ? new URL('/site-controls.html', devServer).href
@@ -2598,6 +2931,8 @@ app.whenReady().then(() => {
     if (publishTimer) clearTimeout(publishTimer);
     if (topSitesTimer) clearTimeout(topSitesTimer);
     if (resizeTimer) clearTimeout(resizeTimer);
+    if (agentWidthTimer) clearTimeout(agentWidthTimer);
+    agent?.flush?.();
     if (prewarmTimers.length) for (const timer of prewarmTimers) clearTimeout(timer);
     prewarmTimers.length = 0;
     nativeTheme.off('updated', applyTheme);
@@ -2626,6 +2961,7 @@ app.whenReady().then(() => {
   ipcMain.handle('history:manage', manageHistory);
   ipcMain.handle('translation:settings', translationSettings);
   ipcMain.handle('ai:settings', aiSettings);
+  ipcMain.handle('agent:manage', manageAgent);
   ipcMain.handle('about:manage', manageAbout);
   ipcMain.handle('translation:request', translateParagraph);
   ipcMain.handle('translation:palette', event => {
@@ -2663,6 +2999,18 @@ app.whenReady().then(() => {
       passwordStatus = 'openFailed';
       publish();
     });
+  });
+});
+let quitFlushed = false;
+app.on('before-quit', event => {
+  if (quitFlushed) return;
+  quitFlushed = true;
+  event.preventDefault();
+  let timer;
+  const timeout = new Promise(resolve => { timer = setTimeout(resolve, 2000); });
+  Promise.race([Promise.resolve(agent?.flush?.()).catch(() => {}), timeout]).finally(() => {
+    clearTimeout(timer);
+    app.quit();
   });
 });
 app.on('window-all-closed', () => app.quit());
