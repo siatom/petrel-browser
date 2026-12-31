@@ -22,6 +22,8 @@ const {
   POLICY_MODE_LIST,
   RUNTIME_MODES,
   RUNTIME_MODE_LIST,
+  RUNTIME_MODE_CAPS,
+  getRuntimeModeCaps,
   EGRESS_LEVELS,
   EGRESS_LEVEL_LIST,
   EGRESS_LEVEL_INFO,
@@ -408,6 +410,15 @@ function resolveEgressDecision(input) {
 }
 
 /**
+ * A8 运行模式能力（工具集范围 / 外发上限 / 自动上下文预算 / 记忆粒度 / 采集与截图开关）。
+ * 纯查表，不改变判定结果；未知/非法模式回退 standard。
+ * @param {'readonly'|'standard'|'agent'} mode
+ */
+function resolveRuntimeModeCapabilities(mode) {
+  return getRuntimeModeCaps(normalizeRuntimeMode(mode));
+}
+
+/**
  * 单一入口（S5 文档口径）：input.kind === 'egress' 走外发判定，其余走动作判定。
  */
 function resolveDecision(input) {
@@ -441,6 +452,8 @@ module.exports = {
   POLICY_MODE_LIST,
   RUNTIME_MODES,
   RUNTIME_MODE_LIST,
+  RUNTIME_MODE_CAPS,
+  resolveRuntimeModeCapabilities,
   EGRESS_LEVELS,
   EGRESS_LEVEL_LIST,
   EGRESS_LEVEL_INFO,
