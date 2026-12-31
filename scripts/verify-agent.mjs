@@ -30,7 +30,8 @@ function run(label, cmd, cmdArgs, options = {}) {
   const result = spawnSync(cmd, cmdArgs, {
     cwd: root,
     encoding: 'utf8',
-    env: { ...process.env, ...(options.env ?? {}) },
+    // options.env 为完整环境对象（如 Electron 测试需移除 ELECTRON_RUN_AS_NODE）；未提供时沿用当前环境。
+    env: options.env ?? process.env,
     shell: isWindows && /\.cmd$/i.test(cmd),
     timeout: options.timeoutMs ?? 600000,
     maxBuffer: 32 * 1024 * 1024,
@@ -100,7 +101,9 @@ function summarizeTests(text) {
 async function main() {
   const results = [];
   const electronBin = join(root, 'node_modules', 'electron', 'dist', isWindows ? 'electron.exe' : 'electron');
-  const electronEnv = { ELECTRON_RUN_AS_NODE: '' };
+  // Electron 主进程测试必须在真实 Electron 下运行：复制当前环境并移除 ELECTRON_RUN_AS_NODE（部分宿主会预设为 1）。
+  const electronEnv = { ...process.env };
+  delete electronEnv.ELECTRON_RUN_AS_NODE;
 
   results.push(run('全量单测 pnpm test', pnpmBin, ['test'], { summarize: summarizeTests }));
   results.push(run('类型检查 pnpm typecheck', pnpmBin, ['typecheck'], { summarize: text => (lastLine(text) || '通过') }));
@@ -108,9 +111,7 @@ async function main() {
 
   if (withElectron && existsSync(electronBin)) {
     const loginTest = join(root, 'tests', 'login-autofill.test.cjs');
-    const env = { ...electronEnv };
-    delete env.ELECTRON_RUN_AS_NODE;
-    results.push(run('Electron 登录填充', electronBin, [loginTest], { env, summarize: text => lastLine(text) }));
+    results.push(run('Electron 登录填充', electronBin, [loginTest], { env: electronEnv, summarize: text => lastLine(text) }));
   } else {
     results.push(skip('Electron 登录填充', withElectron ? '未找到 electron 可执行文件' : '已通过 --no-electron 跳过'));
   }
@@ -140,9 +141,7 @@ async function main() {
 
   const e2eRunner = join(root, 'tests', 'e2e', 'run-e2e.cjs');
   if (withE2E && existsSync(e2eRunner)) {
-    const env = { ...electronEnv };
-    delete env.ELECTRON_RUN_AS_NODE;
-    results.push(run('S14 Electron E2E', electronBin, [e2eRunner], { env, timeoutMs: 600000, summarize: text => lastLine(text) }));
+    results.push(run('S14 Electron E2E', electronBin, [e2eRunner], { env: electronEnv, timeoutMs: 600000, summarize: text => lastLine(text) }));
   } else {
     results.push(skip('S14 Electron E2E', withE2E ? '未找到 tests/e2e/run-e2e.cjs' : '未传 --with-e2e'));
   }
