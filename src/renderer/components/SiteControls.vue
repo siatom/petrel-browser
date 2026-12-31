@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import type { SiteControlsState } from '../api/bridge';
 import { setLanguage, t } from '../i18n';
+import { applyUiAppearance } from '../ui-appearance';
 
 const state = reactive<SiteControlsState>({ origin: '', host: '', secure: true, dark: false });
 const panelRef = ref<HTMLElement>();
@@ -48,6 +49,7 @@ watch(() => state.origin, origin => {
 window.siteControls.onState(next => {
   setLanguage(next.language);
   Object.assign(state, next);
+  applyUiAppearance(next.ui);
   document.documentElement.dataset.theme = next.dark ? 'dark' : 'light';
   void nextTick(() => {
     reportSize();
@@ -116,12 +118,12 @@ onBeforeUnmount(() => {
 .site-panel {
   width: 320px; padding: 6px; border: 1px solid var(--line); border-radius: 12px;
   background: var(--surface); box-shadow: 0 10px 32px #00000026;
-  font-size: 13px; color: var(--text);
+  font-size: calc(13px * var(--ui-font-scale, 1)); color: var(--text);
 }
 .site-header { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 4px 0 12px; }
 .site-header strong {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 15px; font-weight: 600;
+  font-size: calc(15px * var(--ui-font-scale, 1)); font-weight: 600;
 }
 .close {
   flex: none; display: grid; place-items: center; width: 28px; height: 28px;
@@ -140,5 +142,5 @@ onBeforeUnmount(() => {
 .chevron { flex: none; width: 15px; height: 15px; color: var(--muted); transition: transform .15s; }
 .chevron.open { transform: rotate(90deg); }
 svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.detail { margin: 0 10px 8px 41px; color: var(--muted); font-size: 12px; line-height: 18px; }
+.detail { margin: 0 10px 8px 41px; color: var(--muted); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 18px; }
 </style>

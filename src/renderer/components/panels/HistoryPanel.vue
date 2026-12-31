@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { act, state } from '../../store/browser';
 import { bridge, type HistoryRow } from '../../api/bridge';
 import { language, t } from '../../i18n';
+import PageWidthToggle from '../PageWidthToggle.vue';
 
 const locale = computed(() => (language.value === 'zh-CN' ? 'zh-CN' : 'en-US'));
 const dateFormat = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }));
@@ -284,6 +285,7 @@ function openRow(id: number): void {
         <button id="history-clear" ref="clearRef" type="button" class="icon history-delete" :title="t('history.clear')" :aria-label="t('history.clear')" @click="showClearConfirm">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
         </button>
+        <PageWidthToggle />
         <button id="dismiss-history" type="button" class="icon" :title="t('history.close')" :aria-label="t('history.close')" @click="act('history')">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>

@@ -102,16 +102,16 @@ dialog {
   border: 0;
   color: var(--text);
   background: var(--surface);
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
 }
 dialog[open] { display: flex; flex-direction: column; }
 .content { flex: 1; overflow: auto; padding: 21px 24px 12px; }
-h2 { margin: 0; font: 600 20px/28px "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+h2 { margin: 0; font-family: var(--ui-font-family, "Segoe UI", "Microsoft YaHei UI", sans-serif); font-size: calc(20px * var(--ui-font-scale, 1)); font-weight: 600; line-height: 28px; }
 .origin { margin-top: 5px; color: var(--green); overflow-wrap: anywhere; line-height: 20px; }
-h3 { display: flex; justify-content: space-between; margin: 17px 0 8px; font-size: 13px; line-height: 19px; font-weight: 600; }
-h3 span { color: var(--muted); font-weight: 400; font-size: 12px; }
+h3 { display: flex; justify-content: space-between; margin: 17px 0 8px; font-size: calc(13px * var(--ui-font-scale, 1)); line-height: 19px; font-weight: 600; }
+h3 span { color: var(--muted); font-weight: 400; font-size: calc(12px * var(--ui-font-scale, 1)); }
 .range { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; padding: 4px; background: var(--field); border-radius: 12px; }
-.range button { height: 32px; border-radius: 9px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.range button { height: 32px; border-radius: 9px; color: var(--muted); font-size: calc(13px * var(--ui-font-scale, 1)); white-space: nowrap; }
 .range button:hover { background: var(--hover); color: var(--text); }
 .range button[aria-pressed=true] { background: var(--primary); color: white; font-weight: 600; }
 label {
@@ -133,9 +133,9 @@ label:focus-within { outline: 2px solid var(--focus-strong); }
 svg { width: 20px; height: 20px; fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 label:has(:checked) svg { stroke: var(--green); }
 input { width: 17px; height: 17px; margin: 0; accent-color: var(--green); cursor: inherit; }
-small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; line-height: 18px; font-weight: 400; }
+small { display: block; margin-top: 2px; color: var(--muted); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 18px; font-weight: 400; }
 .actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; border-top: 1px solid var(--line); padding: 15px 24px; }
-p { margin: 0 auto 0 0; color: var(--muted); font-size: 12px; }
+p { margin: 0 auto 0 0; color: var(--muted); font-size: calc(12px * var(--ui-font-scale, 1)); }
 .warning, [role="alert"] { color: var(--danger); }
 .actions button { flex: none; padding: 0 20px; height: 36px; border-radius: 18px; background: var(--field); color: var(--green); }
 .actions button:hover { background: var(--hover); }

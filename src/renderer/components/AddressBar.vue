@@ -347,13 +347,17 @@ function restore(): void {
   background: var(--surface);
   color: var(--text);
   box-shadow: 0 4px 14px #0002;
-  font: 13px/18px "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  font-family: var(--ui-font-family, "Segoe UI", "Microsoft YaHei UI", sans-serif);
+  font-size: calc(13px * var(--ui-font-scale, 1));
+  line-height: 18px;
 }
-#engine optgroup { padding: 0; color: var(--muted); font: 500 11px/20px "Microsoft YaHei UI", sans-serif; }
+#engine optgroup { padding: 0; color: var(--muted); font-weight: 500; font-family: var(--ui-font-family, "Segoe UI", "Microsoft YaHei UI", sans-serif); font-size: calc(11px * var(--ui-font-scale, 1)); line-height: 20px; }
 #engine optgroup + optgroup { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
 #engine option {
   color: var(--text);
-  font: 13px/18px "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  font-family: var(--ui-font-family, "Segoe UI", "Microsoft YaHei UI", sans-serif);
+  font-size: calc(13px * var(--ui-font-scale, 1));
+  line-height: 18px;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -369,5 +373,5 @@ function restore(): void {
 }
 #engine option:checked { background: var(--subtle); color: var(--green); }
 #engine option:hover, #engine option:focus-visible { background: var(--hover); }
-#engine option::checkmark { order: 1; margin-left: auto; font-size: 12px; }
+#engine option::checkmark { order: 1; margin-left: auto; font-size: calc(12px * var(--ui-font-scale, 1)); }
 </style>

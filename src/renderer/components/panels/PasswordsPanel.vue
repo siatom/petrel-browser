@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { act, state } from '../../store/browser';
 import { bridge, type PasswordSummary } from '../../api/bridge';
 import { t } from '../../i18n';
+import PageWidthToggle from '../PageWidthToggle.vue';
 
 const panelOpen = computed(() => state.panel === 'passwords');
 const entries = computed<PasswordSummary[]>(() => panelOpen.value ? state.passwords : []);
@@ -156,6 +157,7 @@ onBeforeUnmount(() => window.removeEventListener('blur', onWindowBlur));
         <button id="password-add" class="icon" :title="t('passwords.add')" :aria-label="t('passwords.add')" :disabled="!state.passwordReady" @click="openAdd">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         </button>
+        <PageWidthToggle />
         <button id="dismiss-passwords" class="icon" :title="t('passwords.close')" :aria-label="t('passwords.close')" @click="act('passwords')">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>

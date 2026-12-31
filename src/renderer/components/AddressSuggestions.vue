@@ -2,6 +2,7 @@
 import { computed, nextTick, reactive, watch } from 'vue';
 import type { AddressSuggestion, AddressSuggestionState } from '../api/bridge';
 import { setLanguage, t } from '../i18n';
+import { applyUiAppearance } from '../ui-appearance';
 
 const state = reactive<AddressSuggestionState>({ query: '', rows: [], selected: -1, dark: false });
 const labels = computed<Record<string, string>>(() => ({
@@ -16,6 +17,7 @@ function choose(index: number): void {
 window.addressSuggestions.onState(next => {
   setLanguage(next.language);
   Object.assign(state, next);
+  applyUiAppearance(next.ui);
   document.documentElement.dataset.theme = next.dark ? 'dark' : 'light';
 });
 
@@ -73,7 +75,7 @@ watch(() => state.selected, () => {
 :global(html), :global(body) { height: 100%; background: transparent; overflow: hidden; }
 :global(#app) { height: 100%; padding: 4px 0 8px; }
 .suggestions { height: 100%; display: flex; flex-direction: column; padding: 7px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 4px 8px #00000012; }
-.suggestions-heading { padding: 4px 10px 7px; color: var(--muted); font-size: 10px; letter-spacing: .04em; }
+.suggestions-heading { padding: 4px 10px 7px; color: var(--muted); font-size: calc(10px * var(--ui-font-scale, 1)); letter-spacing: .04em; }
 .suggestions-list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
 .suggestion { display: flex; align-items: center; gap: 11px; width: 100%; height: 54px; padding: 7px 10px; border-radius: 7px; text-align: left; }
 .suggestion:hover { background: var(--field); }
@@ -84,13 +86,13 @@ watch(() => state.selected, () => {
 svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .suggestion-copy { flex: 1; min-width: 0; display: grid; gap: 3px; }
 .suggestion-title, .suggestion-url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.suggestion-title { font-size: 13px; }
-.suggestion-url { color: var(--muted); font-size: 11px; }
+.suggestion-title { font-size: calc(13px * var(--ui-font-scale, 1)); }
+.suggestion-url { color: var(--muted); font-size: calc(11px * var(--ui-font-scale, 1)); }
 .match { color: var(--green); font-weight: 600; }
-.suggestion-type { flex: none; color: var(--muted); font-size: 10px; }
+.suggestion-type { flex: none; color: var(--muted); font-size: calc(10px * var(--ui-font-scale, 1)); }
 .suggestion-enter { flex: none; width: 14px; color: var(--green); opacity: 0; }
 .suggestion[aria-selected=true] .suggestion-enter { opacity: 1; }
-footer { display: flex; align-items: center; gap: 15px; padding: 7px 10px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 10px; }
+footer { display: flex; align-items: center; gap: 15px; padding: 7px 10px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: calc(10px * var(--ui-font-scale, 1)); }
 footer span { display: inline-flex; align-items: center; gap: 3px; }
 kbd { font: inherit; min-width: 14px; padding: 1px 3px; border: 1px solid var(--line); border-radius: 3px; text-align: center; }
 </style>

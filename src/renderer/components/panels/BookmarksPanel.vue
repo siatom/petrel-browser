@@ -12,6 +12,7 @@ import {
 import type { BookmarkItem } from '../../api/bridge';
 import { useSyncUpdate } from '../../utils/sync';
 import { t } from '../../i18n';
+import PageWidthToggle from '../PageWidthToggle.vue';
 import defaultBookmarkIcon from '../../../../assets/icons/default-bookmark.svg';
 import folderIcon from '../../../../assets/icons/default-folder.svg';
 import {
@@ -290,6 +291,7 @@ onBookmarkCommand(command => {
         >
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="18" rx="2"/><path d="M9 4V2h6v2M9 10h6M9 14h6M9 18h4"/></svg>
         </button>
+        <PageWidthToggle />
         <button id="dismiss-bookmarks" class="icon" :title="t('bookmarksPanel.close')" :aria-label="t('bookmarksPanel.close')" @click="act('bookmarks')">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>

@@ -27,6 +27,7 @@ const { createFullscreenExit } = require('./fullscreen-exit');
 const { readerState, canReadPage } = require('./reader');
 const { defaultFontSettings, isDefaultFontSettings, normalizeFontSettings, loadFontSettings, saveFontSettings, fontWebPreferences, cdpFontSizes, cdpFontFamilies } = require('./font-settings');
 const { listSystemFonts } = require('./font-list');
+const { defaultUiSettings, normalizeUiSettings, loadUiSettings, saveUiSettings } = require('./ui-settings');
 const { defaultDownloadSettings, normalizeDownloadSettings, loadDownloadSettings, saveDownloadSettings, isDirectory } = require('./download-settings');
 const { ancestors, updateBookmarks, mergeBookmarks, syncBookmarkIcons, bookmarkIconOrigins, associateBookmarkIcons, bookmarkFolderList, bookmarkFolderPath, resolveBookmarkFolder } = require('./bookmarks');
 const { bookmarkItems, openBookmarkPopup } = require('./bookmark-popup');
@@ -113,6 +114,8 @@ let themeMessage = '';
 let languageMessage = '';
 let fontSettings = defaultFontSettings();
 let fontSettingsMessage = '';
+let uiSettings = defaultUiSettings();
+let uiMessage = '';
 let downloadSettings = defaultDownloadSettings();
 let downloadSettingsMessage = '';
 const fontApplyQueues = new WeakMap();
@@ -171,7 +174,8 @@ function translationStatusText() {
 }
 
 async function aiSettings(event, action, value) {
-  if (!trustShell(event) || panel !== 'ai') return { error: t('ai.error.panelClosed') };
+  // AI 设置同时存在于 petrel://ai 与设置的“AI”分类中，两种面板打开时都允许读写。
+  if (!trustShell(event) || (panel !== 'ai' && panel !== 'settings')) return { error: t('ai.error.panelClosed') };
   if (!ai) return { error: translationStatusText() };
   try {
     let result;
@@ -206,7 +210,8 @@ function aiProviderSummaries() {
 }
 
 async function translationSettings(event, action, value) {
-  if (!trustShell(event) || panel !== 'translation') return { error: t('translation.error.panelClosed') };
+  // 翻译设置同时存在于 petrel://translation 与设置的“翻译”分类中，两种面板打开时都允许读写。
+  if (!trustShell(event) || (panel !== 'translation' && panel !== 'settings')) return { error: t('translation.error.panelClosed') };
   if (!translation) return { error: translationStatusText() };
   try {
     if (action === 'read') {
@@ -641,6 +646,7 @@ function buildStateMessage(full = false) {
     languageMessage,
     theme: { mode: nativeTheme.themeSource, dark: nativeTheme.shouldUseDarkColors, message: themeMessage },
     font: { ...fontSettings, message: fontSettingsMessage },
+    ui: { ...uiSettings, message: uiMessage },
     active, panel, offer,
     agent: { open: agentOpen, width: agentWidth, position: agentPosition },
     bookmarkMessage, bookmarkRevision, bookmarkIconSyncing, bookmarkLinkCheck,
@@ -799,12 +805,13 @@ function manageHistory(event, action, value) {
 }
 
 function showBookmarkBar() {
+  if (bookmarkBarMode === 'never') return false;
   const tab = tabs.get(active);
   return bookmarkBarMode === 'always' || Boolean(!panel && tab && (tab.home || tab.view?.webContents.getURL() === 'about:blank'));
 }
 
 function setBookmarkBarMode(mode) {
-  if (!['always', 'home'].includes(mode) || mode === bookmarkBarMode) return;
+  if (!['home', 'always', 'never'].includes(mode) || mode === bookmarkBarMode) return;
   const file = path.join(app.getPath('userData'), 'bookmark-bar-mode');
   try {
     fs.writeFileSync(file + '.tmp', mode, 'utf8');
@@ -1390,6 +1397,7 @@ function showBookmarkPopup(value) {
     owner: window, items: bookmarkItems(bookmarks, id, id ? 0 : start), x, y,
     folders: value.folders.filter(folder => bookmarks.some(item => item.id === folder.id && !item.parentId)),
     bar, barItems, dragKey, folderId: id || '',
+    getUi: uiAppearanceSnapshot,
     getFolderItems: key => bookmarkItems(bookmarks, key, 0),
     onOpen: (url, newTab) => {
       if (!bookmarks.some(item => item.url === url)) return;
@@ -1442,9 +1450,7 @@ function setTheme(mode) {
     themeMessage = t('theme.error.saveFailed');
   }
   applyTheme();
-}
-
-function applyFontSettingsToPage(page, force = false) {
+}function applyFontSettingsToPage(page, force = false) {
   if (!page || page.isDestroyed()) return;
   // 默认字体已由 webPreferences 生效，避免每次 dom-ready 都 attach CDP 并强制 reflow。
   if (!force && isDefaultFontSettings(fontSettings)) return;
@@ -1492,10 +1498,22 @@ function setFontSettings(value) {
   publish();
 }
 
-function buildThemeMenu() {
-  return Menu.buildFromTemplate([
-    ['system', 'settings.theme.system'], ['light', 'settings.theme.light'], ['dark', 'settings.theme.dark'],
-  ].map(([mode, key]) => ({ id: 'theme-' + mode, label: t(key), type: 'radio', checked: nativeTheme.themeSource === mode, click: () => setTheme(mode) })));
+function uiAppearanceSnapshot() {
+  return { ...uiSettings };
+}
+
+function setUiSettings(value) {
+  if (!value || typeof value !== 'object') return;
+  const next = normalizeUiSettings({ ...uiSettings, ...value });
+  const file = path.join(app.getPath('userData'), 'ui-settings.json');
+  try {
+    saveUiSettings(file, next);
+    uiMessage = '';
+  } catch {
+    uiMessage = t('uiFont.error.saveFailed');
+  }
+  uiSettings = next;
+  publish();
 }
 
 function setLanguage(value) {
@@ -1518,7 +1536,28 @@ function setLanguage(value) {
 
 let defaultBrowserCheck = 0;
 let defaultBrowserCheckedAt = 0;
+let defaultBrowserPoll = 0;
 const defaultBrowserRefreshInterval = 30000;
+const defaultBrowserPollInterval = 2000;
+const defaultBrowserPollDuration = 180000;
+function stopDefaultBrowserPoll() {
+  if (!defaultBrowserPoll) return;
+  clearInterval(defaultBrowserPoll);
+  defaultBrowserPoll = 0;
+}
+function startDefaultBrowserPoll() {
+  stopDefaultBrowserPoll();
+  const started = Date.now();
+  defaultBrowserPoll = setInterval(async () => {
+    if (panel !== 'settings' || Date.now() - started > defaultBrowserPollDuration) {
+      stopDefaultBrowserPoll();
+      return;
+    }
+    await refreshDefaultBrowser(true);
+    if (defaultBrowserState.isDefault) stopDefaultBrowserPoll();
+  }, defaultBrowserPollInterval);
+  defaultBrowserPoll.unref?.();
+}
 async function refreshDefaultBrowser(force = false) {
   const service = defaultBrowserService;
   if (!service) return;
@@ -1539,7 +1578,8 @@ async function refreshDefaultBrowser(force = false) {
 
 function syncDefaultBrowser() {
   if (!defaultBrowserService || panel !== 'settings') return;
-  void refreshDefaultBrowser();
+  // 从系统“默认应用”设置切回应用时立即重查，避免 30 秒节流导致状态滞后。
+  void refreshDefaultBrowser(true);
 }
 
 async function requestDefaultBrowser() {
@@ -1559,6 +1599,7 @@ async function requestDefaultBrowser() {
     return;
   }
   await refreshDefaultBrowser(true);
+  startDefaultBrowserPoll();
   defaultBrowserMessage = t('defaultBrowser.status.registered');
   publish();
   try {
@@ -1600,6 +1641,8 @@ function openDataDialog(origin) {
   url.searchParams.set('dataDialog', origin ?? '');
   url.searchParams.set('theme', nativeTheme.shouldUseDarkColors ? 'dark' : 'light');
   url.searchParams.set('language', i18n.getLanguage());
+  url.searchParams.set('uiFont', uiSettings.font);
+  url.searchParams.set('uiSize', uiSettings.size);
   child.loadURL(url.href).catch(() => { if (!child.isDestroyed()) child.destroy(); });
 }
 
@@ -1645,7 +1688,7 @@ function togglePanel(name, open = panel !== name) {
   touchTab(tab);
   if (open) {
     if (!internalPages.has(name)) return;
-    if (name === 'settings') void refreshDefaultBrowser();
+    if (name === 'settings') void refreshDefaultBrowser(true);
     if (tab.panel === name) return;
     if (tab.panel) {
       tab.panelHistory.push(tab.panel);
@@ -1863,7 +1906,7 @@ const agentBrowser = {
         return { ok: true, adblock: adBlocker?.state().enabled };
       }
       case 'set_bookmark_bar_mode': {
-        if (!['home', 'always'].includes(input.mode)) return { error: 'mode 只能是 home 或 always' };
+        if (!['home', 'always', 'never'].includes(input.mode)) return { error: 'mode 只能是 home、always 或 never' };
         setBookmarkBarMode(input.mode);
         return { ok: true, bookmarkBarMode };
       }
@@ -2170,7 +2213,8 @@ function toggleReader() {
   }
 }
 
-function runToolsAction(id) {
+function runToolsAction(id, value) {
+  if (id === 'theme-set') { setTheme(value); return; }
   if (pageControls.act(id)) return;
   switch (id) {
     case 'passwords': togglePanel('passwords', true); break;
@@ -2260,6 +2304,7 @@ function adblockPopupState() {
     rulesLabel: ruleNames.join(t('common.listSeparator')),
     dark: nativeTheme.shouldUseDarkColors,
     language: i18n.getLanguage(),
+    ui: uiAppearanceSnapshot(),
   };
 }
 
@@ -2721,10 +2766,10 @@ function handle(event, action, value) {
       publishFull();
       showMainWindow();
       break;
-    case 'theme-menu': popupMenu(buildThemeMenu(), value); break;
     case 'theme-set': setTheme(value); break;
     case 'language-set': setLanguage(value); break;
     case 'font-set': setFontSettings(value); break;
+    case 'ui-set': setUiSettings(value); break;
     case 'new': createTab(); break;
     case 'close': close(value); break;
     case 'select': select(value); break;
@@ -2989,6 +3034,9 @@ app.whenReady().then(() => {
   const savedFonts = loadFontSettings(path.join(app.getPath('userData'), 'font-settings.json'));
   fontSettings = savedFonts.settings;
   fontSettingsMessage = savedFonts.message;
+  const savedUi = loadUiSettings(path.join(app.getPath('userData'), 'ui-settings.json'));
+  uiSettings = savedUi.settings;
+  uiMessage = savedUi.message;
   const savedDownloads = loadDownloadSettings(path.join(app.getPath('userData'), 'download-settings.json'));
   downloadSettings = savedDownloads.settings;
   downloadSettingsMessage = savedDownloads.message;
@@ -3019,8 +3067,8 @@ app.whenReady().then(() => {
     historyMessage = t('history.error.unavailable');
   }
   try {
-    const savedMode = fs.readFileSync(path.join(app.getPath('userData'), 'bookmark-bar-mode'), 'utf8');
-    if (['always', 'home'].includes(savedMode)) bookmarkBarMode = savedMode;
+    const savedMode = fs.readFileSync(path.join(app.getPath('userData'), 'bookmark-bar-mode'), 'utf8').trim();
+    if (['home', 'always', 'never'].includes(savedMode)) bookmarkBarMode = savedMode;
   } catch (error) {
     if (error.code !== 'ENOENT') bookmarkMessage = t('bookmark.error.readBarMode');
   }
@@ -3062,6 +3110,7 @@ app.whenReady().then(() => {
     internalPages,
     resolveAddress: address,
     navigate: url => navigate(tabs.get(active), url),
+    getUi: uiAppearanceSnapshot,
     rendererUrl: devServer ? new URL('/address-suggestions.html', devServer).href
       : pathToFileURL(path.join(__dirname, '../../dist/renderer/address-suggestions.html')).href,
   });
@@ -3081,7 +3130,9 @@ app.whenReady().then(() => {
       ...pageControls.state(),
       canFind: Boolean(!panel && tabs.get(active) && !tabs.get(active).home && !tabs.get(active).error),
       dark: nativeTheme.shouldUseDarkColors,
+      themeMode: nativeTheme.themeSource,
       language: i18n.getLanguage(),
+      ui: uiAppearanceSnapshot(),
     }),
     onAction: runToolsAction,
     onOpenChange: open => {
@@ -3107,12 +3158,13 @@ app.whenReady().then(() => {
       const origin = currentSite();
       const dark = nativeTheme.shouldUseDarkColors;
       const language = i18n.getLanguage();
-      if (!origin) return { origin: '', host: '', secure: true, dark, language };
+      const ui = uiAppearanceSnapshot();
+      if (!origin) return { origin: '', host: '', secure: true, dark, language, ui };
       try {
         const parsed = new URL(origin);
-        return { origin, host: parsed.host, secure: parsed.protocol === 'https:', dark, language };
+        return { origin, host: parsed.host, secure: parsed.protocol === 'https:', dark, language, ui };
       } catch {
-        return { origin, host: origin, secure: false, dark, language };
+        return { origin, host: origin, secure: false, dark, language, ui };
       }
     },
     onAction: action => {
@@ -3253,4 +3305,4 @@ app.on('before-quit', event => {
 });
 app.on('window-all-closed', () => app.quit());
 
-module.exports = { buildPageMenu, buildTabMenu, buildBookmarkMenu, buildBookmarkFolderMenu, buildThemeMenu };
+module.exports = { buildPageMenu, buildTabMenu, buildBookmarkMenu, buildBookmarkFolderMenu };

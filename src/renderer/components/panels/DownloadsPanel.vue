@@ -5,6 +5,7 @@ import { bridge } from '../../api/bridge';
 import type { Aria2State, DownloadRow } from '../../api/bridge';
 import DownloadFileIcon from './DownloadFileIcon.vue';
 import { language, t } from '../../i18n';
+import PageWidthToggle from '../PageWidthToggle.vue';
 
 const locale = computed(() => (language.value === 'zh-CN' ? 'zh-CN' : 'en-US'));
 const statusLabels = computed<Record<string, string>>(() => ({
@@ -203,6 +204,7 @@ onBeforeUnmount(() => {
           <button id="downloads-settings" class="icon" :title="t('downloads.settings')" :aria-label="t('downloads.openSettings')" @click="openDownloadSettings">
             <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg>
           </button>
+          <PageWidthToggle />
           <button id="dismiss" class="icon" :title="t('downloads.close')" :aria-label="t('downloads.close')" @click="act('downloads')">
             <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
           </button>

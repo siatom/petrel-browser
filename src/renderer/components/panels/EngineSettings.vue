@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import {
   addEngine,
   engineDisplayName,
@@ -20,6 +20,16 @@ interface EditorState {
   kind: EngineKind;
   template: string;
 }
+
+const props = withDefaults(defineProps<{ idPrefix?: string }>(), { idPrefix: 'engine-' });
+
+// 同一窗口可能同时挂载 petrel://engines 与设置页的引擎分类，用前缀区分元素 ID 避免冲突。
+const ids = computed(() => ({
+  root: props.idPrefix + 'settings',
+  add: props.idPrefix + 'add',
+  reset: props.idPrefix + 'reset',
+  form: props.idPrefix + 'form',
+}));
 
 const engineDragType = 'application/x-petrel-engine';
 let dragging = '';
@@ -102,20 +112,20 @@ function reset(): void {
 </script>
 
 <template>
-  <div id="engine-settings" class="settings-card">
+  <div :id="ids.root" class="settings-card">
     <header>
       <h2>{{ t('engines.title') }}</h2>
       <div class="header-actions">
-        <button id="engine-add" type="button" class="icon" :title="t('engineSettings.add')" :aria-label="t('engineSettings.add')" @click="openAdd">
+        <button :id="ids.add" type="button" class="icon" :title="t('engineSettings.add')" :aria-label="t('engineSettings.add')" @click="openAdd">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         </button>
-        <button id="engine-reset" type="button" class="icon" :title="t('engineSettings.reset')" :aria-label="t('engineSettings.reset')" @click="reset">
+        <button :id="ids.reset" type="button" class="icon" :title="t('engineSettings.reset')" :aria-label="t('engineSettings.reset')" @click="reset">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
         </button>
       </div>
     </header>
     <p>{{ t('engineSettings.description') }}</p>
-    <form v-if="editor" id="engine-form" class="engine-editor" @submit.prevent="submitEditor">
+    <form v-if="editor" :id="ids.form" class="engine-editor" @submit.prevent="submitEditor">
       <div class="editor-row">
         <input
           ref="nameInput"
@@ -217,8 +227,8 @@ header, .engine-row { display: flex; align-items: center; }
 header { justify-content: space-between; margin-bottom: 6px; }
 header h2 { margin: 0; }
 .header-actions { display: flex; align-items: center; gap: 2px; }
-h3 { margin: 14px 0 3px; font-size: 12px; font-weight: 500; color: var(--muted); }
-.engine-row { position: relative; min-height: 42px; border-top: 1px solid var(--line); font-size: 13px; }
+h3 { margin: 14px 0 3px; font-size: calc(12px * var(--ui-font-scale, 1)); font-weight: 500; color: var(--muted); }
+.engine-row { position: relative; min-height: 42px; border-top: 1px solid var(--line); font-size: calc(13px * var(--ui-font-scale, 1)); }
 .engine-row[data-drop=before] { box-shadow: inset 0 2px 0 var(--green); }
 .engine-row[data-drop=after] { box-shadow: inset 0 -2px 0 var(--green); }
 .engine-row > span { flex: 1; margin: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -232,12 +242,12 @@ h3 { margin: 14px 0 3px; font-size: 12px; font-weight: 500; color: var(--muted);
 .icon + .icon { margin-left: 2px; }
 .option.default.is-active { background: var(--subtle); color: var(--green); }
 .option.hide.is-active { background: var(--warning); color: var(--text); }
-#engine-add:not(:disabled):hover, #engine-reset:not(:disabled):hover { color: var(--green); }
+.header-actions .icon:not(:disabled):hover { color: var(--green); }
 .engine-editor { display: grid; gap: 8px; margin: 2px 0 14px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--input); }
 .editor-row { display: flex; align-items: center; gap: 6px; }
-.editor-row input, .editor-row select { min-width: 0; flex: 1; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); font-size: 13px; }
+.editor-row input, .editor-row select { min-width: 0; flex: 1; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); font-size: calc(13px * var(--ui-font-scale, 1)); }
 .editor-row select { flex: 0 0 auto; }
 .editor-row input:focus-visible, .editor-row select:focus-visible { outline: 2px solid var(--focus-strong); outline-offset: 1px; }
-.editor-hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.editor-hint { margin: 0; color: var(--muted); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 1.6; }
 @media (prefers-reduced-motion: reduce) { .icon { transition: none; } }
 </style>

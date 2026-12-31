@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
-import type { ToolsMenuState } from '../api/bridge';
+import type { ThemeMode, ToolsMenuState } from '../api/bridge';
 import iconsAtlas from '../../../assets/menu/icons.png';
 import bookmarkIconsAtlas from '../../../assets/menu/bookmarks.png';
 import { isMac, shortcutLabel } from '../utils/platform';
 import { setLanguage, t } from '../i18n';
+import { applyUiAppearance } from '../ui-appearance';
 
 interface MenuEntry {
   id: string;
@@ -37,7 +38,14 @@ const state = reactive<ToolsMenuState>({
   devToolsOpen: false,
   canFind: false,
   dark: false,
+  themeMode: 'system',
 });
+
+const themeOptions: { value: ThemeMode; labelKey: string }[] = [
+  { value: 'system', labelKey: 'settings.theme.system' },
+  { value: 'light', labelKey: 'settings.theme.light' },
+  { value: 'dark', labelKey: 'settings.theme.dark' },
+];
 
 const menuRef = ref<HTMLElement>();
 
@@ -91,6 +99,7 @@ function onKeydown(event: KeyboardEvent): void {
 window.toolsMenu.onState(next => {
   setLanguage(next.language);
   Object.assign(state, next);
+  applyUiAppearance(next.ui);
   document.documentElement.dataset.theme = next.dark ? 'dark' : 'light';
   void nextTick(reportSize);
 });
@@ -124,6 +133,38 @@ onBeforeUnmount(() => {
         <span class="menu-label">{{ entry.label }}</span>
         <span class="menu-shortcut">{{ shortcutLabel(entry.shortcut) }}</span>
       </button>
+      <div class="menu-separator" role="separator"></div>
+
+      <div class="appearance-row">
+        <div class="appearance-label">
+          <svg class="appearance-glyph" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8Z"/>
+            <circle class="dot" cx="13.5" cy="6.5" r="1"/>
+            <circle class="dot" cx="17.5" cy="10.5" r="1"/>
+            <circle class="dot" cx="6.5" cy="12.5" r="1"/>
+            <circle class="dot" cx="8.5" cy="7.5" r="1"/>
+          </svg>
+          <span>{{ t('toolsmenu.appearance') }}</span>
+        </div>
+        <div class="appearance-options" role="radiogroup" :aria-label="t('toolsmenu.appearance')">
+          <button
+            v-for="option in themeOptions"
+            :key="option.value"
+            type="button"
+            class="appearance-button"
+            :class="{ 'is-active': state.themeMode === option.value }"
+            role="radio"
+            :aria-checked="state.themeMode === option.value"
+            :title="t(option.labelKey)"
+            :aria-label="t(option.labelKey)"
+            @click="act('theme-set', option.value)"
+          >
+            <svg v-if="option.value === 'system'" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+            <svg v-else-if="option.value === 'light'" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+            <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 13A8.5 8.5 0 0 1 11 3.5 8.5 8.5 0 1 0 20.5 13Z"/></svg>
+          </button>
+        </div>
+      </div>
       <div class="menu-separator" role="separator"></div>
 
       <div class="zoom-row">
@@ -215,7 +256,7 @@ onBeforeUnmount(() => {
 .tools-menu {
   width: 300px; padding: 5px; border: 1px solid var(--line); border-radius: 10px;
   background: var(--surface); box-shadow: 0 10px 32px #00000026;
-  font-size: 13px; color: var(--text);
+  font-size: calc(13px * var(--ui-font-scale, 1)); color: var(--text);
 }
 .menu-item {
   display: flex; align-items: center; gap: 10px; width: 100%; height: 34px;
@@ -226,7 +267,7 @@ onBeforeUnmount(() => {
 .menu-icon-info { display: grid; place-items: center; }
 .menu-icon-info svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.menu-shortcut { flex: none; color: var(--muted); font-size: 11px; letter-spacing: .01em; }
+.menu-shortcut { flex: none; color: var(--muted); font-size: calc(11px * var(--ui-font-scale, 1)); letter-spacing: .01em; }
 .menu-separator { height: 1px; margin: 5px 6px; background: var(--line); }
 .zoom-row { display: flex; align-items: center; height: 38px; padding: 0 4px 0 10px; gap: 1px; }
 .zoom-label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
@@ -240,10 +281,22 @@ onBeforeUnmount(() => {
 }
 .zoom-value {
   flex: none; min-width: 46px; height: 28px; padding: 0 4px; border-radius: 6px;
-  font-size: 12px; font-variant-numeric: tabular-nums; text-align: center;
+  font-size: calc(12px * var(--ui-font-scale, 1)); font-variant-numeric: tabular-nums; text-align: center;
 }
 .zoom-button:not(:disabled):hover, .zoom-value:not(:disabled):hover { background: var(--hover); }
 .zoom-button:not(:disabled):active, .zoom-value:not(:disabled):active { background: var(--pressed); }
 .zoom-button:focus-visible, .zoom-value:focus-visible { outline-offset: -2px; }
 .zoom-divider { flex: none; width: 1px; height: 18px; margin: 0 5px; background: var(--line); }
+.appearance-row { display: flex; align-items: center; height: 42px; padding: 0 4px 0 10px; gap: 8px; }
+.appearance-label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.appearance-glyph { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.appearance-glyph .dot { fill: currentColor; stroke: none; }
+.appearance-options { display: flex; align-items: center; gap: 4px; padding: 3px; border: 1px solid var(--line); border-radius: 9px; background: var(--input); }
+.appearance-button { display: grid; place-items: center; width: 32px; height: 30px; border-radius: 7px; color: var(--muted); transition: background .15s ease, color .15s ease; }
+.appearance-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.appearance-button:not(.is-active):hover { background: var(--hover); color: var(--text); }
+.appearance-button.is-active { background: color-mix(in srgb, var(--green) 20%, var(--input)); color: var(--green); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 55%, transparent); }
+.appearance-button.is-active:hover { background: color-mix(in srgb, var(--green) 28%, var(--input)); color: var(--green); }
+.appearance-button:focus-visible { outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) { .appearance-button { transition: none; } }
 </style>

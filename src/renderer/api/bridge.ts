@@ -1,7 +1,13 @@
 /// <reference types="vite/client" />
 
 export type ThemeMode = 'system' | 'light' | 'dark';
-export type BookmarkBarMode = 'home' | 'always';
+export type BookmarkBarMode = 'home' | 'always' | 'never';
+export type UiFontSize = 'small' | 'standard' | 'large';
+
+export interface UiAppearance {
+  font: string;
+  size: UiFontSize;
+}
 
 export interface ThemeState {
   mode: ThemeMode;
@@ -15,6 +21,9 @@ export interface FontState {
   sansSerif: string;
   monospace: string;
   math: string;
+  message: string;
+}
+export interface UiAppearanceState extends UiAppearance {
   message: string;
 }
 
@@ -194,6 +203,7 @@ export interface BrowserState {
   };
   theme: ThemeState;
   font: FontState;
+  ui: UiAppearanceState;
   defaultBrowser: DefaultBrowserState;
   about: AboutState;
   adblock: AdblockSettingsState;
@@ -325,6 +335,7 @@ export interface AddressSuggestionState {
   selected: number;
   dark: boolean;
   language?: string;
+  ui?: UiAppearance;
 }
 
 export interface ToolsMenuState {
@@ -336,7 +347,9 @@ export interface ToolsMenuState {
   devToolsOpen: boolean;
   canFind: boolean;
   dark: boolean;
+  themeMode: ThemeMode;
   language?: string;
+  ui?: UiAppearance;
 }
 
 export interface AdblockRuleState {
@@ -364,6 +377,7 @@ export interface AdblockPopupState {
   rulesLabel: string;
   dark: boolean;
   language?: string;
+  ui?: UiAppearance;
 }
 
 export interface SiteControlsState {
@@ -372,6 +386,7 @@ export interface SiteControlsState {
   secure: boolean;
   dark: boolean;
   language?: string;
+  ui?: UiAppearance;
 }
 
 export interface Aria2State {

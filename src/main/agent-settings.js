@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const DEFAULT_MAX_STEPS = 20;
+const DEFAULT_MAX_STEPS = 50;
 const MIN_MAX_STEPS = 1;
 const MAX_MAX_STEPS = 100;
 // 0 表示自动按模型名推断上下文窗口。

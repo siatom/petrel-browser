@@ -32,7 +32,7 @@ function matchAddressSuggestions({ query, history, bookmarks, internalPages, res
   return results;
 }
 
-function createAddressSuggestions({ owner, getHistory, getBookmarks, internalPages, resolveAddress, navigate, rendererUrl }) {
+function createAddressSuggestions({ owner, getHistory, getBookmarks, internalPages, resolveAddress, navigate, rendererUrl, getUi }) {
   let popup;
   let ready = false;
   let snapshot;
@@ -49,7 +49,7 @@ function createAddressSuggestions({ owner, getHistory, getBookmarks, internalPag
 
   function update() {
     if (!snapshot || !ready || !popup || popup.isDestroyed() || !owner.isVisible() || !owner.isFocused()) return;
-    popup.webContents.send('address:state', { ...snapshot, dark: nativeTheme.shouldUseDarkColors, language: getLanguage() });
+    popup.webContents.send('address:state', { ...snapshot, dark: nativeTheme.shouldUseDarkColors, language: getLanguage(), ui: typeof getUi === 'function' ? getUi() : undefined });
     popup.showInactive();
   }
 

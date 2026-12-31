@@ -2,6 +2,16 @@ const { act, onItems } = window.bookmarkPopup;
 const panels = [];
 const dragType = 'application/x-petrel-bookmark';
 const labels = { title: 'Bookmarks', menu: 'Bookmark', emptyFolder: 'Empty folder', name: 'Bookmark name' };
+const UI_FONT_FALLBACK = '"Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif';
+function applyUiAppearance(ui) {
+  const root = document.documentElement;
+  const name = typeof ui?.font === 'string'
+    ? ui.font.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\s+/g, ' ').trim().slice(0, 120)
+    : '';
+  if (name) root.style.setProperty('--ui-font-family', '"' + name + '", ' + UI_FONT_FALLBACK);
+  else root.style.removeProperty('--ui-font-family');
+  root.style.setProperty('--ui-font-scale', ui?.size === 'small' ? '0.9' : ui?.size === 'large' ? '1.15' : '1');
+}
 const menuItems = new Map();
 let cancelRename;
 let draggingKey = '';
@@ -261,12 +271,13 @@ function showBarIndicator(x) {
 function hideBarIndicator() {
   if (barIndicator) barIndicator.style.display = 'none';
 }
-onItems(({ items, x, y, folders, bar, barItems: nextBarItems, dragKey, folderId, labels: nextLabels }) => {
+onItems(({ items, x, y, folders, bar, barItems: nextBarItems, dragKey, folderId, labels: nextLabels, ui }) => {
   if (nextLabels) {
     Object.assign(labels, nextLabels);
     document.title = labels.title;
     if (nextLabels.language) document.documentElement.lang = nextLabels.language === 'zh-CN' ? 'zh-CN' : 'en';
   }
+  if (ui) applyUiAppearance(ui);
   if (Array.isArray(nextBarItems)) barItems = nextBarItems;
   if (typeof folderId === 'string') currentFolderId = folderId;
   if (typeof dragKey === 'string' && dragKey) {

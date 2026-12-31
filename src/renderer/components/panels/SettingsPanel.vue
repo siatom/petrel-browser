@@ -1,26 +1,43 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { act, settingsView, state } from '../../store/browser';
 import type { SettingsSection } from '../../store/browser';
 import DownloadSettings from './DownloadSettings.vue';
+import EngineSettings from './EngineSettings.vue';
+import PageWidthToggle from '../PageWidthToggle.vue';
 import { bridge } from '../../api/bridge';
-import type { BookmarkBarMode, ThemeMode } from '../../api/bridge';
+import type { BookmarkBarMode, ThemeMode, UiFontSize } from '../../api/bridge';
 import { LANGUAGES, language, t } from '../../i18n';
 
+const AISettings = defineAsyncComponent(() => import('./AISettings.vue'));
+const AboutSettings = defineAsyncComponent(() => import('./AboutSettings.vue'));
+const TranslationSettings = defineAsyncComponent(() => import('./TranslationSettings.vue'));
+
 const panelOpen = computed(() => state.panel === 'settings');
-const systemLanguageName = computed(() => LANGUAGES.find(item => item.id === state.systemLanguage)?.label ?? state.systemLanguage);
 type CategoryId = SettingsSection;
 const categories = computed<{ id: CategoryId; label: string }[]>(() => [
   { id: 'appearance', label: t('settings.category.appearance') },
   { id: 'font', label: t('settings.category.font') },
+  { id: 'ai', label: t('settings.category.ai') },
+  { id: 'translation', label: t('settings.category.translation') },
+  { id: 'engines', label: t('settings.category.engines') },
   { id: 'adblock', label: t('settings.category.adblock') },
   { id: 'downloads', label: t('settings.category.downloads') },
   { id: 'defaultBrowser', label: t('settings.category.defaultBrowser') },
+  { id: 'about', label: t('settings.category.about') },
 ]);
 const activeCategory = computed<CategoryId>({
   get: () => settingsView.section,
   set: value => { settingsView.section = value; },
 });
+// 设置页的 AI 分类与 petrel://ai 共用组件，仅在首次进入该分类后挂载，避免不必要的读取。
+const aiVisited = ref(false);
+const translationVisited = ref(false);
+watch(() => [panelOpen.value, activeCategory.value] as const, ([open, category]) => {
+  if (!open) return;
+  if (category === 'ai') aiVisited.value = true;
+  if (category === 'translation') translationVisited.value = true;
+}, { immediate: true });
 const navRef = ref<HTMLElement | null>(null);
 function selectCategory(id: CategoryId): void {
   activeCategory.value = id;
@@ -41,8 +58,9 @@ const themeModes = computed<{ value: ThemeMode; label: string }[]>(() => [
   { value: 'dark', label: t('settings.theme.dark') },
 ]);
 const barModes = computed<{ value: BookmarkBarMode; label: string }[]>(() => [
-  { value: 'always', label: t('settings.bookmarkBar.always') },
   { value: 'home', label: t('settings.bookmarkBar.home') },
+  { value: 'always', label: t('settings.bookmarkBar.always') },
+  { value: 'never', label: t('settings.bookmarkBar.never') },
 ]);
 const fontSizes = computed(() => [
   { value: 9, label: t('settings.font.size.xs') }, { value: 12, label: t('settings.font.size.sm') },
@@ -50,6 +68,15 @@ const fontSizes = computed(() => [
   { value: 24, label: t('settings.font.size.xl') },
 ]);
 type FontFamilyKey = 'standard' | 'serif' | 'sansSerif' | 'monospace' | 'math';
+type FontFieldKey = FontFamilyKey | 'ui';
+const uiFontSizes = computed<{ value: UiFontSize; label: string }[]>(() => [
+  { value: 'small', label: t('settings.uiFont.size.small') },
+  { value: 'standard', label: t('settings.uiFont.size.standard') },
+  { value: 'large', label: t('settings.uiFont.size.large') },
+]);
+function selectUiFontSize(size: UiFontSize): void {
+  act('ui-set', { size });
+}
 // 除数学字体需展示数学符号外，各类字体使用相同样例文字以便直观对比字形差异。
 const fontFamilies = computed<{ key: FontFamilyKey; label: string; placeholder: string; sample: string }[]>(() => {
   const sample = t('settings.font.sample.common');
@@ -95,17 +122,29 @@ const fontFallbacks: Record<FontFamilyKey, string> = {
   monospace: '"Courier New", monospace',
   math: '"Latin Modern Math", "Cambria Math", math',
 };
-const fontDraft = ref<Record<FontFamilyKey, string>>({
+const fontDraft = ref<Record<FontFieldKey, string>>({
   standard: state.font.standard, serif: state.font.serif, sansSerif: state.font.sansSerif,
   monospace: state.font.monospace, math: state.font.math,
+  ui: state.ui.font,
 });
 for (const family of fontFamilies.value) {
   watch(() => state.font[family.key], value => {
     fontDraft.value[family.key] = value;
   });
 }
+watch(() => state.ui.font, value => {
+  fontDraft.value.ui = value;
+});
+function savedFontValue(key: FontFieldKey): string {
+  return key === 'ui' ? state.ui.font : state.font[key];
+}
+function commitFontValue(key: FontFieldKey, value: string): void {
+  if (value === savedFontValue(key)) return;
+  if (key === 'ui') act('ui-set', { font: value });
+  else act('font-set', { [key]: value });
+}
 // Tab 补全后立即失焦会触发 change，用它避免重复提交同一次补全。
-let fontTabCompletion: { key: FontFamilyKey; value: string } | null = null;
+let fontTabCompletion: { key: FontFieldKey; value: string } | null = null;
 function previewFamily(key: FontFamilyKey): string {
   const value = fontDraft.value[key].trim();
   return value ? value + ', ' + fontFallbacks[key] : fontFallbacks[key];
@@ -127,7 +166,7 @@ function firstFontMatch(value: string): number {
   for (let i = 0; i < options.length; i++) if (options[i].toLowerCase().includes(query)) return i;
   return -1;
 }
-function updateFontDraft(key: FontFamilyKey, event: Event): void {
+function updateFontDraft(key: FontFieldKey, event: Event): void {
   fontDraft.value[key] = (event.target as HTMLInputElement).value;
   if (fontDropdown.value?.key !== key) return;
   const match = firstFontMatch(fontDraft.value[key]);
@@ -135,25 +174,23 @@ function updateFontDraft(key: FontFamilyKey, event: Event): void {
   fontActiveIndex.value = match;
   void nextTick(centerFontOption);
 }
-function commitFontFamily(key: FontFamilyKey, event: Event): void {
+function commitFontFamily(key: FontFieldKey, event: Event): void {
   const value = (event.target as HTMLInputElement).value.trim();
   fontDraft.value[key] = value;
   if (fontTabCompletion?.key === key && fontTabCompletion.value === value) {
     fontTabCompletion = null;
     return;
   }
-  if (value === state.font[key]) return;
-  act('font-set', { [key]: value });
+  commitFontValue(key, value);
 }
-function clearFontFamily(key: FontFamilyKey): void {
+function clearFontFamily(key: FontFieldKey): void {
   fontDraft.value[key] = '';
   closeFontDropdown();
-  if (!state.font[key]) return;
-  act('font-set', { [key]: '' });
+  commitFontValue(key, '');
 }
 // 字体族下拉：选项始终全量展示，打开时把当前字体滚动到列表垂直中央。
 const FONT_DROPDOWN_MAX_HEIGHT = 260;
-type FontDropdownState = { key: FontFamilyKey; left: number; width: number; maxHeight: number; top?: number; bottom?: number };
+type FontDropdownState = { key: FontFieldKey; left: number; width: number; maxHeight: number; top?: number; bottom?: number };
 const fontDropdown = ref<FontDropdownState | null>(null);
 const fontActiveIndex = ref(-1);
 const fontDropdownRef = ref<HTMLElement | null>(null);
@@ -191,7 +228,8 @@ function unbindFontDropdownEvents(): void {
   document.removeEventListener('scroll', onFontScroll, true);
   window.removeEventListener('resize', closeFontDropdown);
 }
-function openFontDropdown(key: FontFamilyKey, input: HTMLInputElement): void {
+function openFontDropdown(key: FontFieldKey, input: HTMLInputElement): void {
+  void loadSystemFonts();
   const rect = input.getBoundingClientRect();
   const below = window.innerHeight - rect.bottom - 8;
   const above = rect.top - 8;
@@ -213,10 +251,10 @@ function closeFontDropdown(): void {
   fontActiveIndex.value = -1;
   unbindFontDropdownEvents();
 }
-function openFontFromEvent(key: FontFamilyKey, event: Event): void {
+function openFontFromEvent(key: FontFieldKey, event: Event): void {
   if (event.currentTarget instanceof HTMLInputElement) openFontDropdown(key, event.currentTarget);
 }
-function openFontFromButton(key: FontFamilyKey, event: MouseEvent): void {
+function openFontFromButton(key: FontFieldKey, event: MouseEvent): void {
   const input = (event.currentTarget as HTMLElement).parentElement?.querySelector('input');
   if (input) openFontDropdown(key, input);
 }
@@ -224,10 +262,10 @@ function selectFontOption(name: string): void {
   const key = fontDropdown.value?.key;
   if (!key) return;
   fontDraft.value[key] = name;
-  if (name !== state.font[key]) act('font-set', { [key]: name });
+  commitFontValue(key, name);
   closeFontDropdown();
 }
-function onFontInputKeydown(key: FontFamilyKey, event: KeyboardEvent): void {
+function onFontInputKeydown(key: FontFieldKey, event: KeyboardEvent): void {
   if (event.key === 'Escape') { closeFontDropdown(); return; }
   if (event.key === 'Tab') {
     const match = firstFontMatch(fontDraft.value[key]);
@@ -238,7 +276,7 @@ function onFontInputKeydown(key: FontFamilyKey, event: KeyboardEvent): void {
     if (input instanceof HTMLInputElement) input.value = name;
     fontDraft.value[key] = name;
     fontTabCompletion = { key, value: name };
-    if (name !== state.font[key]) act('font-set', { [key]: name });
+    commitFontValue(key, name);
     closeFontDropdown();
     return; // 不拦截 Tab，焦点按默认行为继续移动
   }
@@ -311,9 +349,12 @@ function applyCustomUrls(): void {
     <div class="page-shell settings-shell">
       <div class="downloads-heading">
         <h1>{{ t('settings.title') }}</h1>
-        <button id="dismiss-settings" class="icon" :aria-label="t('settings.close')" @click="act('settings')">
-          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
-        </button>
+        <div class="page-heading-actions">
+          <PageWidthToggle />
+          <button id="dismiss-settings" class="icon" :aria-label="t('settings.close')" @click="act('settings')">
+            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
       </div>
       <div class="settings-layout">
         <nav ref="navRef" class="settings-nav" role="tablist" :aria-label="t('settings.categories')" aria-orientation="vertical" @keydown="onNavKeydown">
@@ -342,6 +383,22 @@ function applyCustomUrls(): void {
               <path d="M9 20h6"/>
               <path d="M12 4v16"/>
             </svg>
+            <svg v-else-if="item.id === 'ai'" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>
+              <path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/>
+            </svg>
+            <svg v-else-if="item.id === 'translation'" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m5 8 6 6"/>
+              <path d="m4 14 6-6 2-3"/>
+              <path d="M2 5h12"/>
+              <path d="M7 2h1"/>
+              <path d="m22 22-5-10-5 10"/>
+              <path d="M14 18h6"/>
+            </svg>
+            <svg v-else-if="item.id === 'engines'" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/>
+              <path d="m21 21-4.3-4.3"/>
+            </svg>
             <svg v-else-if="item.id === 'adblock'" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>
               <path d="m4.243 5.21 14.39 12.472"/>
@@ -350,6 +407,11 @@ function applyCustomUrls(): void {
               <path d="M12 15V3"/>
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
               <path d="m7 10 5 5 5-5"/>
+            </svg>
+            <svg v-else-if="item.id === 'about'" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"/>
+              <path d="M12 16v-4"/>
+              <path d="M12 8h.01"/>
             </svg>
             <svg v-else class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
               <circle cx="12" cy="12" r="10"/>
@@ -376,7 +438,7 @@ function applyCustomUrls(): void {
               <p>{{ t('settings.language.description') }}</p>
               <div class="settings-options" role="radiogroup" :aria-label="t('settings.language.label')">
                 <label class="settings-option">
-                  <input type="radio" name="language" value="system" :checked="state.languagePreference === 'system'" @change="act('language-set', 'system')">{{ t('settings.language.system', { language: systemLanguageName }) }}
+                  <input type="radio" name="language" value="system" :checked="state.languagePreference === 'system'" @change="act('language-set', 'system')">{{ t('settings.language.system') }}
                 </label>
                 <label v-for="item in LANGUAGES" :key="item.id" class="settings-option">
                   <input type="radio" name="language" :value="item.id" :checked="state.languagePreference === item.id" @change="act('language-set', item.id)">{{ item.label }}
@@ -469,34 +531,75 @@ function applyCustomUrls(): void {
                   </span>
                 </label>
               </div>
-              <Teleport to="body">
-                <div
-                  v-if="fontDropdown"
-                  id="font-family-dropdown"
-                  ref="fontDropdownRef"
-                  class="font-dropdown"
-                  :style="fontDropdownStyle"
-                  role="listbox"
-                  :aria-label="t('settings.font.choose')"
-                >
-                  <button
-                    v-for="(name, index) in fontOptions"
-                    :key="name"
-                    type="button"
-                    class="font-dropdown-option"
-                    :class="{ active: index === fontActiveIndex, selected: name === fontDropdownValue }"
-                    role="option"
-                    :aria-selected="name === fontDropdownValue"
-                    @pointerenter="fontActiveIndex = index"
-                    @click="selectFontOption(name)"
-                  >
-                    <span>{{ name }}</span>
-                    <svg v-if="name === fontDropdownValue" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-                  </button>
-                </div>
-              </Teleport>
               <p v-if="state.font.message" class="settings-meta" role="status">{{ state.font.message }}</p>
             </div>
+            <div class="settings-card">
+              <h2>{{ t('settings.uiFont.section') }}</h2>
+              <p>{{ t('settings.uiFont.description') }}</p>
+              <div class="font-size-row">
+                <span class="font-row-label">{{ t('settings.uiFont.size') }}</span>
+                <div class="settings-options" role="radiogroup" :aria-label="t('settings.uiFont.size')">
+                  <label v-for="size in uiFontSizes" :key="size.value" class="settings-option">
+                    <input type="radio" name="ui-font-size" :value="size.value" :checked="state.ui.size === size.value" @change="selectUiFontSize(size.value)">
+                    {{ size.label }}
+                  </label>
+                </div>
+              </div>
+              <label class="font-field ui-font-field">
+                <span>{{ t('settings.uiFont.font') }}</span>
+                <span class="font-field-control">
+                  <input
+                    type="text"
+                    :value="fontDraft.ui"
+                    :placeholder="t('settings.uiFont.fontPlaceholder')"
+                    :aria-label="t('settings.uiFont.font')"
+                    role="combobox"
+                    aria-controls="font-family-dropdown"
+                    :aria-expanded="fontDropdown?.key === 'ui'"
+                    autocomplete="off"
+                    spellcheck="false"
+                    @input="updateFontDraft('ui', $event)"
+                    @change="commitFontFamily('ui', $event)"
+                    @focus="openFontFromEvent('ui', $event)"
+                    @click="openFontFromEvent('ui', $event)"
+                    @keydown="onFontInputKeydown('ui', $event)"
+                  >
+                  <button
+                    v-if="fontDraft.ui"
+                    type="button"
+                    class="font-field-clear"
+                    :title="t('settings.font.reset')"
+                    :aria-label="t('settings.font.reset')"
+                    @click.prevent="clearFontFamily('ui')"
+                  >
+                    <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+                      <path d="M3 3v5h5"/>
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    class="font-field-toggle"
+                    :title="t('settings.font.choose')"
+                    :aria-label="t('settings.font.choose')"
+                    :aria-expanded="fontDropdown?.key === 'ui'"
+                    @click.prevent="openFontFromButton('ui', $event)"
+                  >
+                    <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                  </button>
+                </span>
+              </label>
+              <p v-if="state.ui.message" class="settings-meta" role="status">{{ state.ui.message }}</p>
+            </div>
+          </div>
+          <div v-show="activeCategory === 'ai'" id="settings-section-ai" class="settings-section" role="tabpanel" :aria-label="t('settings.category.ai')">
+            <AISettings v-if="aiVisited" :active="panelOpen && activeCategory === 'ai'" id-prefix="settings-ai-" />
+          </div>
+          <div v-show="activeCategory === 'translation'" id="settings-section-translation" class="settings-section" role="tabpanel" :aria-label="t('settings.category.translation')">
+            <TranslationSettings v-if="translationVisited" :active="panelOpen && activeCategory === 'translation'" id-prefix="settings-translation-" />
+          </div>
+          <div v-show="activeCategory === 'engines'" id="settings-section-engines" class="settings-section" role="tabpanel" :aria-label="t('settings.category.engines')">
+            <EngineSettings id-prefix="settings-engine-" />
           </div>
           <div v-show="activeCategory === 'adblock'" id="settings-section-adblock" class="settings-section" role="tabpanel" :aria-label="t('settings.category.adblock')">
             <div class="settings-card">
@@ -613,8 +716,37 @@ function applyCustomUrls(): void {
               <p v-if="state.defaultBrowser.message" class="settings-meta" role="status">{{ state.defaultBrowser.message }}</p>
             </div>
           </div>
+          <div v-show="activeCategory === 'about'" id="settings-section-about" class="settings-section" role="tabpanel" :aria-label="t('settings.category.about')">
+            <AboutSettings />
+          </div>
         </div>
       </div>
     </div>
+    <Teleport to="body">
+      <div
+        v-if="fontDropdown"
+        id="font-family-dropdown"
+        ref="fontDropdownRef"
+        class="font-dropdown"
+        :style="fontDropdownStyle"
+        role="listbox"
+        :aria-label="t('settings.font.choose')"
+      >
+        <button
+          v-for="(name, index) in fontOptions"
+          :key="name"
+          type="button"
+          class="font-dropdown-option"
+          :class="{ active: index === fontActiveIndex, selected: name === fontDropdownValue }"
+          role="option"
+          :aria-selected="name === fontDropdownValue"
+          @pointerenter="fontActiveIndex = index"
+          @click="selectFontOption(name)"
+        >
+          <span>{{ name }}</span>
+          <svg v-if="name === fontDropdownValue" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+        </button>
+      </div>
+    </Teleport>
   </section>
 </template>

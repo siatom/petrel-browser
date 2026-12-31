@@ -8,6 +8,7 @@ import {
   type TabState,
 } from '../api/bridge';
 import { setLanguage } from '../i18n';
+import { applyUiAppearance } from '../ui-appearance';
 
 export const state = reactive<BrowserState>({
   language: 'zh-CN',
@@ -18,6 +19,7 @@ export const state = reactive<BrowserState>({
   pageControls: { zoomFactor: 1, canZoomIn: false, canZoomOut: false, canResetZoom: false, fullScreen: false, devToolsOpen: false },
   theme: { mode: 'system', dark: false, message: '' },
   font: { size: 16, standard: '', serif: '', sansSerif: '', monospace: '', math: '', message: '' },
+  ui: { font: '', size: 'standard', message: '' },
   defaultBrowser: { supported: false, isDefault: false, registered: false, ready: false, message: '' },
   about: {
     version: '', githubUrl: 'https://github.com/siatom/petrel-browser', autoCheck: true, status: 'idle',
@@ -50,7 +52,7 @@ export const state = reactive<BrowserState>({
 
 export const downloads = reactive<{ rows: DownloadRow[] }>({ rows: [] });
 
-export type SettingsSection = 'appearance' | 'font' | 'adblock' | 'downloads' | 'defaultBrowser';
+export type SettingsSection = 'appearance' | 'font' | 'ai' | 'translation' | 'engines' | 'adblock' | 'downloads' | 'defaultBrowser' | 'about';
 export const settingsView = reactive<{ section: SettingsSection }>({ section: 'appearance' });
 
 export function openSettings(section: SettingsSection = 'appearance'): void {
@@ -119,6 +121,7 @@ function applyState(next: BrowserStateUpdate): void {
   Object.assign(state, rest);
   if (next.language) setLanguage(next.language);
   if (next.theme) document.documentElement.dataset.theme = next.theme.dark ? 'dark' : 'light';
+  if (next.ui) applyUiAppearance(next.ui);
 }
 
 export async function initStore(): Promise<void> {

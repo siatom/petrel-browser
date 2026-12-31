@@ -87,8 +87,8 @@ function createToolsMenu({ owner, rendererUrl, getState, onAction, onOpenChange 
       place();
       return;
     }
-    if (['zoom-in', 'zoom-out', 'zoom-reset'].includes(action)) {
-      onAction(action);
+    if (['zoom-in', 'zoom-out', 'zoom-reset', 'theme-set'].includes(action)) {
+      onAction(action, value);
       update();
       return;
     }

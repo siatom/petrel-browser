@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { nextTick, ref, watch } from 'vue';
 import { act, state } from '../store/browser';
 import type { TabState } from '../api/bridge';
 import defaultTabIcon from '../../../assets/icons/default-bookmark.svg';
@@ -9,17 +9,6 @@ import { shortcutLabel } from '../utils/platform';
 import { t } from '../i18n';
 
 const tabsRef = ref<HTMLElement>();
-const themeLabels = computed<Record<string, string>>(() => ({
-  system: t('settings.theme.system'), light: t('settings.theme.light'), dark: t('settings.theme.dark'),
-}));
-
-const themeLabel = computed(() => themeLabels.value[state.theme.mode] ?? themeLabels.value.system);
-const themeTitle = computed(() => state.theme.message || t('tabbar.themeTitle', { theme: themeLabel.value }));
-
-function openThemeMenu(event: MouseEvent): void {
-  const { left, bottom } = (event.currentTarget as HTMLElement).getBoundingClientRect();
-  act('theme-menu', { x: left, y: bottom + 4 });
-}
 
 function selectTab(id: number): void {
   act('select', id);
@@ -94,19 +83,5 @@ watch(() => [state.active, state.tabs.length] as const, async () => {
     <button id="new" class="icon" :title="t('tabbar.newTabTitle', { shortcut: shortcutLabel('Ctrl+T') })" :aria-label="t('tabbar.newTab')" @click="act('new')" @contextmenu="onStripContext">
       <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
     </button>
-    <button
-      id="theme"
-      class="icon"
-      :title="themeTitle"
-      :aria-label="t('tabbar.themeSwitch', { mode: themeLabel })"
-      aria-haspopup="menu"
-      :data-mode="state.theme.mode"
-      @click="openThemeMenu"
-    >
-      <svg class="theme-system" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
-      <svg class="theme-light" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
-      <svg class="theme-dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 13A8.5 8.5 0 0 1 11 3.5 8.5 8.5 0 1 0 20.5 13Z"/></svg>
-    </button>
-    <span id="theme-status" class="sr-only" role="status">{{ state.theme.message }}</span>
   </div>
 </template>

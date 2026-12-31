@@ -25,7 +25,7 @@ function bookmarkItems(bookmarks, parentId, start) {
   return build(parentId).slice(start);
 }
 
-function openBookmarkPopup({ owner, items, x, y, folders, bar, barItems, getFolderItems, onOpen, onContext, onDrop, onRename, isRootTarget, dragKey, folderId }) {
+function openBookmarkPopup({ owner, items, x, y, folders, bar, barItems, getFolderItems, onOpen, onContext, onDrop, onRename, isRootTarget, dragKey, folderId, getUi }) {
   let rootFolderId = typeof folderId === 'string' ? folderId : '';
   const popup = new BrowserWindow({
     ...owner.getContentBounds(), parent: owner, frame: false, transparent: true,
@@ -59,7 +59,7 @@ function openBookmarkPopup({ owner, items, x, y, folders, bar, barItems, getFold
   const close = () => { if (!popup.isDestroyed()) popup.close(); };
   const action = (event, command, value) => {
     if (popup.isDestroyed() || event.sender !== popup.webContents || event.senderFrame !== popup.webContents.mainFrame) return;
-    if (command === 'ready') { event.sender.send('bookmark-popup:items', { items, x, y, folders, bar, barItems, dragKey, folderId: rootFolderId, labels: popupLabels() }); return; }
+    if (command === 'ready') { event.sender.send('bookmark-popup:items', { items, x, y, folders, bar, barItems, dragKey, folderId: rootFolderId, labels: popupLabels(), ui: typeof getUi === 'function' ? getUi() : null }); return; }
     if (command === 'switch' && !contextOpen) {
       const folder = folders.find(entry => entry.id === value);
       if (!folder) return;
@@ -67,7 +67,7 @@ function openBookmarkPopup({ owner, items, x, y, folders, bar, barItems, getFold
       rootFolderId = folder.id;
       keys.clear();
       collect(items);
-      event.sender.send('bookmark-popup:items', { items, x: folder.left, y: folder.bottom, folderId: rootFolderId, labels: popupLabels() });
+      event.sender.send('bookmark-popup:items', { items, x: folder.left, y: folder.bottom, folderId: rootFolderId, labels: popupLabels(), ui: typeof getUi === 'function' ? getUi() : null });
       return;
     }
     if (command === 'close') { close(); return; }

@@ -2,6 +2,7 @@
 import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import type { AdblockPopupState } from '../api/bridge';
 import { setLanguage, t } from '../i18n';
+import { applyUiAppearance } from '../ui-appearance';
 
 const state = reactive<AdblockPopupState>({ host: '', url: '', count: 0, domainCount: 0, items: [], rulesLabel: '', dark: false });
 const panelRef = ref<HTMLElement>();
@@ -27,6 +28,7 @@ function onKeydown(event: KeyboardEvent): void {
 window.adblockPopup.onState(next => {
   setLanguage(next.language);
   Object.assign(state, next);
+  applyUiAppearance(next.ui);
   document.documentElement.dataset.theme = next.dark ? 'dark' : 'light';
   void nextTick(() => {
     reportSize();
@@ -101,7 +103,7 @@ onBeforeUnmount(() => {
 .adblock-panel {
   width: 360px; padding: 6px; border: 1px solid var(--line); border-radius: 12px;
   background: var(--surface); box-shadow: 0 10px 32px #00000026;
-  font-size: 13px; color: var(--text);
+  font-size: calc(13px * var(--ui-font-scale, 1)); color: var(--text);
 }
 .panel-header { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 0 4px 0 10px; }
 .shield {
@@ -110,8 +112,8 @@ onBeforeUnmount(() => {
 }
 .shield svg { width: 17px; height: 17px; }
 .panel-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.panel-titles strong { font-size: 14.5px; font-weight: 620; line-height: 19px; }
-.panel-titles span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; line-height: 16px; }
+.panel-titles strong { font-size: calc(14.5px * var(--ui-font-scale, 1)); font-weight: 620; line-height: 19px; }
+.panel-titles span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 16px; }
 .close {
   flex: none; display: grid; place-items: center; width: 28px; height: 28px;
   border-radius: 7px; color: var(--muted);
@@ -123,12 +125,12 @@ onBeforeUnmount(() => {
   background: var(--subtle); display: flex; align-items: center; gap: 14px;
 }
 .stats-count { flex: none; display: flex; align-items: baseline; gap: 4px; color: var(--green); }
-.stats-number { font-size: 28px; font-weight: 660; line-height: 32px; font-variant-numeric: tabular-nums; }
-.stats-unit { font-size: 12px; color: var(--muted); }
-.stats p { margin: 0; color: var(--muted); font-size: 12px; line-height: 18px; }
+.stats-number { font-size: calc(28px * var(--ui-font-scale, 1)); font-weight: 660; line-height: 32px; font-variant-numeric: tabular-nums; }
+.stats-unit { font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--muted); }
+.stats p { margin: 0; color: var(--muted); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 18px; }
 .blocked { margin: 0 4px; }
 .blocked h2 {
-  margin: 0; padding: 8px 8px 6px; font-size: 11.5px; font-weight: 600;
+  margin: 0; padding: 8px 8px 6px; font-size: calc(11.5px * var(--ui-font-scale, 1)); font-weight: 600;
   color: var(--muted); letter-spacing: .02em;
 }
 .item-list {
@@ -141,12 +143,12 @@ onBeforeUnmount(() => {
 .item { display: flex; align-items: center; gap: 10px; padding: 8px; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
 .item:last-child { border-bottom: 0; }
 .item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.item-host { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.item-path { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item-host { font-size: calc(12.5px * var(--ui-font-scale, 1)); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item-path { color: var(--muted); font-size: calc(11.5px * var(--ui-font-scale, 1)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item-count {
   flex: none; padding: 2px 6px; border-radius: 6px; background: var(--hover);
-  color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums;
+  color: var(--muted); font-size: calc(11px * var(--ui-font-scale, 1)); font-variant-numeric: tabular-nums;
 }
-.panel-footer { padding: 8px 12px 4px; color: var(--muted); font-size: 11.5px; }
+.panel-footer { padding: 8px 12px 4px; color: var(--muted); font-size: calc(11.5px * var(--ui-font-scale, 1)); }
 svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 </style>
