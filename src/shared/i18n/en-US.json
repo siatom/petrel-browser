@@ -1268,5 +1268,6 @@
   "agent.screenshot.degradedNote": "Use read_page to get the page text and interactive elements and continue from there.",
   "agent.error.screenshotUnavailable": "Screenshots are not available in the current environment.",
   "agent.error.screenshotFailed": "Screenshot failed",
-  "agent.error.screenshotTooLarge": "The screenshot exceeds the size limit and was not sent."
+  "agent.error.screenshotTooLarge": "The screenshot exceeds the size limit and was not sent.",
+  "agent.error.invalidRuntimeMode": "Invalid runtime mode; supported values: {modes}"
 }

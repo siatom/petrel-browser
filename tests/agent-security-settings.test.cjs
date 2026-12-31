@@ -146,7 +146,7 @@ async function test(name, fn) {
 }
 
 async function main() {
-  // ① action 路由：8 个策略 action 全部识别，其余不误判。
+  // ① action 路由：9 个策略 action 全部识别（含 A8 set-runtime-mode），其余不误判。
   await test('isPolicyAction 识别全部策略 action 且不误判审计/状态 action', async () => {
     assert.deepEqual(POLICY_ACTIONS.slice().sort(), [
       'policy-clear-site-rules',
@@ -157,6 +157,7 @@ async function main() {
       'policy-set-switches',
       'policy-state',
       'set-policy-mode',
+      'set-runtime-mode',
     ]);
     for (const action of POLICY_ACTIONS) assert.equal(isPolicyAction(action), true, action);
     for (const action of ['state', 'send', 'audit-query', 'audit-export', 'audit-clear', 'audit-stats', 'policy-unknown', '', null, undefined, 1]) {
