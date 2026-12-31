@@ -18,8 +18,9 @@ const {
 const { promptPrefixHash } = require('../src/main/agent-prompt');
 
 const CORE_WITHOUT_ARTIFACT = ['get_browser_state', 'read_page', 'wait', 'list_skills'];
-// 核心工具按 TOOL_NAMES 规范顺序（list_skills 下标 3 在 read_page 下标 6 之前）的最终输出顺序
-const CORE_CANONICAL = ['get_browser_state', 'list_skills', 'read_page', 'wait'];
+// 核心工具按 TOOL_NAMES 规范顺序（list_skills 下标 3 在 read_page 下标 6 之前，get_tool_output 位于末尾）的最终输出顺序
+const CORE4_CANONICAL = ['get_browser_state', 'list_skills', 'read_page', 'wait'];
+const CORE_CANONICAL = [...CORE4_CANONICAL, 'get_tool_output'];
 
 function deepFreeze(value) {
   if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
@@ -70,18 +71,14 @@ function testConstants() {
   assert.strictEqual(DEFAULT_MAX_TOOLS, 15);
   assert.strictEqual(MIN_MAX_TOOLS, 5);
   assert.strictEqual(MAX_MAX_TOOLS, TOOL_NAMES.length);
-  assert.strictEqual(MAX_MAX_TOOLS, 36);
+  assert.strictEqual(MAX_MAX_TOOLS, 37);
   assert.ok(Object.isFrozen(CORE_TOOLS));
   assert.deepStrictEqual(Array.from(CORE_TOOLS), [
     'get_browser_state', 'read_page', 'wait', 'list_skills', 'get_tool_output',
   ]);
-  // 核心工具中除 get_tool_output（C2 预留）外都必须在冻结元数据表内
+  // C2 落地后核心工具（含 get_tool_output）必须全部在冻结元数据表内
   for (const name of CORE_TOOLS) {
-    if (name === 'get_tool_output') {
-      assert.ok(!TOOL_NAMES.includes(name), 'get_tool_output 暂不应出现在 TOOL_NAMES（验证自动跳过逻辑）');
-    } else {
-      assert.ok(TOOL_NAMES.includes(name), `${name} 应在 TOOL_NAMES 内`);
-    }
+    assert.ok(TOOL_NAMES.includes(name), `${name} 应在 TOOL_NAMES 内`);
   }
   assert.ok(Object.isFrozen(INTENT_GROUPS));
   assert.deepStrictEqual(Array.from(INTENT_GROUP_ORDER), [
@@ -97,19 +94,25 @@ function testConstants() {
 
 function testCoreTools() {
   const plain = selectTools({ text: '' });
-  assert.deepStrictEqual(plain.tools, CORE_CANONICAL, '默认（TOOL_NAMES 不含 get_tool_output）应只含 4 个核心工具');
-  assert.deepStrictEqual(plain.reason.core, CORE_WITHOUT_ARTIFACT);
+  assert.deepStrictEqual(plain.tools, CORE_CANONICAL, '默认应含 5 个核心工具（含 get_tool_output）');
+  assert.deepStrictEqual(plain.reason.core, Array.from(CORE_TOOLS));
   assert.deepStrictEqual(plain.reason.intentGroups, []);
   assert.deepStrictEqual(plain.reason.recent, []);
   assertBasicInvariants(plain, { maxTools: 15 }, '默认');
-  assert.strictEqual(plain.tools.length, 4);
+  assert.strictEqual(plain.tools.length, 5);
 
-  // available 显式包含 get_tool_output 时应纳入核心并排在已知工具之后
+  // available 含 get_tool_output 与未知工具：未知项被忽略，核心工具仍按规范顺序输出
   const withArtifact = selectTools({ text: '', available: [...TOOL_NAMES, 'get_tool_output', 'not_a_tool'] });
   assert.deepStrictEqual(withArtifact.reason.core, Array.from(CORE_TOOLS));
   assert.strictEqual(withArtifact.tools.length, 5);
-  assert.strictEqual(withArtifact.tools[withArtifact.tools.length - 1], 'get_tool_output', '未登记核心工具应排在已知工具之后');
+  assert.strictEqual(withArtifact.tools[withArtifact.tools.length - 1], 'get_tool_output', 'get_tool_output 在规范顺序中位于末尾');
+  assert.ok(!withArtifact.tools.includes('not_a_tool'), '未登记工具应被忽略');
   assertBasicInvariants(withArtifact, { maxTools: 15, available: [...TOOL_NAMES, 'get_tool_output'] }, '含 get_tool_output');
+
+  // available 未包含 get_tool_output 时核心回退为 4 个
+  const withoutArtifact = selectTools({ text: '', available: CORE_WITHOUT_ARTIFACT });
+  assert.deepStrictEqual(withoutArtifact.tools, CORE4_CANONICAL);
+  assert.deepStrictEqual(withoutArtifact.reason.core, CORE_WITHOUT_ARTIFACT);
 
   // 无意义的输入只返回核心工具
   const unknown = selectTools({ text: '今天天气怎么样？随便聊聊。' });
@@ -235,17 +238,17 @@ function testGroupOrderAndPriority() {
   const text = '设置 标签 书签 历史 请求 技能 点击 内容';
   assert.deepStrictEqual(matchIntentGroups(text), ['settings', 'browser', 'bookmarks', 'history', 'network', 'skills', 'page', 'read']);
 
-  const full = selectTools({ text, maxTools: 36 });
-  assertBasicInvariants(full, { maxTools: 36 }, '全量召回');
-  assert.ok(full.tools.length > 15, 'maxTools=36 时应能召回超过 15 个工具');
+  const full = selectTools({ text, maxTools: 37 });
+  assertBasicInvariants(full, { maxTools: 37 }, '全量召回');
+  assert.ok(full.tools.length > 15, 'maxTools=37 时应能召回超过 15 个工具');
   // 每组工具都能被召回（全量工具可通过分组召回）
   for (const group of INTENT_GROUP_ORDER) {
     for (const name of TOOLS_BY_GROUP[group]) {
-      assert.ok(full.tools.includes(name), `maxTools=36 且命中全部意图组时应召回 ${group}/${name}`);
+      assert.ok(full.tools.includes(name), `maxTools=37 且命中全部意图组时应召回 ${group}/${name}`);
     }
   }
 
-  // 默认 15 个：核心 4 + settings 组按组内顺序填满剩余预算，后面的组不再纳入
+  // 默认 15 个：核心 5 + settings 组按组内顺序填满剩余预算，后面的组不再纳入
   const limited = selectTools({ text });
   assertBasicInvariants(limited, { maxTools: 15 }, '默认上限');
   assert.strictEqual(limited.tools.length, 15);
@@ -276,21 +279,21 @@ function testRecentToolsPriority() {
     recentTools: ['not_a_tool', 'set_theme', 123, null, 'open_tab'],
     available: ['get_browser_state', 'read_page', 'wait', 'list_skills', 'set_theme'],
   });
-  assert.deepStrictEqual(filtered.tools, [...CORE_CANONICAL, 'set_theme']);
+  assert.deepStrictEqual(filtered.tools, [...CORE4_CANONICAL, 'set_theme']);
   assert.deepStrictEqual(filtered.reason.recent, ['set_theme']);
 
   // 只有未知文本 + recentTools：≤ maxTools，结果 = 核心 + 最近使用
   const recentOnly = selectTools({
     text: '随便聊聊',
     recentTools: ['get_response_body', 'open_tab', 'set_font'],
-    maxTools: 7,
+    maxTools: 8,
   });
-  assertBasicInvariants(recentOnly, { maxTools: 7 }, '仅 recent');
-  assert.strictEqual(recentOnly.tools.length, 7);
+  assertBasicInvariants(recentOnly, { maxTools: 8 }, '仅 recent');
+  assert.strictEqual(recentOnly.tools.length, 8);
   assert.deepStrictEqual(recentOnly.reason.intentGroups, []);
   for (const name of ['get_response_body', 'open_tab', 'set_font']) assert.ok(recentOnly.tools.includes(name));
 
-  // recentTools 超过预算时按最近优先保留
+  // recentTools 超过预算时按最近优先保留（核心 5 个 + 剩余 3 个名额）
   const manyRecent = selectTools({
     text: '',
     recentTools: TOOL_NAMES.slice().reverse(),
@@ -298,7 +301,7 @@ function testRecentToolsPriority() {
   });
   assertBasicInvariants(manyRecent, { maxTools: 8 }, 'recent 超预算');
   assert.strictEqual(manyRecent.tools.length, 8);
-  assert.deepStrictEqual(manyRecent.reason.recent, TOOL_NAMES.slice().reverse().filter(name => !CORE_WITHOUT_ARTIFACT.includes(name)).slice(0, 4));
+  assert.deepStrictEqual(manyRecent.reason.recent, TOOL_NAMES.slice().reverse().filter(name => !CORE_TOOLS.includes(name)).slice(0, 3));
 }
 
 function testAvailableFiltering() {
@@ -332,7 +335,7 @@ function testAvailableFiltering() {
 function testMaxToolsClamp() {
   const text = '设置 标签 书签 历史 请求 技能 点击 内容';
   // 合法范围内逐一验证 ≤ maxTools
-  for (const maxTools of [5, 6, 8, 12, 15, 20, 30, 36]) {
+  for (const maxTools of [5, 6, 8, 12, 15, 20, 30, 37]) {
     const result = selectTools({ text, maxTools });
     assert.ok(result.tools.length <= maxTools, `maxTools=${maxTools} 时结果 ${result.tools.length} 应 ≤ ${maxTools}`);
     assert.ok(result.tools.length > 0, `maxTools=${maxTools} 时不应为空`);
@@ -343,11 +346,11 @@ function testMaxToolsClamp() {
     const result = selectTools({ text, maxTools: value });
     assert.strictEqual(result.tools.length, 5, `maxTools=${value} 应夹取到 ${MIN_MAX_TOOLS}`);
   }
-  // 大于上限夹取到 36
-  for (const value of [37, 100, 1000]) {
+  // 大于上限夹取到 37
+  for (const value of [38, 100, 1000]) {
     const result = selectTools({ text, maxTools: value });
     assert.ok(result.tools.length <= MAX_MAX_TOOLS, `maxTools=${value} 应夹取到 ${MAX_MAX_TOOLS}`);
-    assert.strictEqual(result.tools.length, MAX_MAX_TOOLS, '命中全部意图组时 maxTools 夹取到 36 应召回全部工具');
+    assert.strictEqual(result.tools.length, MAX_MAX_TOOLS, '命中全部意图组时 maxTools 夹取到 37 应召回全部工具');
   }
   // 非法值回退默认 15
   for (const value of [undefined, null, NaN, Infinity, -Infinity, '15', 'abc', {}, []]) {
