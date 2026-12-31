@@ -1,5 +1,6 @@
 const { ipcMain } = require('electron');
 const { createPopupWindow, isTrustedPopupEvent } = require('./popup-window');
+const { onOwnerClosed } = require('./owner-lifecycle');
 
 const panelWidth = 320;
 const margin = 12;
@@ -130,7 +131,7 @@ function createFindPopup({ owner, rendererUrl, getState, getTop, onFind, onClose
   const onOwnerMove = () => place();
   for (const event of ['move', 'resize']) owner.on(event, onOwnerMove);
   ipcMain.on('find-popup:action', handle);
-  owner.once('closed', () => {
+  onOwnerClosed(owner, () => {
     for (const event of ['move', 'resize']) owner.off(event, onOwnerMove);
     ipcMain.off('find-popup:action', handle);
     if (popup && !popup.isDestroyed()) popup.destroy();

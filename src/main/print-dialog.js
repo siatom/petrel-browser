@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { BrowserWindow, app, dialog, ipcMain } = require('electron');
 const { hardenWindow } = require('./popup-window');
+const { onOwnerClosed } = require('./owner-lifecycle');
 
 const duplexModes = new Set(['simplex', 'longEdge', 'shortEdge']);
 
@@ -210,7 +211,7 @@ function createPrintDialog({ owner, icon, rendererUrl, t }) {
   }
 
   ipcMain.handle('print:manage', handle);
-  owner.once('closed', () => {
+  onOwnerClosed(owner, () => {
     ipcMain.removeHandler('print:manage');
     if (win && !win.isDestroyed()) win.destroy();
   });

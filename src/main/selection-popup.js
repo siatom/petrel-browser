@@ -1,4 +1,5 @@
 const { isTrustedPopupEvent } = require('./popup-window');
+const { onOwnerClosed: subscribeOwnerClosed } = require('./owner-lifecycle');
 
 const MAX_SELECTION_CHARS = 2000;
 const MAX_POPUP_HEIGHT = 1000;
@@ -79,6 +80,7 @@ function createSelectionPopup({ owner, rendererUrl, onAction, getAppearance, dep
   let created = 0;
   let destroyed = 0;
   let attached = false;
+  let stopOwnerClosed = null;
   let disposed = false;
   let ownerGone = false;
 
@@ -165,14 +167,17 @@ function createSelectionPopup({ owner, rendererUrl, onAction, getAppearance, dep
     if (attached || disposed || ownerGone) return;
     attached = true;
     if (ipcMain && typeof ipcMain.on === 'function') ipcMain.on(ACTION_CHANNEL, handle);
-    if (owner && typeof owner.once === 'function') owner.once('closed', onOwnerClosed);
+    if (owner && typeof owner.once === 'function') stopOwnerClosed = subscribeOwnerClosed(owner, onOwnerClosed);
   }
 
   function detach() {
     if (!attached) return;
     attached = false;
     removeListener(ipcMain, ACTION_CHANNEL, handle);
-    removeListener(owner, 'closed', onOwnerClosed);
+    if (stopOwnerClosed) {
+      stopOwnerClosed();
+      stopOwnerClosed = null;
+    }
   }
 
   // 只销毁当前浮条窗口并释放其渲染进程；模块仍可继续服务下一次 open。

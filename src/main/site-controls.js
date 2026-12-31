@@ -1,5 +1,6 @@
 const { ipcMain } = require('electron');
 const { createPopupWindow, isTrustedPopupEvent } = require('./popup-window');
+const { onOwnerClosed } = require('./owner-lifecycle');
 
 const panelWidth = 320;
 const margin = 12;
@@ -88,7 +89,7 @@ function createSiteControls({ owner, rendererUrl, getState, onAction }) {
   const closeOnOwnerEvent = () => close(false);
   for (const event of ownerEvents) owner.on(event, closeOnOwnerEvent);
   ipcMain.on('site-controls:action', handle);
-  owner.once('closed', () => {
+  onOwnerClosed(owner, () => {
     for (const event of ownerEvents) owner.off(event, closeOnOwnerEvent);
     ipcMain.off('site-controls:action', handle);
     if (popup && !popup.isDestroyed()) popup.destroy();

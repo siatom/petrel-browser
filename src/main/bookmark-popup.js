@@ -1,5 +1,6 @@
 const { ipcMain } = require('electron');
 const { createPopupWindow, isTrustedPopupEvent } = require('./popup-window');
+const { onOwnerClosed } = require('./owner-lifecycle');
 
 function bookmarkItems(bookmarks, parentId, start) {
   const children = new Map();
@@ -110,10 +111,12 @@ function openBookmarkPopup({ owner, rendererUrl, items, x, y, folders, bar, barI
     popup.focus();
   });
   popup.on('blur', close);
-  for (const event of ['move', 'resize', 'closed']) owner.on(event, close);
+  for (const event of ['move', 'resize']) owner.on(event, close);
+  const stopOwnerClosed = onOwnerClosed(owner, close);
   popup.on('closed', () => {
     ipcMain.off('bookmark-popup:action', action);
-    for (const event of ['move', 'resize', 'closed']) owner.off(event, close);
+    for (const event of ['move', 'resize']) owner.off(event, close);
+    stopOwnerClosed();
   });
   const href = typeof rendererUrl === 'function' ? rendererUrl() : rendererUrl;
   popup.loadURL(href).catch(close);

@@ -1,5 +1,6 @@
 const { ipcMain } = require('electron');
 const { createPopupWindow, isTrustedPopupEvent } = require('./popup-window');
+const { onOwnerClosed } = require('./owner-lifecycle');
 
 const menuWidth = 300;
 const margin = 12;
@@ -103,7 +104,7 @@ function createToolsMenu({ owner, rendererUrl, getState, onAction, onOpenChange 
   const closeOnOwnerEvent = () => close(false);
   for (const event of ownerEvents) owner.on(event, closeOnOwnerEvent);
   ipcMain.on('tools-menu:action', handle);
-  owner.once('closed', () => {
+  onOwnerClosed(owner, () => {
     for (const event of ownerEvents) owner.off(event, closeOnOwnerEvent);
     ipcMain.off('tools-menu:action', handle);
     if (popup && !popup.isDestroyed()) popup.destroy();

@@ -1,6 +1,7 @@
 const { ipcMain, nativeTheme } = require('electron');
 const { t, getLanguage } = require('./i18n');
 const { createPopupWindow, isTrustedPopupEvent } = require('./popup-window');
+const { onOwnerClosed } = require('./owner-lifecycle');
 
 function matchAddressSuggestions({ query, history, bookmarks, internalPages, resolveAddress }) {
   const term = query.trim().toLocaleLowerCase();
@@ -120,7 +121,7 @@ function createAddressSuggestions({ owner, getHistory, getBookmarks, internalPag
   nativeTheme.on('updated', update);
   ipcMain.handle('address:suggest', suggest);
   ipcMain.on('address:command', command);
-  owner.once('closed', () => {
+  onOwnerClosed(owner, () => {
     for (const event of ownerEvents) owner.off(event, dismiss);
     owner.off('focus', update);
     nativeTheme.off('updated', update);

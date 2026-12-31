@@ -1,5 +1,6 @@
 const { ipcMain } = require('electron');
 const { createPopupWindow, isTrustedPopupEvent } = require('./popup-window');
+const { onOwnerClosed } = require('./owner-lifecycle');
 
 const width = 54;
 const height = 54;
@@ -59,7 +60,7 @@ function createFullscreenExit({ owner, rendererUrl }) {
   }
 
   ipcMain.on('fullscreen-exit:action', handle);
-  owner.once('closed', () => {
+  onOwnerClosed(owner, () => {
     ipcMain.off('fullscreen-exit:action', handle);
     destroy();
   });
