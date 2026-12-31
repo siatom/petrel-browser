@@ -440,6 +440,79 @@ const TOOLS = [
       required: [],
     },
   },
+  {
+    name: 'get_console_logs',
+    description: '读取当前页面的控制台日志（error / warn / info 等，密码、令牌等敏感内容已自动脱敏）。适合排查页面脚本报错或前端异常。',
+    parameters: {
+      type: 'object',
+      properties: {
+        level: { type: 'string', enum: ['error', 'warn', 'info', 'all'], description: '只返回指定级别（error/warn/info），默认 all 返回全部级别' },
+        limit: { type: 'integer', description: '返回条数，默认 50，最大 200' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'get_storage_summary',
+    description: '读取当前页面 localStorage 与 sessionStorage 的存储摘要（键名、值类型、长度与少量脱敏预览，不返回完整存储值）。存储内容属于 L2 敏感数据，外发时需经用户确认或脱敏。',
+    parameters: {
+      type: 'object',
+      properties: {
+        store: { type: 'string', enum: ['local', 'session', 'all'], description: 'local 仅 localStorage，session 仅 sessionStorage，all 返回两者（默认）' },
+        limit: { type: 'integer', description: '每个存储返回的键数量上限，默认 50，最大 200' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'list_downloads',
+    description: '列出最近的下载记录（文件名、状态、大小与进度，URL 中的敏感参数已自动脱敏）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        state: { type: 'string', enum: ['complete', 'progress', 'all'], description: 'complete 仅已完成，progress 仅进行中/暂停，all 返回全部（默认）' },
+        limit: { type: 'integer', description: '返回条数，默认 20，最大 100' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'save_memory',
+    description: '把用户明确要求记住的偏好、站点约定或操作经验保存为长期记忆（入库前自动脱敏）。无痕模式下不可用。',
+    parameters: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: '要记住的内容，尽量简短明确' },
+        tags: { type: 'array', items: { type: 'string' }, description: '可选，便于召回的关键词标签' },
+        kind: { type: 'string', enum: ['preference', 'site', 'action'], description: '记忆类型：preference 用户偏好（默认），site 站点约定，action 操作经验' },
+        scope: { type: 'string', description: '适用范围：global 全局（默认）、session 当前会话，或站点 origin（如 https://example.com）' },
+      },
+      required: ['text'],
+    },
+  },
+  {
+    name: 'list_memories',
+    description: '列出或按关键词检索已保存的长期记忆（只读，返回脱敏后的条目列表，最多 20 条）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: '可选，按关键词召回最相关的记忆；省略时按最近更新列出' },
+        limit: { type: 'integer', description: '返回条数，默认 5，最大 20' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'delete_memory',
+    description: '删除指定的长期记忆条目（删除前需要用户确认，不可恢复）。id 来自 list_memories 返回的条目编号。',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '要删除的记忆条目 id（如 m1）' },
+      },
+      required: ['id'],
+    },
+  },
 ];
 
 // 以下脚本会通过 executeJavaScript 注入页面，必须完全自包含。

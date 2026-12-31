@@ -1304,11 +1304,20 @@
   "agent.entry.prompt.summarize": "Summarize the selected content below and highlight the key points concisely.",
   "agent.entry.prompt.explain": "Explain the selected content below, covering its meaning, background and key details.",
   "agent.entry.prompt.translate": "Translate the selected content below, preserving tone and formatting.",
-  "agent.entry.selectionBlock": "Selected text:/n\"\"\"/n{text}/n\"\"\"",
+  "agent.entry.selectionBlock": "Selected text:\n\"\"\"\n{text}\n\"\"\"",
   "agent.entry.pageBlock": "Current page: {title}\n{url}",
   "agent.security.runtimeMode.title": "Runtime mode",
   "agent.security.runtimeMode.description": "Controls what Petrel may do in this browser: read-only viewing, standard mode, or autonomous agent tasks. Changes take effect immediately.",
   "agent.security.runtimeMode.readonly": "Can only read the current page and browser information without acting, ideal for analysis without changing pages.",
   "agent.security.runtimeMode.standard": "Can perform regular actions while sensitive or high-risk steps still follow confirmation and redaction policies. Default.",
-  "agent.security.runtimeMode.agent": "Lets Petrel plan and execute multi-step tasks autonomously; safety gates, confirmations and redaction hard rules always remain in force."
+  "agent.security.runtimeMode.agent": "Lets Petrel plan and execute multi-step tasks autonomously; safety gates, confirmations and redaction hard rules always remain in force.",
+  "agent.tool.get_console_logs": "Read console logs",
+  "agent.tool.get_storage_summary": "Read storage summary",
+  "agent.tool.list_downloads": "List downloads",
+  "agent.tool.save_memory": "Save long-term memory",
+  "agent.tool.list_memories": "List long-term memories",
+  "agent.tool.delete_memory": "Delete long-term memory",
+  "agent.error.toolUnavailable": "Tool {tool} is not available.",
+  "agent.error.memoryIncognito": "Long-term memory is disabled in private mode.",
+  "agent.budget.continuePrompt": "Task budget extended to {max} tokens; continue from where you were interrupted."
 }

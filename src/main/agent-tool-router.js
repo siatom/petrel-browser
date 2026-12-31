@@ -16,7 +16,7 @@ const { promptPrefixHash } = require('./agent-prompt');
 
 const DEFAULT_MAX_TOOLS = TOKEN_BUDGET.toolRouting.maxTools; // 15
 const MIN_MAX_TOOLS = 5;
-const MAX_MAX_TOOLS = TOOL_NAMES.length; // 38
+const MAX_MAX_TOOLS = TOOL_NAMES.length; // 44
 
 // 固定核心工具：无论用户说什么都会下发（仅当 available 包含时；get_tool_output 由 C2 artifact 工具提供，暂不在 TOOL_NAMES 时自动跳过）。
 const CORE_TOOLS = Object.freeze([
@@ -40,11 +40,14 @@ const INTENT_GROUPS = Object.freeze({
   ]),
   bookmarks: Object.freeze(['书签', 'bookmark']),
   history: Object.freeze(['历史', '历史记录', 'history']),
-  network: Object.freeze(['请求', '接口', '抓包', 'network', 'response', 'fetch', 'api']),
-  skills: Object.freeze(['技能', 'skill']),
+  // network 组：A4 起并入控制台/存储/下载三个 Provider 只读工具（get_console_logs / get_storage_summary / list_downloads），
+  // 故把“控制台/日志/存储/下载”类关键词也归入 network；避免通用页面读取意图把诊断类工具一并召回撑大请求。
+  network: Object.freeze(['请求', '接口', '抓包', 'network', 'response', 'fetch', 'api', '控制台', '日志', '存储', '下载', 'console', 'log', 'storage', 'download']),
+  // skills 组：A11 起并入长期记忆工具（save_memory / list_memories / delete_memory），故把“记忆/记住”类意图也归入 skills。
+  skills: Object.freeze(['技能', 'skill', '记忆', '记住', '长期记忆', 'memory', 'memories', 'remember']),
   page: Object.freeze(['点击', '输入', '填', '脚本', '滚动', '登录', 'click', 'type', 'input', 'script', 'scroll', 'login']),
-  // read 组：A5 起包含 capture_screenshot（截图属只读页面工具），故把“截图/视觉/布局”类意图也归入 read。
-  // 说明：read 组里 get_browser_state 与 get_tool_output 本就是核心工具，增加这些关键词实际只会多召回 capture_screenshot。
+  // read 组：A5 起包含 capture_screenshot（截图属只读页面工具），故把“截图/视觉/布局”类意图也归入 read；
+  // 说明：read 组里 get_browser_state 与 get_tool_output 本就是核心工具，增加这些关键词实际只会多召回 read 组其余只读工具。
   read: Object.freeze([
     '读取页面', '正文', '内容', 'page content',
     '截图', '图片', '布局', '样式', '图表', '视觉', 'screenshot', 'layout', 'visual', 'chart',
@@ -133,7 +136,7 @@ function matchIntentGroups(text) {
  * @param {object} [options]
  * @param {string} [options.text] 用户最新消息（可含历史拼接文本）
  * @param {string[]} [options.recentTools] 最近使用过的工具名，按最近优先
- * @param {number} [options.maxTools] 工具数量上限，非法值回退默认 15，夹取到 [5, 36]
+ * @param {number} [options.maxTools] 工具数量上限，非法值回退默认 15，夹取到 [5, TOOL_NAMES.length]
  * @param {string[]} [options.available] 可用工具名数组，默认全部 TOOL_NAMES
  * @returns {{ tools: string[], groups: string[], reason: { intentGroups: string[], core: string[], recent: string[] }, hash: string }}
  *   - tools：最终下发的工具名，按 TOOL_NAMES 规范顺序排序；

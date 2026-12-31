@@ -1310,5 +1310,14 @@
   "agent.security.runtimeMode.description": "决定海燕在当前浏览器中可以做什么：仅只读查看、标准模式，或自主执行完整代理任务。切换后即时生效。",
   "agent.security.runtimeMode.readonly": "只能读取当前页面与浏览器信息，不执行任何操作，适合让海燕分析但不改动网页。",
   "agent.security.runtimeMode.standard": "可以执行常规操作，所有敏感或高风险动作仍遵循确认与脱敏策略。默认。",
-  "agent.security.runtimeMode.agent": "允许海燕自主规划并连续执行多步任务，安全闸门、确认与脱敏硬规则始终生效。"
+  "agent.security.runtimeMode.agent": "允许海燕自主规划并连续执行多步任务，安全闸门、确认与脱敏硬规则始终生效。",
+  "agent.tool.get_console_logs": "读取控制台日志",
+  "agent.tool.get_storage_summary": "读取存储摘要",
+  "agent.tool.list_downloads": "查看下载记录",
+  "agent.tool.save_memory": "保存长期记忆",
+  "agent.tool.list_memories": "查看长期记忆",
+  "agent.tool.delete_memory": "删除长期记忆",
+  "agent.error.toolUnavailable": "工具 {tool} 当前不可用。",
+  "agent.error.memoryIncognito": "无痕模式下不会读写长期记忆。",
+  "agent.budget.continuePrompt": "任务预算上限已追加为 {max} tokens，请从刚才中断处继续完成任务。"
 }

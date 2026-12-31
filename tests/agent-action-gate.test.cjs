@@ -13,6 +13,7 @@ const path = require('node:path');
 const { createAgent } = require('../src/main/agent');
 const { t } = require('../src/main/i18n');
 const { getToolMeta } = require('../src/shared/agent-tool-meta');
+const { getRuntimeModeCaps } = require('../src/shared/agent-policy');
 
 // C3 工具路由：每条用户消息只下发命中的意图组工具（默认最多 15 个）。
 // 测试按脚本实际调用的工具所属分组合成用户文本，保证被测工具被路由召回（隐藏工具守卫保持生效）。
@@ -234,7 +235,7 @@ async function main() {
   await test('严格模式 R1 需确认：载荷字段、allow 执行、deny 不执行', async create => {
     const h = await create();
     const snapshot0 = h.agent.snapshot();
-    assert.deepEqual(snapshot0.policy, { mode: 'strict', runtimeMode: 'standard' });
+    assert.deepEqual(snapshot0.policy, { mode: 'strict', runtimeMode: 'standard', caps: getRuntimeModeCaps('standard') });
     assert.equal(snapshot0.confirm, null);
 
     const { confirms } = await h.run([
@@ -463,7 +464,7 @@ async function main() {
   // ⑦ 只读运行模式：R2/R3 直接拒绝不弹确认，R1 自动放行，运行不中断。
   await test('runtimeMode=readonly：R2/R3 直接拒绝不弹确认，R1 放行，运行继续', async create => {
     const ro = await create({ runtimeMode: 'readonly' });
-    assert.deepEqual(ro.agent.snapshot().policy, { mode: 'strict', runtimeMode: 'readonly' });
+    assert.deepEqual(ro.agent.snapshot().policy, { mode: 'strict', runtimeMode: 'readonly', caps: getRuntimeModeCaps('readonly') });
     const { confirms, state } = await ro.run([
       {
         content: '',
