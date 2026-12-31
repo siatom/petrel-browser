@@ -45,6 +45,8 @@ const { initializeRuntime } = require('./app-runtime');
 const { createDefaultBrowser, urlsFromCommandLine } = require('./default-browser');
 const { createUpdater } = require('./updater');
 const i18n = require('./i18n');
+// A1 事件总线：模块加载本身不创建缓冲/定时器，无订阅者时 publish 为 O(1) 空操作。
+const { agentEvents, AGENT_EVENTS } = require('./context/events');
 const { t } = i18n;
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'petrel', privileges: { standard: true, secure: true } }]);
@@ -1164,6 +1166,9 @@ function select(id) {
   if (!panel && !tab.home && !tab.error && tab.view) tab.view.webContents.focus();
   else window.webContents.focus();
   publish();
+  agentEvents.publish(AGENT_EVENTS.TAB_ACTIVATE, {
+    tabId: id, previousId: previous?.id ?? null, url: tabAddress(tab), incognito: tab.incognito,
+  });
 }
 
 function navigate(tab, url) {
@@ -1262,8 +1267,10 @@ function close(id) {
   });
   if (closedTabs.length > 25) closedTabs.shift();
   tabs.delete(id);
+  const closedUrl = tabAddress(tab);
   if (tab.view) window.contentView.removeChildView(tab.view);
   disposeTab(tab);
+  agentEvents.publish(AGENT_EVENTS.TAB_CLOSE, { tabId: id, url: closedUrl, incognito: tab.incognito });
   if (!tabs.size) createTab();
   else if (active === id) select(ids[ids.indexOf(id) + 1] ?? ids[ids.indexOf(id) - 1]);
   else publish();
@@ -1832,6 +1839,7 @@ function sleepTab(tab, now = Date.now()) {
   window.contentView.removeChildView(view);
   page.close();
   touchTab(tab);
+  agentEvents.publish(AGENT_EVENTS.TAB_SLEEP, { tabId: tab.id, url: tab.sleepUrl, title: tab.sleepTitle, incognito: tab.incognito });
   return true;
 }
 
@@ -1850,6 +1858,7 @@ function wakeTab(tab) {
   ensureView(tab);
   touchTab(tab);
   if (target) tab.view.webContents.loadURL(target).catch(() => {});
+  agentEvents.publish(AGENT_EVENTS.TAB_WAKE, { tabId: tab.id, url: target || '', incognito: tab.incognito });
 }
 
 function sleepIdleTabs() {
@@ -2976,6 +2985,7 @@ function ensureView(tab) {
   const page = view.webContents;
   pageControls.observe(page);
   page.on('dom-ready', () => {
+    agentEvents.publish(AGENT_EVENTS.DOM_READY, { tabId: tab.id, url: httpUrl(page.getURL()) || '', incognito: tab.incognito });
     void applyFontSettingsToPage(page);
     void page.insertCSS([
       'html::-webkit-scrollbar, body::-webkit-scrollbar { width: 8px !important; height: 8px !important; }',
@@ -3037,6 +3047,7 @@ function ensureView(tab) {
     tab.findResult = { activeMatchOrdinal: 0, matches: 0 };
     tab.pendingUrl = httpUrl(target) || '';
     schedulePublish();
+    agentEvents.publish(AGENT_EVENTS.NAVIGATION_START, { tabId: tab.id, url: tab.pendingUrl, incognito: tab.incognito });
   });
   page.on('did-redirect-navigation', (_event, target, _sameDocument, mainFrame) => {
     if (!mainFrame) return;
@@ -3088,11 +3099,15 @@ function ensureView(tab) {
     recordVisit(tab, target);
     updateVisitTitle(tab, page.getTitle());
     schedulePublish();
+    agentEvents.publish(AGENT_EVENTS.NAVIGATION_FINISH, {
+      tabId: tab.id, url: httpUrl(target) || '', inPage: true, incognito: tab.incognito,
+    });
   });
   page.on('page-title-updated', (_event, title) => {
     touchTab(tab);
     updateVisitTitle(tab, title);
     schedulePublish();
+    agentEvents.publish(AGENT_EVENTS.TITLE_UPDATE, { tabId: tab.id, title: typeof title === 'string' ? title : '' });
   });
   page.ipc.on('page:icons', async (event, sources, dark, alternate) => {
     if (event.senderFrame !== page.mainFrame || dark !== nativeTheme.shouldUseDarkColors) return;
@@ -3118,6 +3133,9 @@ function ensureView(tab) {
     updateVisitTitle(tab, page.getTitle());
     schedulePublish();
     if (!tab.iconRequest) void refreshPageIcon(tab, tab.iconSources?.sources ?? []);
+    agentEvents.publish(AGENT_EVENTS.NAVIGATION_FINISH, {
+      tabId: tab.id, url: httpUrl(page.getURL()) || '', title: page.getTitle(), incognito: tab.incognito,
+    });
   });
   page.on('page-favicon-updated', (_event, sources) => {
     if (sources.length && !tab.iconSources?.sources.length) void refreshPageIcon(tab, sources);
@@ -3174,6 +3192,7 @@ function createTab(url, foreground = true, incognito = Boolean(url && tabs.get(a
     adblockCount: 0, adblockItems: new Map(),
   };
   tabs.set(id, tab);
+  agentEvents.publish(AGENT_EVENTS.TAB_CREATE, { tabId: id, url: target || '', incognito });
   if (url && !internal) ensureView(tab);
   if (foreground) select(id);
   if (url) {
@@ -3723,9 +3742,12 @@ app.whenReady().then(() => {
     }, 16);
   });
   window.on('focus', syncDefaultBrowser);
+  window.on('focus', () => agentEvents.publish(AGENT_EVENTS.WINDOW_FOCUS, { focused: true }));
+  window.on('blur', () => agentEvents.publish(AGENT_EVENTS.WINDOW_FOCUS, { focused: false }));
   window.on('closed', () => {
     stopFullscreenWatch();
     stopPerformanceMonitor();
+    agentEvents.dispose();
     if (sleepScanTimer) {
       clearInterval(sleepScanTimer);
       sleepScanTimer = 0;

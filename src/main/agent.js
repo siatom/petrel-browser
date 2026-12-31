@@ -8,6 +8,7 @@ const {
   loadAgentSettings, parseMaxSteps, parseContextWindow, saveAgentSettings,
 } = require('./agent-settings');
 const { createNetworkCapture } = require('./network-capture');
+const { redactToolOutput } = require('./redact');
 const { t } = require('./i18n');
 
 const MAX_OUTPUT = 14000;
@@ -1341,10 +1342,10 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
   async function runPageTool(name, args) {
     const page = browser.page ? browser.page() : null;
     if (!page || page.isDestroyed()) return errorResult(t('agent.error.noPage'));
-    if (name === 'read_page') return json(await pageExec(page, readPageScript, args));
-    if (name === 'click_element') return json(await pageExec(page, clickElementScript, args));
-    if (name === 'type_text') return json(await pageExec(page, typeTextScript, args));
-    if (name === 'scroll_page') return json(await pageExec(page, scrollPageScript, args));
+    if (name === 'read_page') return redactToolOutput(name, json(await pageExec(page, readPageScript, args)));
+    if (name === 'click_element') return redactToolOutput(name, json(await pageExec(page, clickElementScript, args)));
+    if (name === 'type_text') return redactToolOutput(name, json(await pageExec(page, typeTextScript, args)));
+    if (name === 'scroll_page') return redactToolOutput(name, json(await pageExec(page, scrollPageScript, args)));
     if (name === 'run_page_script') {
       const code = typeof args.code === 'string' ? args.code.trim() : '';
       if (!code) return errorResult('code 不能为空');
@@ -1355,7 +1356,7 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
       const timeout = new Promise(resolve => setTimeout(() => resolve({ __timeout: true }), 8000));
       const result = await Promise.race([page.executeJavaScript(wrapped, true), timeout]);
       if (result && result.__timeout) return errorResult('脚本执行超时（8 秒）');
-      return json(result === undefined ? null : result);
+      return redactToolOutput(name, json(result === undefined ? null : result));
     }
     return errorResult('未知页面工具: ' + name);
   }

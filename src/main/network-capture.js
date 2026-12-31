@@ -1,113 +1,13 @@
 // 通过 CDP Network 域监听当前标签页的网络请求，供海燕 Agent 读取接口请求与响应。
 // 仅在 Agent 运行期间按需附加到当前页面，运行结束后分离，避免常驻开销。
+// 脱敏逻辑统一由 ./redact 提供（S3 抽取），本模块只保留采集与列表/响应体读取。
+
+const { redactBody, redactHeaders, redactUrl } = require('./redact');
 
 const MAX_RECORDS = 100;
 const MAX_POST_DATA = 4000;
 const MAX_PARSE_LENGTH = 1024 * 1024;
-const REDACTED = '[已脱敏]';
-const SENSITIVE_HEADER = /auth|cookie|token|secret|password|passwd|pwd|session|csrf|xsrf|api[-_]?key|credential|signature/i;
-const SENSITIVE_KEY = /password|passwd|passcode|^pwd$|secret|token|authorization|cookie|session|csrf|xsrf|api[-_]?key|apikey|credential|private[-_]?key|signature|^sign$|^sig$/i;
-const SENSITIVE_PARAM = /password|passwd|passcode|^pwd$|secret|token|authorization|cookie|session|csrf|xsrf|api[-_]?key|apikey|credential|private[-_]?key|signature|^sign$|^sig$|^code$|^key$|^ticket$|^st$/i;
-// JSON 中这些字段名虽然命中关键词但只是元信息，保留原值方便模型理解结构。
-const SAFE_KEY = /^(?:token_?type|token_?count|token_?limit|has_?password|password_?strength|session_?count|secret_?count|authorized)$/i;
-// OAuth/PKCE 查询参数中的公开字段，不属于敏感信息。
-const SAFE_PARAM = /^(?:code_challenge|code_challenge_method|code_verifier|response_type|grant_type|scope|client_id|redirect_uri|state)$/i;
-const SENSITIVE_TEXT = /("?[A-Za-z0-9_.-]*(?:password|passwd|pwd|passcode|secret|token|authorization|cookie|session|csrf|xsrf|api[-_]?key|apikey|credential|private[-_]?key|signature)[A-Za-z0-9_.-]*"?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'[^']*'|[^,;&}\]\s]+)/gi;
 const BINARY_MIME = /^(image|audio|video|font)\/|^(application\/(pdf|zip|octet-stream|wasm|x-protobuf|grpc))/i;
-
-function isSensitiveKey(key) {
-  const name = String(key ?? '').trim();
-  if (!name || SAFE_KEY.test(name)) return false;
-  return SENSITIVE_KEY.test(name);
-}
-
-function redactValue(value, depth = 0) {
-  if (depth > 12 || value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.map(item => redactValue(item, depth + 1));
-  const out = {};
-  for (const [key, item] of Object.entries(value)) {
-    out[key] = isSensitiveKey(key) ? REDACTED : redactValue(item, depth + 1);
-  }
-  return out;
-}
-
-// 对 key=value&... 形式的查询串或表单体按键脱敏。
-function redactParamString(text) {
-  const input = String(text ?? '');
-  if (!input) return input;
-  let changed = false;
-  const output = input.split('&').map(pair => {
-    const index = pair.indexOf('=');
-    if (index <= 0) return pair;
-    const key = pair.slice(0, index);
-    let decoded = key;
-    try {
-      decoded = decodeURIComponent(key.replace(/\+/g, ' '));
-    } catch {
-      // 保留原始键名判断。
-    }
-    if (SAFE_PARAM.test(decoded) || !SENSITIVE_PARAM.test(decoded)) return pair;
-    changed = true;
-    return key + '=' + encodeURIComponent(REDACTED);
-  });
-  return changed ? output.join('&') : input;
-}
-
-function redactText(text) {
-  return String(text ?? '').replace(SENSITIVE_TEXT, (_match, prefix) => prefix + '"' + REDACTED + '"');
-}
-
-function redactBody(raw, mimeType) {
-  if (typeof raw !== 'string' || !raw) return raw;
-  const type = String(mimeType || '').toLowerCase();
-  const trimmed = raw.trimStart();
-  const looksJson = type.includes('json') || trimmed.startsWith('{') || trimmed.startsWith('[');
-  if (looksJson && raw.length <= MAX_PARSE_LENGTH) {
-    try {
-      return JSON.stringify(redactValue(JSON.parse(raw)));
-    } catch {
-      // 非法 JSON 时退回文本脱敏。
-    }
-  }
-  if (type.includes('x-www-form-urlencoded') || /^[^=&\s]+=[^&]*(?:&[^=&\s]+=[^&]*)+$/.test(trimmed.slice(0, 512))) {
-    return redactParamString(raw);
-  }
-  return redactText(raw);
-}
-
-function redactUrl(raw) {
-  const value = String(raw ?? '');
-  if (!value) return value;
-  try {
-    const url = new URL(value);
-    let changed = false;
-    if (url.username || url.password) {
-      url.username = '';
-      url.password = '';
-      changed = true;
-    }
-    if (url.search) {
-      const query = url.search.slice(1);
-      const next = redactParamString(query);
-      if (next !== query) {
-        url.search = '?' + next;
-        changed = true;
-      }
-    }
-    return changed ? url.href : value;
-  } catch {
-    return redactText(value);
-  }
-}
-
-function redactHeaders(headers) {
-  const out = {};
-  if (!headers || typeof headers !== 'object') return out;
-  for (const [key, value] of Object.entries(headers)) {
-    out[key] = SENSITIVE_HEADER.test(key) ? REDACTED : String(value).slice(0, 400);
-  }
-  return out;
-}
 
 function headerValue(headers, name) {
   if (!headers || typeof headers !== 'object') return '';
