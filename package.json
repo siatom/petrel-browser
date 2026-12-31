@@ -8,7 +8,7 @@
     "dev": "node scripts/dev.mjs",
     "dev:renderer": "vite",
     "typecheck": "vue-tsc --noEmit",
-    "test": "node tests/default-browser.test.cjs && node tests/performance-settings.test.cjs && node tests/security-settings.test.cjs && node tests/tab-sleep.test.cjs && node tests/popup-window.test.cjs && node tests/i18n.test.cjs",
+    "test": "node scripts/run-tests.mjs",
     "test:login-autofill": "electron tests/login-autofill.test.cjs",
     "test:default-browser": "node tests/default-browser.test.cjs",
     "build": "vite build",
