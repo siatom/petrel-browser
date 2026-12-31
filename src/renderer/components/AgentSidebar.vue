@@ -107,6 +107,18 @@ const suggestions = computed(() => [
 
 // 按消息 id 缓存 Markdown 渲染结果，流式输出时只重新渲染变化的那条消息。
 const mdCache = new Map<string, { content: string; html: string }>();
+// P3 / PF6：流式增量按 id 直接定位当前消息节点（O(1)），不再对整份消息列表做 O(n) find；
+// 收到整份新状态（session.value 被替换）时按需重建索引，保持索引与列表一致。
+let messageIndex = new Map<string, AgentMessage>();
+let indexedSession: AgentState | null = null;
+function ensureMessageIndex(): Map<string, AgentMessage> {
+  const current = session.value;
+  if (indexedSession !== current) {
+    indexedSession = current;
+    messageIndex = new Map(current.messages.map(item => [item.id, item]));
+  }
+  return messageIndex;
+}
 function renderMessage(message: AgentMessage): string {
   const cached = mdCache.get(message.id);
   if (cached && cached.content === message.content) return cached.html;
@@ -519,10 +531,13 @@ onMounted(() => {
   });
   unsubscribeDelta = bridge.onAgentDelta(({ messageId, delta }) => {
     if (!delta) return;
-    let target = session.value.messages.find(item => item.id === messageId);
+    // P3 / PF6：80ms 合批的流式增量只更新目标消息节点（O(1) 定位），不触发整列表查找/整页重建。
+    const index = ensureMessageIndex();
+    let target = index.get(messageId);
     if (!target) {
       target = { id: messageId, role: 'assistant', content: '', createdAt: Date.now(), toolCalls: [] };
       session.value.messages.push(target);
+      index.set(messageId, target);
     }
     target.content += delta;
     if (!session.value.streaming) session.value.streaming = true;

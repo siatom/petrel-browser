@@ -215,7 +215,17 @@ function stringifyValue(value) {
   return safeStringify(value);
 }
 
-// 任意值 → token（对象/数组整次序列化后单遍扫描）。
+// PF5 估算结果复用：对象 / 工具 schema 的 token 估算按对象身份缓存（WeakMap，不阻止 GC、无定时器）。
+// 同一配置下重复请求（工具路由每次从同一 TOOLS 表选取同一 schema 对象）不再重复 JSON.stringify 大对象；
+// 估算配置（校准系数/比例）变化时缓存自动失效并重算。仅缓存对象，字符串/标量直接单遍扫描。
+const objectTokenMemo = new WeakMap();
+const tokenMemoStats = { hits: 0, misses: 0 };
+
+function cfgSignature(cfg) {
+  return cfg.cjkPerToken + '/' + cfg.latinCharsPerToken + '/' + cfg.otherCharsPerToken + '/' + cfg.calibration;
+}
+
+// 任意值 → token（对象/数组整次序列化后单遍扫描；对象结果按身份+估算配置复用）。
 function valueTokens(value, cfg) {
   if (value === undefined) return ATOM_TOKENS.undefined;
   if (value === null) return ATOM_TOKENS.null;
@@ -225,13 +235,26 @@ function valueTokens(value, cfg) {
   if (type === 'number') return ATOM_TOKENS.number;
   if (type === 'bigint') return stringTokens(String(value), cfg);
   if (type === 'object') {
+    const sig = cfgSignature(cfg);
+    const cached = objectTokenMemo.get(value);
+    if (cached && cached.sig === sig) {
+      tokenMemoStats.hits += 1;
+      return cached.tokens;
+    }
+    tokenMemoStats.misses += 1;
     let text;
     try {
       text = JSON.stringify(value);
     } catch {
       text = undefined;
     }
-    return stringTokens(typeof text === 'string' ? text : safeStringify(value), cfg);
+    const tokens = stringTokens(typeof text === 'string' ? text : safeStringify(value), cfg);
+    try {
+      objectTokenMemo.set(value, { sig, tokens });
+    } catch {
+      // 不可作为 WeakMap 键（极端宿主环境）时退化为不缓存，不影响估算结果。
+    }
+    return tokens;
   }
   // function / symbol 在 JSON 语义下被省略，按 0 计。
   return 0;
@@ -1079,4 +1102,11 @@ module.exports = {
   createTaskBudget,
   normalizeBudgetConfig,
   createUsageCalibrator,
+  tokenMemoStats() {
+    return { hits: tokenMemoStats.hits, misses: tokenMemoStats.misses };
+  },
+  resetTokenMemoStats() {
+    tokenMemoStats.hits = 0;
+    tokenMemoStats.misses = 0;
+  },
 };

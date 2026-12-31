@@ -75,9 +75,10 @@ function testMetadata() {
   assert.deepStrictEqual(meta.reads, ['page:screenshot']);
   // R1 只读工具：只读运行模式可用（真正能否外发仍由 L2 外发闸门决定）。
   assert.ok(READONLY_TOOL_NAMES.includes('capture_screenshot'));
-  // agent.js TOOLS 必须同步包含该工具定义与 runTool 分支。
+  // agent-tools.js（P3 按需加载的工具表）必须同步包含该工具定义，agent.js 必须保留 runTool 分支。
+  const toolsSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'agent-tools.js'), 'utf8');
+  assert.ok(/name: 'capture_screenshot'/.test(toolsSource), 'agent-tools.js TOOLS 缺少 capture_screenshot');
   const agentSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'agent.js'), 'utf8');
-  assert.ok(/name: 'capture_screenshot'/.test(agentSource), 'agent.js TOOLS 缺少 capture_screenshot');
   assert.ok(/case 'capture_screenshot':/.test(agentSource), 'agent.js runTool 缺少 capture_screenshot 分支');
   // i18n 文案
   assert.ok(t('agent.tool.capture_screenshot'));

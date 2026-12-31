@@ -14,10 +14,8 @@ const { clearBrowsingData } = require('./browsing-data');
 const { openHistory } = require('./history');
 const { HISTORY_RANGE_MINUTES, parseAgentTime, historyRangeFilter } = require('./history-range');
 const { openTranslation } = require('./translation');
-const { openAI } = require('./ai');
-const { createAgent } = require('./agent');
-const { handleAgentPolicyAction, isPolicyAction } = require('./agent-policy-actions');
-const { snapshotCache } = require('./page-snapshot');
+// P3 / PF7 启动路径懒加载：agent.js / ai.js / 策略动作 / 页面快照模块体积较大或会连带加载其它模块，
+// 不在模块顶层 require；只在真正打开侧栏、发消息或读取快照缓存时按需 require（见 ensureAgent / openAI 调用点）。
 const { menuItem, menuIconDataUrl } = require('./menu-icons');
 const { createPageControls } = require('./page-controls');
 const { createAddressSuggestions } = require('./address-suggestions');
@@ -182,6 +180,8 @@ let translationStatus = 'loading';
 let translationError = '';
 const translationRequests = new Map();
 let publishTimer;
+let agentStateTimer;
+let pendingAgentState = null;
 let adblockPublishTimer;
 let lastPublishedBookmarks;
 let lastPublishedTopSites;
@@ -598,6 +598,32 @@ function schedulePublish() {
     publishTimer = undefined;
     publish();
   }, 16);
+}
+
+// P3 / PF6：Agent 状态快照合并推送（30ms 尾随防抖 + 定时器 unref）。
+// 工具结果连发、流式收尾、状态连续变更时只把最新一份 snapshot 发给渲染进程，
+// 避免短时间内多次 IPC 与整棵会话状态替换；最终状态最迟 30ms 内必达，侧栏/关闭/退出前可 flushAgentState() 立即送达。
+function queueAgentState(state) {
+  pendingAgentState = state;
+  if (agentStateTimer) return;
+  agentStateTimer = setTimeout(() => {
+    agentStateTimer = undefined;
+    const next = pendingAgentState;
+    pendingAgentState = null;
+    if (next) send('agent:state', next);
+  }, 30);
+  agentStateTimer.unref?.();
+}
+
+function flushAgentState() {
+  if (agentStateTimer) {
+    clearTimeout(agentStateTimer);
+    agentStateTimer = undefined;
+  }
+  if (!pendingAgentState) return;
+  const next = pendingAgentState;
+  pendingAgentState = null;
+  send('agent:state', next);
 }
 
 function shallowEqual(left, right) {
@@ -2241,7 +2267,12 @@ function toggleAgent(open = !agentOpen) {
   publish();
   const tab = tabs.get(active);
   if (agentOpen) {
-    if (agent) send('agent:state', agent.snapshot());
+    // P2 / PF1：侧栏打开时才按需加载并创建 Agent 实例（启动路径不再加载 agent.js 与创建实例）。
+    const instance = ensureAgent();
+    if (instance) {
+      flushAgentState();
+      send('agent:state', instance.snapshot());
+    }
     window.webContents.focus();
   } else if (!panel && tab && !tab.home && !tab.error && tab.view) {
     tab.view.webContents.focus();
@@ -2260,7 +2291,7 @@ const agentBrowser = {
     let snapshot = null;
     if (!incognito && page && !page.isDestroyed()) {
       try {
-        snapshot = snapshotCache.get(page.id) || null;
+        snapshot = require('./page-snapshot').snapshotCache.get(page.id) || null;
       } catch {
         snapshot = null;
       }
@@ -2662,33 +2693,60 @@ const agentBrowser = {
   },
 };
 
+// P3 / PF7：agent 实例按需创建（启动路径只注册 IPC 与轻量状态）。
+// 首次打开侧栏（toggleAgent）、查询状态（state）、发消息或策略/审计动作时才 require('./agent') 并实例化；
+// 存储初始化、策略/设置文件读取、审计存储与事件订阅都随之延后到真正使用时。
+function ensureAgent() {
+  if (agent) return agent;
+  const { createAgent } = require('./agent');
+  agent = createAgent({
+    getAI: () => ai,
+    browser: agentBrowser,
+    selectionFile: path.join(app.getPath('userData'), 'agent-model.json'),
+    settingsFile: path.join(app.getPath('userData'), 'agent-settings.json'),
+    policyFile: path.join(app.getPath('userData'), 'agent-policy.json'),
+    runtimeMode: 'standard',
+    dataDir: path.join(app.getPath('userData'), 'agent'),
+    // S9 审计日志落盘 + safeStorage 加密（不可用时明文 JSON）。
+    auditFile: path.join(app.getPath('userData'), 'agent-audit.json'),
+    auditEncryption: createAuditEncryption(),
+    onChange: state => queueAgentState(state),
+    onDelta: delta => send('agent:delta', delta),
+  });
+  return agent;
+}
+
 async function manageAgent(event, action, value) {
   if (!trustShell(event)) return { error: t('common.error.notAllowed') };
-  if (!agent) return { error: t('agent.error.notReady') };
-  if (action === 'state') return { state: agent.snapshot() };
-  if (action === 'send') return agent.send(value);
-  if (action === 'cancel') return agent.cancel();
-  if (action === 'confirm-tool') return agent.confirmTool(value);
-  if (action === 'reset') return agent.reset();
-  if (action === 'select-model') return agent.selectModel(value);
-  if (action === 'set-max-steps') return agent.setMaxSteps(value);
-  if (action === 'set-context-window') return agent.setContextWindow(value);
-  if (action === 'open-chat') return agent.openChat(value);
-  if (action === 'delete-chat') return agent.deleteChat(value);
-  if (action === 'rename-chat') return agent.renameChat(value);
-  if (action === 'save-skill') return agent.saveSkill(value);
-  if (action === 'delete-skill') return agent.deleteSkill(value);
+  const instance = ensureAgent();
+  if (!instance) return { error: t('agent.error.notReady') };
+  if (action === 'state') return { state: instance.snapshot() };
+  if (action === 'send') return instance.send(value);
+  if (action === 'cancel') return instance.cancel();
+  if (action === 'confirm-tool') return instance.confirmTool(value);
+  if (action === 'reset') return instance.reset();
+  if (action === 'select-model') return instance.selectModel(value);
+  if (action === 'set-max-steps') return instance.setMaxSteps(value);
+  if (action === 'set-context-window') return instance.setContextWindow(value);
+  if (action === 'open-chat') return instance.openChat(value);
+  if (action === 'delete-chat') return instance.deleteChat(value);
+  if (action === 'rename-chat') return instance.renameChat(value);
+  if (action === 'save-skill') return instance.saveSkill(value);
+  if (action === 'delete-skill') return instance.deleteSkill(value);
   // S9/S13 审计与权限中心（供设置页/测试使用）；策略读写校验与回灌见 agent-policy-actions.js。
-  if (isPolicyAction(action)) {
-    return handleAgentPolicyAction(agent, action, value, {
-      policyFile: path.join(app.getPath('userData'), 'agent-policy.json'),
-    });
+  {
+    const { handleAgentPolicyAction, isPolicyAction } = require('./agent-policy-actions');
+    if (isPolicyAction(action)) {
+      return handleAgentPolicyAction(instance, action, value, {
+        policyFile: path.join(app.getPath('userData'), 'agent-policy.json'),
+      });
+    }
   }
   if (action === 'audit-query') {
     if (value !== undefined && value !== null && (typeof value !== 'object' || Array.isArray(value))) {
       return { error: t('agent.error.invalidAction') };
     }
-    return { audit: agent.auditQuery(value ?? {}) };
+    return { audit: instance.auditQuery(value ?? {}) };
   }
   if (action === 'audit-export') {
     const input = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -2697,10 +2755,10 @@ async function manageAgent(event, action, value) {
     if (input.filter !== undefined && input.filter !== null && (typeof input.filter !== 'object' || Array.isArray(input.filter))) {
       return { error: t('agent.error.invalidAction') };
     }
-    return { audit: agent.auditExport(format, input.filter ?? {}) };
+    return { audit: instance.auditExport(format, input.filter ?? {}) };
   }
-  if (action === 'audit-clear') return { audit: agent.auditClear(), stats: agent.auditStats() };
-  if (action === 'audit-stats') return { audit: agent.auditStats() };
+  if (action === 'audit-clear') return { audit: instance.auditClear(), stats: instance.auditStats() };
+  if (action === 'audit-stats') return { audit: instance.auditStats() };
   return { error: t('agent.error.invalidAction') };
 }
 
@@ -3758,20 +3816,7 @@ app.whenReady().then(() => {
   });
   aboutUpdater = createUpdater({ onChange: () => publish(), aria2Command });
   aboutUpdater.start();
-  agent = createAgent({
-    getAI: () => ai,
-    browser: agentBrowser,
-    selectionFile: path.join(app.getPath('userData'), 'agent-model.json'),
-    settingsFile: path.join(app.getPath('userData'), 'agent-settings.json'),
-    policyFile: path.join(app.getPath('userData'), 'agent-policy.json'),
-    runtimeMode: 'standard',
-    dataDir: path.join(app.getPath('userData'), 'agent'),
-    // S9 审计日志落盘 + safeStorage 加密（不可用时明文 JSON）。
-    auditFile: path.join(app.getPath('userData'), 'agent-audit.json'),
-    auditEncryption: createAuditEncryption(),
-    onChange: state => send('agent:state', state),
-    onDelta: delta => send('agent:delta', delta),
-  });
+  // P3 / PF7：Agent 实例改为按需创建（见 ensureAgent）；启动路径不再 require('./agent') 或创建实例。
   siteControls = createSiteControls({
     owner: window,
     rendererUrl: popupRendererUrl('site-controls.html'),
@@ -3902,7 +3947,7 @@ app.whenReady().then(() => {
   if (devServer) window.loadURL(devServer).catch(() => {});
   else window.loadFile(path.join(__dirname, '../..', 'dist', 'renderer', 'index.html'));
   setImmediate(() => {
-    openAI(path.join(app.getPath('userData'), 'ai.bin'), path.join(app.getPath('userData'), 'translation.bin')).then(async service => {
+    require('./ai').openAI(path.join(app.getPath('userData'), 'ai.bin'), path.join(app.getPath('userData'), 'translation.bin')).then(async service => {
       ai = service;
       return openTranslation(path.join(app.getPath('userData'), 'translation.bin'), service);
     }).then(store => {
