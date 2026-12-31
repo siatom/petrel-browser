@@ -16,7 +16,7 @@ const { promptPrefixHash } = require('./agent-prompt');
 
 const DEFAULT_MAX_TOOLS = TOKEN_BUDGET.toolRouting.maxTools; // 15
 const MIN_MAX_TOOLS = 5;
-const MAX_MAX_TOOLS = TOOL_NAMES.length; // 36
+const MAX_MAX_TOOLS = TOOL_NAMES.length; // 38
 
 // 固定核心工具：无论用户说什么都会下发（仅当 available 包含时；get_tool_output 由 C2 artifact 工具提供，暂不在 TOOL_NAMES 时自动跳过）。
 const CORE_TOOLS = Object.freeze([
@@ -43,7 +43,12 @@ const INTENT_GROUPS = Object.freeze({
   network: Object.freeze(['请求', '接口', '抓包', 'network', 'response', 'fetch', 'api']),
   skills: Object.freeze(['技能', 'skill']),
   page: Object.freeze(['点击', '输入', '填', '脚本', '滚动', '登录', 'click', 'type', 'input', 'script', 'scroll', 'login']),
-  read: Object.freeze(['读取页面', '正文', '内容', 'page content']),
+  // read 组：A5 起包含 capture_screenshot（截图属只读页面工具），故把“截图/视觉/布局”类意图也归入 read。
+  // 说明：read 组里 get_browser_state 与 get_tool_output 本就是核心工具，增加这些关键词实际只会多召回 capture_screenshot。
+  read: Object.freeze([
+    '读取页面', '正文', '内容', 'page content',
+    '截图', '图片', '布局', '样式', '图表', '视觉', 'screenshot', 'layout', 'visual', 'chart',
+  ]),
 });
 
 const INTENT_GROUP_ORDER = Object.freeze(Object.keys(INTENT_GROUPS));

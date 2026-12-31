@@ -1162,5 +1162,12 @@
   "agent.error.toolNotAvailable": "This tool is not enabled for the current request. Adjust your actions using the available tools.",
   "agent.error.taskBudgetExceeded": "This task exceeded its input token budget ({used}/{max}); the run was stopped.",
   "agent.tool.get_tool_output": "Read tool output",
-  "agent.tool.egress": "Egress confirmation"
+  "agent.tool.egress": "Egress confirmation",
+  "agent.tool.capture_screenshot": "Capture screenshot",
+  "agent.screenshot.note": "Screenshot captured: the image will be attached as an image content block to the next message. For privacy, it is only sent if you explicitly choose to send the raw version in the egress confirmation; otherwise only the text metadata is sent.",
+  "agent.screenshot.degraded": "The current model does not support image input, so the screenshot was degraded to a text description of the page (no image was captured).",
+  "agent.screenshot.degradedNote": "Use read_page to get the page text and interactive elements and continue from there.",
+  "agent.error.screenshotUnavailable": "Screenshots are not available in the current environment.",
+  "agent.error.screenshotFailed": "Screenshot failed",
+  "agent.error.screenshotTooLarge": "The screenshot exceeds the size limit and was not sent."
 }

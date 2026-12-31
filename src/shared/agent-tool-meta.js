@@ -266,6 +266,19 @@ const TOOL_META = Object.freeze({
     confirmTemplate: null, outputProfile: { tier: 'large', typicalChars: 4000, maxChars: 12000 },
     duration: 'fast',
   }),
+
+  // ---- 视觉能力（A5） ----
+  // 截图本身是只读页面动作，但产物是包含页面全部可见信息的图像（L2 敏感）：
+  // - risk R1：不改变页面与本地状态；严格模式由 R1 默认收紧为动作确认，标准模式自动放行；
+  // - dataLevel L2：图像外发必须经 S11 外发闸门确认，只有用户显式选择“原样发送”才附图像，
+  //   其余情况（拒绝/仅脱敏/无痕/严格模式）一律降级为不含图像的文本；
+  // - persistable false：截图不做“本会话该站点不再询问”的自动放行记忆。
+  capture_screenshot: Object.freeze({
+    name: 'capture_screenshot', group: 'read', risk: 'R1', dataLevel: 'L2',
+    reads: ['page:screenshot'], sideEffects: 'read', alwaysConfirm: false, persistable: false,
+    confirmTemplate: null, outputProfile: { tier: 'small', typicalChars: 400, maxChars: 1200 },
+    duration: 'fast',
+  }),
 });
 
 const TOOL_NAMES = Object.freeze(Object.keys(TOOL_META));

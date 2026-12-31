@@ -8,6 +8,109 @@ const localHosts = ['localhost', '127.0.0.1', '[::1]'];
 const maxProviders = 64;
 const maxModels = 100;
 
+// ---------------------------------------------------------------------------
+// A5 视觉能力：模型能力判定 + 多模态内容块映射
+// ---------------------------------------------------------------------------
+
+// Ollama 本地模型需按模型名识别视觉能力（仅 llava/vision 等带视觉编码器的模型可接收图像）。
+const OLLAMA_VISION_PATTERN = /llava|bakllava|vision|minicpm-v|moondream|gemma3|cogvlm|internvl|qwen[\w.-]*vl|llama[\w.-]*vision/i;
+// 语义明确的图像 MIME；缺失/非法时按 PNG 处理。
+const IMAGE_MIME_PATTERN = /^image\/[\w.+-]+$/;
+const DEFAULT_IMAGE_MIME = 'image/png';
+
+/**
+ * 判断当前协议/模型是否支持图像输入（纯函数）。
+ * - openai 兼容 / anthropic / gemini：默认支持（协议本身有无图像内容块的能力）；
+ * - ollama：仅模型名命中视觉标记（llava、vision、minicpm-v、qwen-vl 等）时支持；
+ * - 未知/缺失协议：不支持（返回 false，由调用方降级为文本）。
+ * @param {string} protocol
+ * @param {string} [model]
+ * @param {boolean} [override] 显式覆盖（设置项或调用方已知能力时使用）
+ * @returns {boolean}
+ */
+function supportsVision(protocol, model, override) {
+  if (typeof override === 'boolean') return override;
+  const name = String(protocol ?? '').trim().toLowerCase();
+  if (name === 'openai' || name === 'anthropic' || name === 'gemini') return true;
+  if (name === 'ollama') return OLLAMA_VISION_PATTERN.test(String(model ?? ''));
+  return false;
+}
+
+function parseImageDataUrl(value) {
+  if (typeof value !== 'string') return null;
+  const match = /^data:(image\/[\w.+-]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(value.trim());
+  if (!match) return null;
+  const data = match[2].replace(/\s+/g, '');
+  return data ? { mimeType: match[1], data } : null;
+}
+
+/**
+ * 归一化消息 content 为内容块数组（provider-neutral）：
+ * - 纯字符串 → [{ type:'text', text }]；
+ * - 数组：保留文本块，图像块支持 { type:'image', mimeType, data } 与 { type:'image_url', url:'data:image/...;base64,...' }；
+ *   其它未知块忽略（不把非法结构送进协议请求体）。
+ */
+function toContentBlocks(content) {
+  if (typeof content === 'string') return content ? [{ type: 'text', text: content }] : [];
+  if (!Array.isArray(content)) return [];
+  const blocks = [];
+  for (const block of content) {
+    if (!block || typeof block !== 'object') continue;
+    if (block.type === 'text' && typeof block.text === 'string') {
+      blocks.push({ type: 'text', text: block.text });
+    } else if (block.type === 'image') {
+      const data = typeof block.data === 'string' ? block.data.replace(/\s+/g, '') : '';
+      if (!data) continue;
+      const mimeType = typeof block.mimeType === 'string' && IMAGE_MIME_PATTERN.test(block.mimeType) ? block.mimeType : DEFAULT_IMAGE_MIME;
+      blocks.push({ type: 'image', mimeType, data });
+    } else if (block.type === 'image_url') {
+      const url = typeof block.url === 'string' ? block.url : (typeof block.image_url?.url === 'string' ? block.image_url.url : '');
+      const parsed = parseImageDataUrl(url);
+      if (parsed) blocks.push({ type: 'image', mimeType: parsed.mimeType, data: parsed.data });
+    }
+  }
+  return blocks;
+}
+
+function hasImageContent(content) {
+  return Array.isArray(content) && toContentBlocks(content).some(block => block.type === 'image');
+}
+
+// OpenAI 兼容：content 为数组时映射为 text / image_url(data URL) 内容块；纯文本消息保持字符串形状不变。
+function openaiUserContent(content) {
+  if (!Array.isArray(content)) return String(content ?? '');
+  return toContentBlocks(content).map(block => (block.type === 'image'
+    ? { type: 'image_url', image_url: { url: 'data:' + block.mimeType + ';base64,' + block.data } }
+    : { type: 'text', text: block.text }));
+}
+
+// Anthropic：content 为数组时映射为 text / image(base64 source) 内容块。
+function anthropicUserContent(content) {
+  if (!Array.isArray(content)) return [{ type: 'text', text: String(content ?? '') }];
+  return toContentBlocks(content).map(block => (block.type === 'image'
+    ? { type: 'image', source: { type: 'base64', media_type: block.mimeType, data: block.data } }
+    : { type: 'text', text: block.text }));
+}
+
+// Gemini：parts 数组，图像映射为 inlineData。
+function geminiUserParts(content) {
+  if (!Array.isArray(content)) return [{ text: String(content ?? '') }];
+  return toContentBlocks(content).map(block => (block.type === 'image'
+    ? { inlineData: { mimeType: block.mimeType, data: block.data } }
+    : { text: block.text }));
+}
+
+// Ollama：图像放在消息的 images 数组（纯 base64），文本仍为 content 字符串；无图像时与纯文本形状一致。
+function ollamaUserMessage(content) {
+  if (!Array.isArray(content)) return { role: 'user', content: String(content ?? '') };
+  const blocks = toContentBlocks(content);
+  const text = blocks.filter(block => block.type === 'text').map(block => block.text).join('\n');
+  const item = { role: 'user', content: text };
+  const images = blocks.filter(block => block.type === 'image').map(block => block.data);
+  if (images.length) item.images = images;
+  return item;
+}
+
 function normalizeLegacyAI(value) {
   const { provider, protocol, endpoint, key, model } = value ?? {};
   if (!presets.some(item => item.id === provider) || !protocols.includes(protocol) ||
@@ -508,7 +611,7 @@ async function chatAI(settings, request, signal, onDelta) {
         }
         list.push(item);
       } else {
-        list.push({ role: 'user', content: String(message.content ?? '') });
+        list.push({ role: 'user', content: openaiUserContent(message.content) });
       }
     }
     return list;
@@ -533,7 +636,7 @@ async function chatAI(settings, request, signal, onDelta) {
         for (const call of message.toolCalls ?? []) content.push({ type: 'tool_use', id: call.id, name: call.name, input: call.arguments ?? {} });
         if (content.length) list.push({ role: 'assistant', content });
       } else {
-        list.push({ role: 'user', content: [{ type: 'text', text: String(message.content ?? '') }] });
+        list.push({ role: 'user', content: anthropicUserContent(message.content) });
       }
     }
     for (const item of list) delete item.toolResults;
@@ -575,7 +678,7 @@ async function chatAI(settings, request, signal, onDelta) {
         for (const call of message.toolCalls ?? []) parts.push({ functionCall: { name: call.name, args: call.arguments ?? {} } });
         if (parts.length) contents.push({ role: 'model', parts });
       } else {
-        contents.push({ role: 'user', parts: [{ text: String(message.content ?? '') }] });
+        contents.push({ role: 'user', parts: geminiUserParts(message.content) });
       }
     }
     for (const item of contents) delete item.toolResult;
@@ -608,7 +711,7 @@ async function chatAI(settings, request, signal, onDelta) {
         }
         list.push(item);
       } else {
-        list.push({ role: 'user', content: String(message.content ?? '') });
+        list.push(ollamaUserMessage(message.content));
       }
     }
     body = { model, stream: streaming, messages: list, options: { num_predict: 4096 } };
@@ -831,4 +934,4 @@ async function openAI(file, legacyFile) {
   };
 }
 
-module.exports = { openAI, chatAI };
+module.exports = { openAI, chatAI, supportsVision };

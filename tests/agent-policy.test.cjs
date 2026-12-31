@@ -86,9 +86,9 @@ function assertEgressResultShape(result, level) {
 }
 
 function testMetadataIntegrity() {
-  // 37 个工具元数据完整（含 C2 get_tool_output），无“未分级”项。
-  assert.strictEqual(TOOL_NAMES.length, 37);
-  assert.strictEqual(Object.keys(TOOL_META).length, 37);
+  // 38 个工具元数据完整（含 C2 get_tool_output 与 A5 capture_screenshot），无“未分级”项。
+  assert.strictEqual(TOOL_NAMES.length, 38);
+  assert.strictEqual(Object.keys(TOOL_META).length, 38);
   const sideEffects = ['none', 'read', 'local-write', 'external', 'script', 'credential'];
   const durations = ['instant', 'fast', 'medium', 'slow', 'variable'];
   const tiers = ['tiny', 'small', 'medium', 'large'];
@@ -142,7 +142,7 @@ function testToolsSyncWithAgentJs() {
   assert.ok(start >= 0 && end > start, '未能定位 agent.js 的 TOOLS 定义');
   const block = agentSource.slice(start, end);
   const names = [...block.matchAll(/^    name: '([^']+)'/gm)].map(match => match[1]);
-  assert.strictEqual(names.length, 37, 'agent.js TOOLS 应有 37 个工具');
+  assert.strictEqual(names.length, 38, 'agent.js TOOLS 应有 38 个工具');
   assert.deepStrictEqual([...names].sort(), [...TOOL_NAMES].sort(), 'agent.js TOOLS 与元数据表必须一一对应');
   for (const name of names) {
     assert.ok(isKnownTool(name), name + ' 未登记元数据');

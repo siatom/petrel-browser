@@ -32,6 +32,8 @@ const RATIO_EPSILON = 1e-9;
 
 // 原子值参与估算时的小常量（避免对每个标量做字符串化）。
 const ATOM_TOKENS = Object.freeze({ undefined: 0, null: 1, boolean: 1, number: 2 });
+// A5 多模态：单个图像内容块的 token 估值（不读 base64 原文；约等于 1 张 1024px 图的常见消耗）。
+const IMAGE_BLOCK_TOKENS = 1024;
 
 // ---------------------------------------------------------------------------
 // 估算配置与单遍扫描
@@ -248,6 +250,9 @@ function contentTokens(content, cfg) {
       } else if (typeof part === 'object') {
         if (typeof part.text === 'string') total += stringTokens(part.text, cfg);
         else if (typeof part.content === 'string') total += stringTokens(part.content, cfg);
+        // A5 多模态：图像块按固定估值计入（不能按 base64 原文长度估，否则会把预算算爆）；
+        // 具体值取视觉模型单图常见消耗区间（约 1 张 1024px 图 ≈ 1k token）。
+        else if (part.type === 'image' || part.type === 'image_url') total += IMAGE_BLOCK_TOKENS;
         else total += valueTokens(part, cfg);
       } else {
         total += valueTokens(part, cfg);

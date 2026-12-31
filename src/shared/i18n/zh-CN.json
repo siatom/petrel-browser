@@ -1162,5 +1162,12 @@
   "agent.error.toolNotAvailable": "该工具在当前请求中未启用，请根据已有工具调整操作",
   "agent.error.taskBudgetExceeded": "本次任务输入 token 已超出预算（{used}/{max}），已停止运行",
   "agent.tool.get_tool_output": "读取工具输出",
-  "agent.tool.egress": "外发确认"
+  "agent.tool.egress": "外发确认",
+  "agent.tool.capture_screenshot": "截取页面截图",
+  "agent.screenshot.note": "截图已捕获：图像会作为图像内容块随下一条消息发送给视觉模型；出于隐私保护，只有你在外发确认中选择“原样发送”才会真正外发，否则只发送文字元信息。",
+  "agent.screenshot.degraded": "当前模型不支持图像输入，已降级为页面文字描述（未捕获截图）。",
+  "agent.screenshot.degradedNote": "请改用 read_page 获取页面正文与可交互元素继续分析。",
+  "agent.error.screenshotUnavailable": "当前环境不支持截图。",
+  "agent.error.screenshotFailed": "截图失败",
+  "agent.error.screenshotTooLarge": "截图体积超出上限，已拒绝发送。"
 }
