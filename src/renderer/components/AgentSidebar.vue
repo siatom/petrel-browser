@@ -14,6 +14,7 @@ const emptyState = (): AgentState => ({
   error: '',
   selection: null,
   models: [],
+  maxSteps: 20,
   page: null,
   conversations: [],
   currentId: null,

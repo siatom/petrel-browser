@@ -141,6 +141,7 @@ export interface AgentState {
   error: string;
   selection: { providerId: string; model: string } | null;
   models: AgentModelOption[];
+  maxSteps: number;
   page: AgentPageInfo | null;
   conversations: AgentConversation[];
   currentId: string | null;

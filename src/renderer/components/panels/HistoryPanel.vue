@@ -14,6 +14,19 @@ const cancelClearRef = ref<HTMLButtonElement>();
 const bulkDeleteRef = ref<HTMLButtonElement>();
 const deleteCancelRef = ref<HTMLButtonElement>();
 const query = ref('');
+type HistoryRange = 'all' | '15m' | '1h' | '24h' | '7d' | '4w' | 'custom';
+const rangeOptions = computed<{ value: HistoryRange; label: string }[]>(() => [
+  { value: 'all', label: t('history.range.all') },
+  { value: '15m', label: t('history.range.15m') },
+  { value: '1h', label: t('history.range.1h') },
+  { value: '24h', label: t('history.range.24h') },
+  { value: '7d', label: t('history.range.7d') },
+  { value: '4w', label: t('history.range.4w') },
+  { value: 'custom', label: t('history.range.custom') },
+]);
+const range = ref<HistoryRange>('all');
+const fromDate = ref('');
+const toDate = ref('');
 const rows = ref<HistoryRow[]>([]);
 const selected = ref<Set<number>>(new Set());
 const hasMore = ref(false);
@@ -70,7 +83,8 @@ const allIndeterminate = computed(() => selectedCount.value > 0 && !allChecked.v
 const selectionText = computed(() => selectedCount.value ? t('history.selectedCount', { count: selectedCount.value }) : t('history.noneSelected'));
 const emptyHidden = computed(() => rows.value.length > 0 || !showEmpty.value);
 const showEmpty = ref(false);
-const emptyText = computed(() => query.value.trim() ? t('history.emptyNoMatch') : t('history.empty'));
+const rangeActive = computed(() => range.value !== 'all' && !(range.value === 'custom' && !fromDate.value && !toDate.value));
+const emptyText = computed(() => query.value.trim() || rangeActive.value ? t('history.emptyNoMatch') : t('history.empty'));
 
 function clearSelection(): void {
   selected.value = new Set();
@@ -96,7 +110,12 @@ async function load(reset: boolean): Promise<void> {
     showEmpty.value = false;
   }
   loading.value = true;
-  const result = await bridge.manageHistory('list', { query: query.value, offset: offset.value });
+  const result = await bridge.manageHistory('list', {
+    query: query.value,
+    offset: offset.value,
+    range: range.value,
+    ...(range.value === 'custom' ? { from: fromDate.value, to: toDate.value } : {}),
+  });
   if (token !== request || !panelOpen.value) return;
   loading.value = false;
   if (result.error) {
@@ -106,6 +125,7 @@ async function load(reset: boolean): Promise<void> {
     showEmpty.value = false;
     return;
   }
+  statusMessage.value = '';
   const page = result.rows ?? [];
   rows.value = reset ? page : [...rows.value, ...page];
   pruneSelection();
@@ -151,6 +171,28 @@ watch(
 
 function onSearch(event: Event): void {
   query.value = (event.target as HTMLInputElement).value;
+  closeConfirms();
+  clearSelection();
+  void load(true);
+}
+
+function changeRange(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value as HistoryRange;
+  if (!rangeOptions.value.some(option => option.value === value)) return;
+  range.value = value;
+  if (value !== 'custom') {
+    fromDate.value = '';
+    toDate.value = '';
+  }
+  closeConfirms();
+  clearSelection();
+  void load(true);
+}
+
+function changeDate(event: Event, field: 'from' | 'to'): void {
+  const value = (event.target as HTMLInputElement).value;
+  if (field === 'from') fromDate.value = value;
+  else toDate.value = value;
   closeConfirms();
   clearSelection();
   void load(true);
@@ -269,6 +311,32 @@ function openRow(id: number): void {
         @input="onSearch"
       >
     </label>
+    <div class="history-range-bar">
+      <select id="history-range" class="history-range-select" :value="range" :aria-label="t('history.range.label')" :title="t('history.range.label')" @change="changeRange">
+        <option v-for="option in rangeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+      </select>
+      <div v-if="range === 'custom'" class="history-range-dates">
+        <input
+          id="history-date-from"
+          type="date"
+          :value="fromDate"
+          :max="toDate || undefined"
+          :aria-label="t('history.dateFrom')"
+          :title="t('history.dateFrom')"
+          @change="changeDate($event, 'from')"
+        >
+        <span aria-hidden="true">–</span>
+        <input
+          id="history-date-to"
+          type="date"
+          :value="toDate"
+          :min="fromDate || undefined"
+          :aria-label="t('history.dateTo')"
+          :title="t('history.dateTo')"
+          @change="changeDate($event, 'to')"
+        >
+      </div>
+    </div>
     <div id="history-selection" class="history-controls" :hidden="!rows.length">
       <label><input id="history-select-all" type="checkbox" :checked="allChecked" :indeterminate.prop="allIndeterminate" @change="onSelectAll">{{ t('history.selectAll') }}</label>
       <span id="history-selection-count" role="status">{{ selectionText }}</span>

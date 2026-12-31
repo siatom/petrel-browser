@@ -2,10 +2,10 @@ const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createAgentStore } = require('./agent-store');
+const { DEFAULT_MAX_STEPS, MIN_MAX_STEPS, MAX_MAX_STEPS, loadAgentSettings, parseMaxSteps, saveAgentSettings } = require('./agent-settings');
 const { createNetworkCapture } = require('./network-capture');
 const { t } = require('./i18n');
 
-const MAX_STEPS = 20;
 const MAX_OUTPUT = 14000;
 const MAX_MESSAGES = 200;
 const MAX_CONVERSATIONS = 50;
@@ -18,13 +18,14 @@ const SYSTEM_PROMPT = `你是 Petrel 浏览器（中文名：海燕）内置的 
 1. 只能通过提供的工具获取信息和执行操作，不要臆测工具结果，每次调用后等待结果再决定下一步。
 2. 用户的问题默认以当前页面为上下文。需要了解页面内容时，先调用 read_page 获取正文和可交互元素列表；元素带有 ref 编号，click_element 和 type_text 通过 ref 定位元素。
 3. 页面跳转、点击或输入后页面可能发生变化，再次操作前应重新调用 read_page 获取最新的 ref。
-4. 涉及浏览器设置（主题、语言、字体、广告拦截、缩放、书签栏、面板开关、标签页、书签增删改、历史记录等）时，使用对应的浏览器控制工具。
+4. 涉及浏览器设置（主题、语言、字体、广告拦截、缩放、书签栏、面板开关、标签页、书签与书签文件夹增删改移动、历史记录等）时，使用对应的浏览器控制工具。
 5. 如果当前没有打开网页，页面相关工具会返回错误，请如实告知用户。
 6. 工具返回错误时，根据错误信息调整参数重试，或向用户说明原因。
 7. 如果系统提示中给出了匹配当前页面的技能（Skill），优先按照技能中的步骤和注意事项操作；技能与当前页面不符时以实际页面为准。
 8. 用户要求记住某个网站的操作方法时，使用 save_skill 将其保存为技能。
 9. 需要查看页面调用后端接口的请求和返回时，先用 get_network_requests 列出请求，再用 get_response_body 按 id 读取响应体。网络监听只在 Agent 运行期间开启，只能看到开启之后的请求；列表为空或缺少目标请求时，先执行点击、输入、刷新等页面操作，再重新调用 get_network_requests。
-10. 使用与用户相同的语言回答，回答简洁清晰，操作完成后简要说明做了什么、结果如何。`;
+10. 清除历史记录属于不可恢复操作：用户未在当前指令中明确说明清除范围时，先用 clear_history 的 range/site/after/before 参数向用户确认范围；用户已明确说明范围时直接执行，调用后如实告知删除了哪个范围、多少条记录。
+11. 使用与用户相同的语言回答，回答简洁清晰，操作完成后简要说明做了什么、结果如何。`;
 
 const TOOLS = [
   {
@@ -168,10 +169,10 @@ const TOOLS = [
   },
   {
     name: 'list_bookmarks',
-    description: '列出或搜索书签。',
+    description: '列出或搜索书签，同时返回全部书签文件夹及其完整路径，便于定位要移动的书签或文件夹。书签会附带所在文件夹路径。',
     parameters: {
       type: 'object',
-      properties: { query: { type: 'string', description: '按标题或网址筛选的关键词' } },
+      properties: { query: { type: 'string', description: '按标题、网址或所在文件夹路径筛选的关键词' } },
       required: [],
     },
   },
@@ -184,6 +185,31 @@ const TOOLS = [
         url: { type: 'string', description: '要修改的书签当前网址，省略则使用当前页面' },
         title: { type: 'string', description: '新的书签标题' },
         new_url: { type: 'string', description: '新的书签网址（http 或 https）' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'create_bookmark_folder',
+    description: '新建书签文件夹，可指定父文件夹（省略或留空表示根目录）。同名文件夹已存在时直接返回已有文件夹。',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: '文件夹名称' },
+        parent: { type: 'string', description: '父文件夹 id、名称或完整路径（如 工作/前端），省略表示根目录' },
+      },
+      required: ['title'],
+    },
+  },
+  {
+    name: 'move_bookmark',
+    description: '移动书签或书签文件夹到指定文件夹（或根目录）。移动书签用 url 指定（省略则使用当前页面）；移动文件夹用 folder 指定其 id、名称或完整路径；url 与 folder 只能传一个。target 省略或传空字符串表示移到根目录。',
+    parameters: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: '要移动的书签网址，省略则使用当前页面（与 folder 二选一）' },
+        folder: { type: 'string', description: '要移动的书签文件夹 id、名称或完整路径（与 url 二选一）' },
+        target: { type: 'string', description: '目标文件夹 id、名称或完整路径；省略或空字符串表示根目录' },
       },
       required: [],
     },
@@ -211,6 +237,20 @@ const TOOLS = [
         limit: { type: 'integer', description: '返回条数，默认 10，最大 30' },
       },
       required: ['query'],
+    },
+  },
+  {
+    name: 'clear_history',
+    description: '清除浏览历史记录。可按时间范围（range 或 after/before 自定义区间）和网站（site）筛选，条件可叠加；不传任何筛选条件时清空全部历史记录。',
+    parameters: {
+      type: 'object',
+      properties: {
+        range: { type: 'string', enum: ['15m', '1h', '24h', '7d', '4w', 'all'], description: '时间范围：15m 最近 15 分钟，1h 最近 1 小时，24h 最近 24 小时，7d 最近 7 天，4w 最近 4 周，all 全部时间（默认）' },
+        after: { type: 'string', description: '可选，只清除该时间之后的记录，ISO 8601 时间，如 2025-01-01 或 2025-01-01T12:00:00+08:00；未带时区时按本地时间解析' },
+        before: { type: 'string', description: '可选，只清除该时间之前的记录，ISO 8601 时间' },
+        site: { type: 'string', description: '可选，只清除指定网站，如 example.com（含子域名）或完整网址 https://example.com/path（仅该来源）' },
+      },
+      required: [],
     },
   },
   {
@@ -556,13 +596,14 @@ function serializeConversation(item) {
   };
 }
 
-function createAgent({ getAI, browser, selectionFile, dataDir, onChange }) {
+function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onChange }) {
   const store = dataDir ? createAgentStore(dataDir) : null;
   const network = createNetworkCapture();
   let messages = [];
   let conversations = [];
   let currentId = '';
   let skills = [];
+  let maxSteps = settingsFile ? loadAgentSettings(settingsFile).maxSteps : DEFAULT_MAX_STEPS;
   let ready = !store;
   let running = false;
   let streaming = false;
@@ -762,6 +803,7 @@ function createAgent({ getAI, browser, selectionFile, dataDir, onChange }) {
       error,
       selection: selectedModel(),
       models: availableModels(),
+      maxSteps,
       page: browser.pageInfo ? browser.pageInfo() : null,
       conversations: conversations
         .filter(item => item.messages.length)
@@ -933,8 +975,11 @@ function createAgent({ getAI, browser, selectionFile, dataDir, onChange }) {
         case 'add_bookmark':
         case 'remove_bookmark':
         case 'update_bookmark':
+        case 'create_bookmark_folder':
+        case 'move_bookmark':
         case 'list_bookmarks':
         case 'search_history':
+        case 'clear_history':
           return json(await browser.control(name, args ?? {}));
         case 'list_skills':
           return json({
@@ -996,8 +1041,9 @@ function createAgent({ getAI, browser, selectionFile, dataDir, onChange }) {
   async function runLoop(service, model, id) {
     const controller = new AbortController();
     activeController = controller;
+    const limit = maxSteps;
     try {
-      for (let step = 0; step < MAX_STEPS; step++) {
+      for (let step = 0; step < limit; step++) {
         if (cancelled || id !== runId) break;
         await followPage();
         let streamTimer;
@@ -1215,6 +1261,25 @@ function createAgent({ getAI, browser, selectionFile, dataDir, onChange }) {
       if (!match) return { error: t('agent.error.invalidModel') };
       selection = { providerId: match.providerId, model: match.model };
       saveSelection();
+      emit();
+      return { state: snapshot() };
+    },
+    setMaxSteps(value) {
+      const steps = parseMaxSteps(value);
+      if (steps === null) {
+        return { error: t('agent.error.invalidMaxSteps', { min: MIN_MAX_STEPS, max: MAX_MAX_STEPS }) };
+      }
+      if (steps === maxSteps) return { state: snapshot() };
+      const previous = maxSteps;
+      maxSteps = steps;
+      if (settingsFile) {
+        try {
+          saveAgentSettings(settingsFile, { maxSteps });
+        } catch {
+          maxSteps = previous;
+          return { error: t('agent.error.saveSettingsFailed') };
+        }
+      }
       emit();
       return { state: snapshot() };
     },

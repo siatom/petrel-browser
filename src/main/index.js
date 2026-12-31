@@ -12,6 +12,7 @@ const { syncMissingBookmarkIcons } = require('./bookmark-icon-sync');
 const { checkBookmarkLinks, invalidBookmarkKeys } = require('./bookmark-links');
 const { clearBrowsingData } = require('./browsing-data');
 const { openHistory } = require('./history');
+const { HISTORY_RANGE_MINUTES, parseAgentTime, historyRangeFilter } = require('./history-range');
 const { openTranslation } = require('./translation');
 const { openAI } = require('./ai');
 const { createAgent } = require('./agent');
@@ -26,7 +27,7 @@ const { createFullscreenExit } = require('./fullscreen-exit');
 const { readerState, canReadPage } = require('./reader');
 const { defaultFontSettings, isDefaultFontSettings, normalizeFontSettings, loadFontSettings, saveFontSettings, fontWebPreferences, cdpFontSizes, cdpFontFamilies } = require('./font-settings');
 const { defaultDownloadSettings, normalizeDownloadSettings, loadDownloadSettings, saveDownloadSettings, isDirectory } = require('./download-settings');
-const { ancestors, updateBookmarks, mergeBookmarks, syncBookmarkIcons, bookmarkIconOrigins, associateBookmarkIcons } = require('./bookmarks');
+const { ancestors, updateBookmarks, mergeBookmarks, syncBookmarkIcons, bookmarkIconOrigins, associateBookmarkIcons, bookmarkFolderList, bookmarkFolderPath, resolveBookmarkFolder } = require('./bookmarks');
 const { bookmarkItems, openBookmarkPopup } = require('./bookmark-popup');
 const { httpUrl, address } = require('./address');
 const { sendDoubao } = require('./doubao');
@@ -758,9 +759,11 @@ function manageHistory(event, action, value) {
   if (!browsingHistory) return { error: t('history.error.unavailable') };
   try {
     if (action === 'list') {
-      const { query, offset } = value ?? {};
+      const { query, offset, range, from, to } = value ?? {};
       if (typeof query !== 'string' || !Number.isSafeInteger(offset) || offset < 0) return { error: t('history.error.invalidSearch') };
-      return browsingHistory.list(query.trim().slice(0, 512), offset);
+      const filter = historyRangeFilter(range, from, to);
+      if (filter.error) return { error: filter.error };
+      return browsingHistory.list(query.trim().slice(0, 512), offset, filter);
     }
     if (action === 'clear') browsingHistory.clear();
     else if (action === 'remove-many') {
@@ -1956,12 +1959,102 @@ const agentBrowser = {
       }
       case 'list_bookmarks': {
         const query = typeof input.query === 'string' ? input.query.trim().toLowerCase() : '';
-        const rows = bookmarks
-          .filter(item => item.url)
-          .filter(item => !query || item.title.toLowerCase().includes(query) || item.url.toLowerCase().includes(query))
-          .slice(0, 40)
-          .map(item => ({ title: item.title, url: item.url }));
-        return { total: bookmarks.filter(item => item.url).length, count: rows.length, bookmarks: rows };
+        const allFolders = bookmarkFolderList(bookmarks);
+        const pathById = new Map(allFolders.map(folder => [folder.id, folder.path]));
+        const pages = bookmarks.filter(item => item.url);
+        const rows = pages
+          .map(item => ({ item, path: pathById.get(item.parentId) ?? '' }))
+          .filter(({ item, path }) => !query
+            || item.title.toLowerCase().includes(query)
+            || item.url.toLowerCase().includes(query)
+            || path.toLowerCase().includes(query))
+          .slice(0, 60)
+          .map(({ item, path }) => ({ title: item.title, url: item.url, ...(path ? { folder: path } : {}) }));
+        return {
+          total: pages.length,
+          folderCount: allFolders.length,
+          folders: allFolders,
+          count: rows.length,
+          bookmarks: rows,
+        };
+      }
+      case 'create_bookmark_folder': {
+        const title = typeof input.title === 'string' ? input.title.trim().slice(0, 256) : '';
+        if (!title) return { error: t('bookmarks.error.invalidFolder') };
+        let parentId;
+        if (input.parent !== undefined && input.parent !== null && String(input.parent).trim() !== '') {
+          const resolved = resolveBookmarkFolder(bookmarks, String(input.parent));
+          if (resolved.error) return { error: resolved.error };
+          if (!resolved.folder) return { error: '父文件夹无效' };
+          parentId = resolved.folder.id;
+        }
+        const existing = bookmarks.find(item => item.id && item.parentId === parentId && item.title === title);
+        if (existing) {
+          return { ok: true, existed: true, folder: { id: existing.id, title: existing.title, path: bookmarkFolderPath(bookmarks, existing.id) } };
+        }
+        if (!bookmarkPath) return { error: t('bookmark.error.storageUnavailable') };
+        let next;
+        try {
+          next = updateBookmarks(bookmarks, 'bookmark-folder-add', { title, parentId }, httpUrl);
+        } catch (error) {
+          return { error: error.message };
+        }
+        saveBookmarks(next);
+        if (bookmarks !== next) return { error: bookmarkMessage || t('bookmark.error.saveFailed') };
+        const created = next[0];
+        return { ok: true, folder: { id: created.id, title: created.title, path: bookmarkFolderPath(bookmarks, created.id) } };
+      }
+      case 'move_bookmark': {
+        const hasFolder = typeof input.folder === 'string' && input.folder.trim() !== '';
+        const hasUrl = typeof input.url === 'string' && input.url.trim() !== '';
+        if (hasFolder && hasUrl) return { error: 'url 和 folder 只能传一个' };
+        let key;
+        let label;
+        if (hasFolder) {
+          const resolved = resolveBookmarkFolder(bookmarks, input.folder);
+          if (resolved.error) return { error: resolved.error };
+          if (!resolved.folder) return { error: 'folder 不能为空' };
+          key = resolved.folder.id;
+          label = { type: 'folder', title: resolved.folder.title, path: resolved.path };
+        } else {
+          const page = agentPage();
+          const url = hasUrl ? httpUrl(input.url.trim()) : page ? httpUrl(page.getURL()) : null;
+          if (!url) return { error: hasUrl ? '无效的网址（仅支持 http/https）' : '没有可移动的书签' };
+          const existing = bookmarks.find(item => item.url === url);
+          if (!existing) return { error: '未找到对应书签' };
+          key = existing.id ?? existing.url;
+          label = { type: 'bookmark', title: existing.title, url: existing.url };
+        }
+        let parentId;
+        if (input.target !== undefined && input.target !== null && String(input.target).trim() !== '') {
+          const resolved = resolveBookmarkFolder(bookmarks, String(input.target));
+          if (resolved.error) return { error: resolved.error };
+          if (!resolved.folder) return { error: 'target 不能为空' };
+          parentId = resolved.folder.id;
+        }
+        const current = bookmarks.find(item => (item.id ?? item.url) === key);
+        if (current && current.parentId === parentId) {
+          return {
+            ok: true, unchanged: true, type: label.type, title: label.title,
+            ...(label.url ? { url: label.url } : {}),
+            folder: label.type === 'folder' ? label.path : (parentId ? bookmarkFolderPath(bookmarks, parentId) : ''),
+          };
+        }
+        if (!bookmarkPath) return { error: t('bookmark.error.storageUnavailable') };
+        let next;
+        try {
+          next = updateBookmarks(bookmarks, 'bookmark-move', { keys: [key], parentId }, httpUrl);
+        } catch (error) {
+          return { error: error.message };
+        }
+        saveBookmarks(next);
+        if (bookmarks !== next) return { error: bookmarkMessage || t('bookmark.error.saveFailed') };
+        const folder = label.type === 'folder' ? bookmarkFolderPath(bookmarks, key) : (parentId ? bookmarkFolderPath(bookmarks, parentId) : '');
+        return {
+          ok: true, type: label.type, title: label.title,
+          ...(label.url ? { url: label.url } : {}),
+          folder,
+        };
       }
       case 'search_history': {
         if (!browsingHistory) return { error: '历史记录不可用' };
@@ -1970,6 +2063,51 @@ const agentBrowser = {
         const limit = Math.min(Math.max(Number(input.limit) || 10, 1), 30);
         const result = browsingHistory.list(query, 0);
         return { rows: (result.rows ?? []).slice(0, limit).map(row => ({ title: row.title, url: row.url, visitedAt: row.visitedAt })) };
+      }
+      case 'clear_history': {
+        if (!browsingHistory) return { error: '历史记录不可用' };
+        const range = input.range === undefined || input.range === null || input.range === '' ? 'all' : input.range;
+        if (typeof range !== 'string' || (range !== 'all' && !Object.prototype.hasOwnProperty.call(HISTORY_RANGE_MINUTES, range))) {
+          return { error: 'range 只能是 15m、1h、24h、7d、4w 或 all' };
+        }
+        const now = Date.now();
+        let since = range === 'all' ? 0 : now - HISTORY_RANGE_MINUTES[range] * 60000;
+        let until = 0;
+        if (input.after !== undefined && input.after !== null && input.after !== '') {
+          const value = parseAgentTime(input.after);
+          if (!Number.isFinite(value)) return { error: 'after 时间格式无效（需为 ISO 8601）' };
+          since = value;
+        }
+        if (input.before !== undefined && input.before !== null && input.before !== '') {
+          const value = parseAgentTime(input.before);
+          if (!Number.isFinite(value)) return { error: 'before 时间格式无效（需为 ISO 8601）' };
+          until = value;
+        }
+        if (until && since >= until) return { error: 'after 必须早于 before' };
+        const site = typeof input.site === 'string' ? input.site.trim() : '';
+        if (input.site !== undefined && input.site !== null && typeof input.site !== 'string') {
+          return { error: 'site 必须是字符串' };
+        }
+        let deleted = 0;
+        try {
+          deleted = browsingHistory.clearFiltered({ since, until, ...(site ? { site } : {}) });
+        } catch (error) {
+          return { error: error instanceof TypeError ? 'site 参数无效' : '无法清除历史记录' };
+        }
+        if (deleted > 0) {
+          historyMessage = '';
+          historyRevision++;
+          clearTopSitesCache();
+          publish();
+        }
+        return {
+          ok: true,
+          deleted,
+          range,
+          ...(since ? { since: new Date(since).toISOString() } : {}),
+          ...(until ? { before: new Date(until).toISOString() } : {}),
+          ...(site ? { site } : {}),
+        };
       }
       default:
         return { error: '未知控制动作: ' + name };
@@ -1985,6 +2123,7 @@ async function manageAgent(event, action, value) {
   if (action === 'cancel') return agent.cancel();
   if (action === 'reset') return agent.reset();
   if (action === 'select-model') return agent.selectModel(value);
+  if (action === 'set-max-steps') return agent.setMaxSteps(value);
   if (action === 'open-chat') return agent.openChat(value);
   if (action === 'delete-chat') return agent.deleteChat(value);
   if (action === 'rename-chat') return agent.renameChat(value);
@@ -2938,6 +3077,7 @@ app.whenReady().then(() => {
     getAI: () => ai,
     browser: agentBrowser,
     selectionFile: path.join(app.getPath('userData'), 'agent-model.json'),
+    settingsFile: path.join(app.getPath('userData'), 'agent-settings.json'),
     dataDir: path.join(app.getPath('userData'), 'agent'),
     onChange: state => send('agent:state', state),
   });

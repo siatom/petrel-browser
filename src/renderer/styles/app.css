@@ -351,6 +351,22 @@ kbd { border: 1px solid var(--kbd); padding: 2px 4px; border-radius: 4px; }
 .history-search:focus-within { border-color: var(--focus); background: var(--surface); box-shadow: 0 0 0 3px var(--history-accent-soft); }
 .history-search .search-icon { width: 17px; height: 17px; stroke-width: 1.8; }
 .history-search input { font-size: 14px; }
+.history-range-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.history-range-select,
+.history-range-dates input[type=date] {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: inherit;
+  font-size: 13px;
+}
+.history-range-select { cursor: pointer; }
+.history-range-select:focus-visible,
+.history-range-dates input[type=date]:focus-visible { outline: 2px solid var(--focus-strong); outline-offset: 1px; }
+.history-range-dates { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.history-range-dates input[type=date] { padding: 0 8px; font-variant-numeric: tabular-nums; }
 .history-controls { display: flex; align-items: center; gap: 8px; min-height: 34px; margin-bottom: 14px; color: var(--muted); font-size: 12.5px; }
 .history-controls > label { display: inline-flex; align-items: center; gap: 7px; padding: 4px 6px 4px 2px; border-radius: 6px; cursor: pointer; user-select: none; }
 .history-controls > label:hover { color: var(--text); }

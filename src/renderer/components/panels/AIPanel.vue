@@ -44,6 +44,8 @@ const busy = ref('');
 const ready = ref(false);
 const status = ref('');
 const statusKind = ref('');
+const stepsError = ref('');
+const stepsBusy = ref(false);
 const agent = ref<AgentState | null>(null);
 let originalEndpoint = '';
 let revision = 0;
@@ -105,6 +107,34 @@ async function changeAgentModel(event: Event): Promise<void> {
     if (result.state) agent.value = result.state;
   } catch {
     // 切换失败时保持原选择。
+  }
+}
+
+async function changeMaxSteps(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const restore = () => { input.value = String(agent.value?.maxSteps ?? 20); };
+  const value = Number(input.value);
+  if (stepsBusy.value) return;
+  stepsError.value = '';
+  if (!Number.isInteger(value)) {
+    stepsError.value = t('agent.error.invalidMaxSteps', { min: 1, max: 100 });
+    restore();
+    return;
+  }
+  stepsBusy.value = true;
+  try {
+    const result = await bridge.manageAgent('set-max-steps', value);
+    if (result.error) {
+      stepsError.value = result.error;
+      restore();
+      return;
+    }
+    if (result.state) agent.value = result.state;
+  } catch {
+    stepsError.value = t('common.actionFailed');
+    restore();
+  } finally {
+    stepsBusy.value = false;
   }
 }
 
@@ -242,6 +272,8 @@ watch(() => [state.panel, state.translationStatus] as const, async () => {
   keyVisible.value = false;
   status.value = '';
   statusKind.value = '';
+  stepsError.value = '';
+  stepsBusy.value = false;
   ready.value = false;
   busy.value = '';
   providersList.value = [];
@@ -560,6 +592,24 @@ onBeforeUnmount(() => {
             </button>
           </div>
         </div>
+        <div class="ai-agent-row">
+          <label for="ai-agent-max-steps">{{ t('aiPanel.agent.maxSteps') }}</label>
+          <input
+            id="ai-agent-max-steps"
+            class="ai-steps-input"
+            type="number"
+            min="1"
+            max="100"
+            step="1"
+            inputmode="numeric"
+            :value="agent?.maxSteps ?? 20"
+            :disabled="stepsBusy"
+            aria-describedby="ai-agent-max-steps-hint"
+            @change="changeMaxSteps"
+          >
+        </div>
+        <p id="ai-agent-max-steps-hint" class="ai-agent-steps-hint">{{ t('aiPanel.agent.maxStepsHint') }}</p>
+        <p v-if="stepsError" class="ai-agent-error" role="alert">{{ stepsError }}</p>
       </div>
       <div class="settings-card ai-features">
         <div><h2>{{ t('aiPanel.translation.title') }}</h2><p>{{ t('aiPanel.translation.description') }}</p></div>
@@ -612,6 +662,9 @@ onBeforeUnmount(() => {
 .ai-agent-row + .ai-agent-row { padding-top: 12px; border-top: 1px solid var(--line); }
 .ai-agent-row > label, .ai-agent-row > span { flex: none; font-size: 13px; font-weight: 500; }
 .ai-agent select { width: auto; min-width: 180px; max-width: 240px; height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--input); color: inherit; font: inherit; font-size: 13px; }
+.ai-steps-input { width: 88px; height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--input); color: inherit; font: inherit; font-size: 13px; text-align: right; }
+.ai-agent-steps-hint { margin: -4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
+.ai-agent-error { margin: 0; color: var(--danger); font-size: 12px; line-height: 1.7; }
 .ai-agent-hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; text-align: right; }
 .ai-position { display: flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--input); }
 .ai-position .icon { width: 28px; height: 28px; border-radius: 6px; }

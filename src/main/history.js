@@ -2,6 +2,37 @@ const { DatabaseSync } = require('node:sqlite');
 
 const recentSiteWindow = 30 * 24 * 60 * 60 * 1000;
 
+// 解析网站筛选条件：完整网址按 origin 前缀精确匹配；域名匹配自身及子域名（http/https）。
+// 返回 null 表示不按网站筛选，返回 undefined 表示参数无效。
+function normalizeSiteFilter(site) {
+  const raw = typeof site === 'string' ? site.trim() : '';
+  if (!raw) return null;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) {
+    let url;
+    try {
+      url = new URL(raw);
+    } catch {
+      return undefined;
+    }
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return undefined;
+    return { sql: 'instr(lower(url), ?) = 1', patterns: [url.origin.toLowerCase() + '/'] };
+  }
+  const hostInput = raw.split(/[/?#]/)[0].replace(/^\*\./, '');
+  let host;
+  try {
+    host = new URL('http://' + hostInput).hostname.toLowerCase();
+  } catch {
+    return undefined;
+  }
+  if (!host || /[%_\\]/.test(host)) return undefined;
+  const patterns = [];
+  for (const scheme of ['http://', 'https://']) {
+    const base = scheme + host;
+    patterns.push(base + '/%', base + ':%', scheme + '%.' + host + '/%', scheme + '%.' + host + ':%', base, scheme + '%.' + host);
+  }
+  return { sql: patterns.map(() => 'lower(url) LIKE ?').join(' OR '), patterns };
+}
+
 function openHistory(filename) {
   const database = new DatabaseSync(filename);
   database.exec(`
@@ -81,6 +112,7 @@ function openHistory(filename) {
     return '"' + query.replace(/"/g, '""') + '"';
   }
   const lookup = database.prepare('SELECT url FROM visits WHERE id = ?');
+  const rangedStatements = new Map();
   const remove = database.prepare('DELETE FROM visits WHERE id = ?');
   const clearRange = database.prepare('DELETE FROM visits WHERE visitedAt >= ? AND instr(url, ?) = 1');
   const clear = database.prepare('DELETE FROM visits');
@@ -202,19 +234,70 @@ function openHistory(filename) {
           };
         });
     },
-    list: (query, offset) => {
+    list: (query, offset, filter = {}) => {
       const size = 50;
-      let rows;
-      if (!query) {
-        rows = recent.all(size + 1, offset);
-      } else if (ftsSearch && [...query].length >= 3) {
-        try {
-          rows = ftsSearch.all(ftsPhrase(query), size + 1, offset);
-        } catch {
+      const since = Number.isFinite(filter.since) && filter.since > 0 ? filter.since : 0;
+      const until = Number.isFinite(filter.until) && filter.until > 0 ? filter.until : 0;
+      if (!since && !until) {
+        let rows;
+        if (!query) {
+          rows = recent.all(size + 1, offset);
+        } else if (ftsSearch && [...query].length >= 3) {
+          try {
+            rows = ftsSearch.all(ftsPhrase(query), size + 1, offset);
+          } catch {
+            rows = search.all(query, query, size + 1, offset);
+          }
+        } else {
           rows = search.all(query, query, size + 1, offset);
         }
+        return { rows: rows.slice(0, size), hasMore: rows.length > size };
+      }
+      // 带时间范围时按条件动态拼接 SQL，按 SQL 文本缓存预编译语句（固定片段 + 绑定参数）。
+      const build = useFts => {
+        const clauses = [];
+        const params = [];
+        if (query) {
+          if (useFts) {
+            clauses.push('id IN (SELECT rowid FROM visits_fts WHERE visits_fts MATCH ?)');
+            params.push(ftsPhrase(query));
+          } else {
+            clauses.push('(instr(lower(title), lower(?)) > 0 OR instr(lower(url), lower(?)) > 0)');
+            params.push(query, query);
+          }
+        }
+        if (since) {
+          clauses.push('visitedAt >= ?');
+          params.push(since);
+        }
+        if (until) {
+          clauses.push('visitedAt < ?');
+          params.push(until);
+        }
+        const sql = 'SELECT * FROM visits WHERE ' + clauses.join(' AND ') + ' ORDER BY visitedAt DESC, id DESC LIMIT ? OFFSET ?';
+        return { sql, params: [...params, size + 1, offset] };
+      };
+      const rangedStatement = sql => {
+        let statement = rangedStatements.get(sql);
+        if (!statement) {
+          if (rangedStatements.size >= 64) rangedStatements.clear();
+          statement = database.prepare(sql);
+          rangedStatements.set(sql, statement);
+        }
+        return statement;
+      };
+      let rows;
+      if (query && ftsSearch && [...query].length >= 3) {
+        try {
+          const built = build(true);
+          rows = rangedStatement(built.sql).all(...built.params);
+        } catch {
+          const built = build(false);
+          rows = rangedStatement(built.sql).all(...built.params);
+        }
       } else {
-        rows = search.all(query, query, size + 1, offset);
+        const built = build(false);
+        rows = rangedStatement(built.sql).all(...built.params);
       }
       return { rows: rows.slice(0, size), hasMore: rows.length > size };
     },
@@ -234,6 +317,33 @@ function openHistory(filename) {
       return removed;
     },
     clearRange: (origin, since) => clearRange.run(since, origin ? origin + '/' : ''),
+    // 按时间区间（since <= visitedAt < until）和可选网站筛选清除历史记录，返回删除条数。
+    clearFiltered(filter = {}) {
+      const since = Number.isFinite(filter.since) && filter.since > 0 ? filter.since : 0;
+      const until = Number.isFinite(filter.until) && filter.until > 0 ? filter.until : 0;
+      const clauses = [];
+      const params = [];
+      if (since) {
+        clauses.push('visitedAt >= ?');
+        params.push(since);
+      }
+      if (until) {
+        clauses.push('visitedAt < ?');
+        params.push(until);
+      }
+      if (filter.site !== undefined) {
+        const siteFilter = normalizeSiteFilter(filter.site);
+        if (siteFilter === undefined) throw new TypeError('invalid site');
+        if (siteFilter) {
+          clauses.push('(' + siteFilter.sql + ')');
+          params.push(...siteFilter.patterns);
+        }
+      }
+      const statement = clauses.length
+        ? database.prepare('DELETE FROM visits WHERE ' + clauses.join(' AND '))
+        : database.prepare('DELETE FROM visits');
+      return Number(statement.run(...params).changes || 0);
+    },
     clear: () => clear.run(),
     close: () => {
       flushTitles();

@@ -78,6 +78,59 @@ function updateBookmarks(items, action, payload, httpUrl) {
   return items;
 }
 
+function folderPathSegments(folders, parentId) {
+  const segments = [];
+  const seen = new Set();
+  let current = parentId ? folders.get(parentId) : null;
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id);
+    segments.unshift(current.title);
+    current = current.parentId ? folders.get(current.parentId) : null;
+  }
+  return segments;
+}
+
+function bookmarkFolderList(items) {
+  const folders = new Map(items.filter(item => item.id).map(item => [item.id, item]));
+  return [...folders.values()]
+    .map(folder => ({
+      id: folder.id,
+      title: folder.title,
+      path: folderPathSegments(folders, folder.id).join('/'),
+      ...(folder.parentId ? { parentId: folder.parentId } : {}),
+    }))
+    .sort((a, b) => a.path.localeCompare(b.path, 'zh-CN'));
+}
+
+function bookmarkFolderPath(items, folderId) {
+  if (!folderId) return '';
+  const folders = new Map(items.filter(item => item.id).map(item => [item.id, item]));
+  return folderPathSegments(folders, folderId).join('/');
+}
+
+function resolveBookmarkFolder(items, ref) {
+  const value = typeof ref === 'string' ? ref.trim() : '';
+  if (!value) return { root: true };
+  const folders = new Map(items.filter(item => item.id).map(item => [item.id, item]));
+  const byId = folders.get(value);
+  if (byId) return { folder: byId, path: folderPathSegments(folders, byId.id).join('/') };
+  const entries = bookmarkFolderList(items);
+  const pathQuery = value.split('/').map(part => part.trim()).filter(Boolean).join('/').toLowerCase();
+  let matches = pathQuery ? entries.filter(entry => entry.path.toLowerCase() === pathQuery) : [];
+  if (!matches.length) {
+    const lower = value.toLowerCase();
+    matches = entries.filter(entry => entry.title.toLowerCase() === lower);
+  }
+  if (matches.length === 1) {
+    return { folder: folders.get(matches[0].id), path: matches[0].path };
+  }
+  if (matches.length > 1) {
+    return { error: `存在多个同名文件夹，请使用文件夹 id 或完整路径：${matches.map(entry => entry.path).join('、')}` };
+  }
+  const available = entries.map(entry => entry.path).slice(0, 30);
+  return { error: `未找到文件夹「${value}」。可用文件夹：${available.length ? available.join('、') : '（无）'}` };
+}
+
 function mergeBookmarks(items, incoming) {
   const next = [...items];
   const remap = new Map();
@@ -169,4 +222,7 @@ function syncBookmarkIcons(items, history, dark) {
   return changed ? next : items;
 }
 
-module.exports = { ancestors, updateBookmarks, mergeBookmarks, syncBookmarkIcons, bookmarkIconOrigins, associateBookmarkIcons };
+module.exports = {
+  ancestors, updateBookmarks, mergeBookmarks, syncBookmarkIcons, bookmarkIconOrigins, associateBookmarkIcons,
+  bookmarkFolderList, bookmarkFolderPath, resolveBookmarkFolder,
+};
