@@ -1261,5 +1261,12 @@
   "agent.error.invalidTokenBudget": "Task token limit must be an integer between {min} and {max}",
   "agent.error.invalidDegradeThreshold": "Auto-degrade threshold must be {minMs}–{maxMs} ms and consecutive samples must be an integer between {minSamples} and {maxSamples}",
   "agent.error.invalidPolicyOrigin": "Invalid site address: only http/https sites are supported",
-"agent.compact.fallbackNotice": "The earlier {rounds} turns were omitted because conversation summarization is temporarily unavailable. Rely on the original user goal and the most recent turns below."
+"agent.compact.fallbackNotice": "The earlier {rounds} turns were omitted because conversation summarization is temporarily unavailable. Rely on the original user goal and the most recent turns below.",
+  "agent.tool.capture_screenshot": "Capture screenshot",
+  "agent.screenshot.note": "Screenshot captured: the image will be attached as an image content block to the next message. For privacy, it is only sent if you explicitly choose to send the raw version in the egress confirmation; otherwise only the text metadata is sent.",
+  "agent.screenshot.degraded": "The current model does not support image input, so the screenshot was degraded to a text description of the page (no image was captured).",
+  "agent.screenshot.degradedNote": "Use read_page to get the page text and interactive elements and continue from there.",
+  "agent.error.screenshotUnavailable": "Screenshots are not available in the current environment.",
+  "agent.error.screenshotFailed": "Screenshot failed",
+  "agent.error.screenshotTooLarge": "The screenshot exceeds the size limit and was not sent."
 }

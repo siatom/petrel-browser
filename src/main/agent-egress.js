@@ -70,8 +70,13 @@ const TOOL_L2_CATEGORY = Object.freeze({
   fill_saved_login: 'savedUsernames',
   run_page_script: 'storage',
   set_security: 'storage',
+  // 注意：capture_screenshot 不在此表内——它的工具结果文本只含尺寸/标题/网址等元信息，
+  // 真正的敏感载荷是随后的图像内容块（由 classifyL2 的 image 块分支计 screenshot，见 TOOL_RESULT_METADATA_ONLY）。
 });
 const TOOL_L2_FALLBACK = 'storage';
+// dataLevel=L2 但结果文本本身只是元信息的工具：不按 L2 计（避免同一张截图在下一次请求被重复确认）；
+// 其敏感图像内容由消息里的 image 内容块单独计 screenshot。
+const TOOL_RESULT_METADATA_ONLY = new Set(['capture_screenshot']);
 // dataLevel=L1 的页面工具：默认 L1，仅当结果中出现“带非空 value 的表单字段”时计 formValues。
 const PAGE_L1_TOOLS = Object.freeze(['read_page', 'click_element', 'type_text']);
 const PAGE_L1_TOOL_SET = new Set(PAGE_L1_TOOLS);
@@ -269,13 +274,18 @@ function redactStringL3Only(text, ctx) {
 }
 
 const BINARY_BLOCK_TYPES = new Set(['image', 'image_url']);
+// A5：图像/截图属 L2 敏感且无法逐字段脱敏——脱敏版本（默认发送的安全版本）一律不发送图像本体，
+// 只保留一段文字占位说明；只有“原样发送”版本（rawWithSecretsRedacted，仍需 allow-raw 显式选择）保留图像。
+const EGRESS_IMAGE_OMITTED_TEXT = '[图像已按脱敏策略省略：本次未向模型发送截图/图像内容，仅保留文字元信息（尺寸、页面标题与网址等）。]';
 
-/** 多模态 content 等任意结构：递归脱敏字符串叶子；image/image_url 块原样保留。 */
+/** 多模态 content 等任意结构：递归脱敏字符串叶子；只有“原样发送”版本保留 image/image_url 块。 */
 function redactContentValue(value, ctx, l3Only) {
   if (typeof value === 'string') return l3Only ? redactStringL3Only(value, ctx) : redactStringFull(value, ctx);
   if (value === null || value === undefined || typeof value !== 'object') return value;
   if (Array.isArray(value)) return value.map(item => redactContentValue(item, ctx, l3Only));
-  if (BINARY_BLOCK_TYPES.has(value.type)) return { ...value };
+  if (BINARY_BLOCK_TYPES.has(value.type)) {
+    return l3Only ? { ...value } : { type: 'text', text: EGRESS_IMAGE_OMITTED_TEXT };
+  }
   const out = {};
   for (const [key, item] of Object.entries(value)) out[key] = redactContentValue(item, ctx, l3Only);
   return out;
@@ -480,6 +490,8 @@ function classifyL2(payload) {
       if (formCount > 0) bump('formValues', formCount);
       continue;
     }
+    // 结果文本仅为元信息的 L2 工具（截图）：仅图像内容块计 screenshot，工具消息本身不再重复计 L2。
+    if (TOOL_RESULT_METADATA_ONLY.has(name)) continue;
     const meta = getToolMeta(name);
     if (meta && meta.dataLevel === 'L2') bump(TOOL_L2_FALLBACK);
   }
@@ -837,5 +849,6 @@ module.exports = {
   EGRESS_READONLY_DENY_MESSAGE,
   EGRESS_CONFIRM_DENIED_MESSAGE,
   EGRESS_CONFIRM_TIMEOUT_MESSAGE,
+  EGRESS_IMAGE_OMITTED_TEXT,
   restorePiiPlaceholders,
 };

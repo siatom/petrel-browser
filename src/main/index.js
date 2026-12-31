@@ -2287,6 +2287,19 @@ const agentBrowser = {
     if (tab?.incognito || !passwords) return null;
     return passwords.autofillCredential(id, page.getURL());
   },
+  // A5 截图：捕获当前视口（或整页）并按性能预算降采样/压缩；压缩在异步分片里完成，不阻塞主线程 >50ms。
+  // 返回 { base64, mimeType, width, height, bytes, fullPage, ... }；图像本体不落盘、不进日志。
+  async captureScreenshot(options) {
+    const page = agentPage();
+    if (!page) return { error: t('agent.error.noPage') };
+    let capture;
+    try {
+      capture = require('./agent-screenshot');
+    } catch {
+      return { error: t('agent.error.screenshotUnavailable') };
+    }
+    return capture.captureScreenshot(page, { fullPage: options?.fullPage === true, nativeImage });
+  },
   snapshot() {
     const adblock = adBlocker?.state();
     return {

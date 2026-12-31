@@ -71,7 +71,7 @@ function testConstants() {
   assert.strictEqual(DEFAULT_MAX_TOOLS, 15);
   assert.strictEqual(MIN_MAX_TOOLS, 5);
   assert.strictEqual(MAX_MAX_TOOLS, TOOL_NAMES.length);
-  assert.strictEqual(MAX_MAX_TOOLS, 37);
+  assert.strictEqual(MAX_MAX_TOOLS, 38);
   assert.ok(Object.isFrozen(CORE_TOOLS));
   assert.deepStrictEqual(Array.from(CORE_TOOLS), [
     'get_browser_state', 'read_page', 'wait', 'list_skills', 'get_tool_output',
@@ -238,13 +238,13 @@ function testGroupOrderAndPriority() {
   const text = '设置 标签 书签 历史 请求 技能 点击 内容';
   assert.deepStrictEqual(matchIntentGroups(text), ['settings', 'browser', 'bookmarks', 'history', 'network', 'skills', 'page', 'read']);
 
-  const full = selectTools({ text, maxTools: 37 });
-  assertBasicInvariants(full, { maxTools: 37 }, '全量召回');
-  assert.ok(full.tools.length > 15, 'maxTools=37 时应能召回超过 15 个工具');
+  const full = selectTools({ text, maxTools: 38 });
+  assertBasicInvariants(full, { maxTools: 38 }, '全量召回');
+  assert.ok(full.tools.length > 15, 'maxTools=38 时应能召回超过 15 个工具');
   // 每组工具都能被召回（全量工具可通过分组召回）
   for (const group of INTENT_GROUP_ORDER) {
     for (const name of TOOLS_BY_GROUP[group]) {
-      assert.ok(full.tools.includes(name), `maxTools=37 且命中全部意图组时应召回 ${group}/${name}`);
+      assert.ok(full.tools.includes(name), `maxTools=38 且命中全部意图组时应召回 ${group}/${name}`);
     }
   }
 
@@ -335,7 +335,7 @@ function testAvailableFiltering() {
 function testMaxToolsClamp() {
   const text = '设置 标签 书签 历史 请求 技能 点击 内容';
   // 合法范围内逐一验证 ≤ maxTools
-  for (const maxTools of [5, 6, 8, 12, 15, 20, 30, 37]) {
+  for (const maxTools of [5, 6, 8, 12, 15, 20, 30, 38]) {
     const result = selectTools({ text, maxTools });
     assert.ok(result.tools.length <= maxTools, `maxTools=${maxTools} 时结果 ${result.tools.length} 应 ≤ ${maxTools}`);
     assert.ok(result.tools.length > 0, `maxTools=${maxTools} 时不应为空`);
@@ -346,11 +346,11 @@ function testMaxToolsClamp() {
     const result = selectTools({ text, maxTools: value });
     assert.strictEqual(result.tools.length, 5, `maxTools=${value} 应夹取到 ${MIN_MAX_TOOLS}`);
   }
-  // 大于上限夹取到 37
-  for (const value of [38, 100, 1000]) {
+  // 大于上限夹取到 38
+  for (const value of [39, 100, 1000]) {
     const result = selectTools({ text, maxTools: value });
     assert.ok(result.tools.length <= MAX_MAX_TOOLS, `maxTools=${value} 应夹取到 ${MAX_MAX_TOOLS}`);
-    assert.strictEqual(result.tools.length, MAX_MAX_TOOLS, '命中全部意图组时 maxTools 夹取到 37 应召回全部工具');
+    assert.strictEqual(result.tools.length, MAX_MAX_TOOLS, '命中全部意图组时 maxTools 夹取到 38 应召回全部工具');
   }
   // 非法值回退默认 15
   for (const value of [undefined, null, NaN, Infinity, -Infinity, '15', 'abc', {}, []]) {
