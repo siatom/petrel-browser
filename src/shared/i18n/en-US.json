@@ -872,6 +872,7 @@
   "ai.preset.siliconflow": "SiliconFlow",
   "ai.preset.anthropic": "Anthropic · Claude",
   "ai.preset.gemini": "Google · Gemini",
+  "ai.preset.grok": "xAI · Grok",
   "ai.preset.ollama": "Ollama · Local models",
   "ai.preset.custom": "Custom endpoint",
   "settings.language.system": "Follow system",

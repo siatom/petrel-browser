@@ -872,6 +872,7 @@
   "ai.preset.siliconflow": "硅基流动",
   "ai.preset.anthropic": "Anthropic · Claude",
   "ai.preset.gemini": "Google · Gemini",
+  "ai.preset.grok": "xAI · Grok",
   "ai.preset.ollama": "Ollama · 本机模型",
   "ai.preset.custom": "自定义接口",
   "settings.language.system": "跟随系统",

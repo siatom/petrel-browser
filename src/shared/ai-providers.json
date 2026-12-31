@@ -7,6 +7,7 @@
   { "id": "siliconflow", "name": "硅基流动", "protocol": "openai", "endpoint": "https://api.siliconflow.cn/v1/chat/completions", "model": "Qwen/Qwen3-8B" },
   { "id": "anthropic", "name": "Anthropic · Claude", "protocol": "anthropic", "endpoint": "https://api.anthropic.com/v1/messages", "model": "claude-sonnet-4-5" },
   { "id": "gemini", "name": "Google · Gemini", "protocol": "gemini", "endpoint": "https://generativelanguage.googleapis.com/v1beta", "model": "gemini-2.5-flash" },
+  { "id": "grok", "name": "xAI · Grok", "protocol": "openai", "endpoint": "https://api.x.ai/v1/chat/completions", "model": "grok-4" },
   { "id": "ollama", "name": "Ollama · 本机模型", "protocol": "ollama", "endpoint": "http://localhost:11434/api/chat", "model": "qwen3:8b" },
   { "id": "custom", "name": "自定义接口", "protocol": "openai", "endpoint": "", "model": "" }
 ]

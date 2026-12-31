@@ -855,6 +855,7 @@ async function confirmRemoveProvider(): Promise<void> {
 .ai-provider-card[data-preset="siliconflow"] .ai-provider-avatar { background: #7c3aed; }
 .ai-provider-card[data-preset="anthropic"] .ai-provider-avatar { background: #d97757; }
 .ai-provider-card[data-preset="gemini"] .ai-provider-avatar { background: #4285f4; }
+.ai-provider-card[data-preset="grok"] .ai-provider-avatar { background: #0f172a; }
 .ai-provider-card[data-preset="ollama"] .ai-provider-avatar { background: #475569; }
 .ai-provider-main { display: grid; gap: 3px; flex: 1; min-width: 0; }
 .ai-provider-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }

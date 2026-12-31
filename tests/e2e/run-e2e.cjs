@@ -297,6 +297,7 @@ async function manageAgent(action, value) {
 }
 
 // AI 设置桩：默认无已配置提供商（与旧断言一致）；拖动排序用例可临时注入已配置提供商。
+const aiPresetIds = require('../../src/shared/ai-providers.json').filter(item => item.id !== 'custom').map(item => item.id);
 const aiStub = {
   providers: [],
   translation: null,
@@ -324,7 +325,7 @@ function handleAiSettings(action, value) {
   if (action === 'reorder-presets') {
     const ids = value && Array.isArray(value.ids) ? value.ids.slice() : value;
     aiStub.reorderPresetCalls.push(ids);
-    if (!Array.isArray(ids) || ids.length !== 9 || new Set(ids).size !== 9 || ids.includes('custom')) return { error: 'invalid reorder' };
+    if (!Array.isArray(ids) || ids.length !== aiPresetIds.length || new Set(ids).size !== aiPresetIds.length || ids.some(id => !aiPresetIds.includes(id))) return { error: 'invalid reorder' };
     aiStub.presetOrder = ids;
     return aiStubResult();
   }
@@ -963,7 +964,7 @@ async function runTests() {
     assert.equal(modelPane.hasPerf, false, '「模型」页签不应包含性能开关');
     assert.equal(modelPane.hasAgentCard, false, '「模型」页签不应包含智能体配置');
 
-    // 模型页签以「每个提供商一行卡片 + switch 开关」列出主流提供商（9 个预设 + 自定义接口入口），且不展示翻译使用标记。
+    // 模型页签以「每个提供商一行卡片 + switch 开关」列出主流提供商（10 个预设 + 自定义接口入口），且不展示翻译使用标记。
     const providerTiles = await pageEval(`(() => {
       const pane = document.querySelector('#settings-section-ai #settings-ai-pane-model');
       if (!pane) return null;
@@ -980,13 +981,13 @@ async function runTests() {
     })()`);
     assert.ok(providerTiles, '应找到模型提供商列表区域');
     assert.equal(providerTiles.list, true, '模型提供商应以一行一张卡片的列表展示');
-    assert.ok(providerTiles.count >= 10, '应列出主流模型提供商与自定义接口入口，实际 ' + providerTiles.count);
+    assert.ok(providerTiles.count >= 11, '应列出主流模型提供商与自定义接口入口，实际 ' + providerTiles.count);
     assert.equal(providerTiles.rows, providerTiles.count, '每个提供商应独占一行卡片');
     assert.ok(
-      ['openai', 'deepseek', 'qwen', 'moonshot', 'zhipu', 'siliconflow', 'anthropic', 'gemini', 'ollama', 'custom'].every(id => providerTiles.presets.includes(id)),
+      ['openai', 'deepseek', 'qwen', 'moonshot', 'zhipu', 'siliconflow', 'anthropic', 'gemini', 'grok', 'ollama', 'custom'].every(id => providerTiles.presets.includes(id)),
       '应包含全部主流模型提供商预设，实际 ' + providerTiles.presets.join(','),
     );
-    assert.equal(providerTiles.switches, 9, '每个主流提供商卡片应带 switch 启动/关闭开关');
+    assert.equal(providerTiles.switches, 10, '每个主流提供商卡片应带 switch 启动/关闭开关');
     assert.equal(providerTiles.translationUsage, false, '模型页签不应展示翻译使用标记');
     assert.equal(providerTiles.translationNotice, false, '模型页签不应展示翻译使用提示');
 
@@ -1161,16 +1162,16 @@ async function runTests() {
     assert.deepEqual(layout.presets.slice(0, 3), ['deepseek', 'openai', 'custom'], '已配置提供商的预设顺序应与持久化顺序一致');
     assert.deepEqual(
       layout.presets.slice(3),
-      ['qwen', 'moonshot', 'zhipu', 'siliconflow', 'anthropic', 'gemini', 'ollama', 'custom'],
+      ['qwen', 'moonshot', 'zhipu', 'siliconflow', 'anthropic', 'gemini', 'grok', 'ollama', 'custom'],
       '未配置预设按默认顺序排在已配置之后，自定义入口固定最后',
     );
     assert.deepEqual(layout.handles.slice(0, 3), [true, true, true], '已配置卡片应带拖动手柄');
-    assert.deepEqual(layout.handles.slice(3, 10), [true, true, true, true, true, true, true], '未配置预设卡片也应带拖动手柄');
-    assert.equal(layout.handles[10], false, '自定义入口不应有拖动手柄');
-    assert.deepEqual(layout.spacers.slice(0, 10), [false, false, false, false, false, false, false, false, false, false], '可拖动卡片不应有占位符');
-    assert.equal(layout.spacers[10], true, '自定义入口应保留占位符对齐');
+    assert.deepEqual(layout.handles.slice(3, 11), [true, true, true, true, true, true, true, true], '未配置预设卡片也应带拖动手柄');
+    assert.equal(layout.handles[11], false, '自定义入口不应有拖动手柄');
+    assert.deepEqual(layout.spacers.slice(0, 11), [false, false, false, false, false, false, false, false, false, false, false], '可拖动卡片不应有占位符');
+    assert.equal(layout.spacers[11], true, '自定义入口应保留占位符对齐');
     assert.match(layout.firstHandleLabel, /拖动排序 DeepSeek/, '拖动手柄应有无障碍标签，实际 ' + layout.firstHandleLabel);
-    assert.equal(layout.switchCount, 10, '除自定义入口外每个卡片均带 switch（3 个已配置 + 7 个未配置预设）');
+    assert.equal(layout.switchCount, 11, '除自定义入口外每个卡片均带 switch（3 个已配置 + 8 个未配置预设）');
     assert.deepEqual(layout.configuredSwitchStates, ['true', 'false', 'true'], '已配置卡片的 switch 应反映启停状态');
 
     // 模拟拖动：把第一个已配置提供商（p-deepseek）拖到第三个（p-custom）之后。
@@ -1232,11 +1233,11 @@ async function runTests() {
     assert.equal(presetDrag.target, 'zhipu');
     assert.equal(presetDrag.drop, 'after', '拖到未配置卡片下半区应显示 after 插入指示');
 
-    const expectedPresetOrder = ['openai', 'deepseek', 'moonshot', 'zhipu', 'qwen', 'siliconflow', 'anthropic', 'gemini', 'ollama'];
+    const expectedPresetOrder = ['openai', 'deepseek', 'moonshot', 'zhipu', 'qwen', 'siliconflow', 'anthropic', 'gemini', 'grok', 'ollama'];
     await waitFor('预设排序请求已发送', async () => aiStub.reorderPresetCalls.length === 1, 5000);
     assert.deepEqual(aiStub.reorderPresetCalls[0], expectedPresetOrder, '应提交完整预设顺序，并保持已配置预设的位置不变');
     assert.deepEqual(aiStub.presetOrder, expectedPresetOrder, '预设新顺序应持久化到设置');
-    await waitFor('预设拖动后 DOM 顺序更新', async () => (await pageEval(`Array.from(document.querySelectorAll('#settings-section-ai #settings-ai-pane-model .ai-provider-card[data-key^="preset:"]:not(.is-add)')).map(el => el.getAttribute('data-preset')).join(',')`)) === 'moonshot,zhipu,qwen,siliconflow,anthropic,gemini,ollama', 5000);
+    await waitFor('预设拖动后 DOM 顺序更新', async () => (await pageEval(`Array.from(document.querySelectorAll('#settings-section-ai #settings-ai-pane-model .ai-provider-card[data-key^="preset:"]:not(.is-add)')).map(el => el.getAttribute('data-preset')).join(',')`)) === 'moonshot,zhipu,qwen,siliconflow,anthropic,gemini,grok,ollama', 5000);
     const afterPresetDrag = await pageEval(`(() => {
       const pane = document.querySelector('#settings-section-ai #settings-ai-pane-model');
       const cards = Array.from(pane.querySelectorAll('.ai-provider-card'));
@@ -1248,7 +1249,7 @@ async function runTests() {
       };
     })()`);
     assert.deepEqual(afterPresetDrag.providers, ['p-openai', 'p-custom', 'p-deepseek'], '预设排序后已配置提供商仍应置顶且顺序不变');
-    assert.deepEqual(afterPresetDrag.presets, ['moonshot', 'zhipu', 'qwen', 'siliconflow', 'anthropic', 'gemini', 'ollama'], '未配置预设应按新顺序展示');
+    assert.deepEqual(afterPresetDrag.presets, ['moonshot', 'zhipu', 'qwen', 'siliconflow', 'anthropic', 'gemini', 'grok', 'ollama'], '未配置预设应按新顺序展示');
     assert.equal(afterPresetDrag.lastKey, 'preset:custom', '自定义入口仍固定最后');
     assert.equal(afterPresetDrag.dropMarks, 0, '预设放置完成后应清除插入指示');
 
