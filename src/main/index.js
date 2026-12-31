@@ -1614,12 +1614,13 @@ function performanceSummary() {
 }
 
 function performanceSnapshot() {
+  // 消息保存的是文案键而非翻译结果，切换界面语言后重新翻译即可同步更新提示。
   return {
     ...performanceSummary(),
     cacheSize: performanceCacheSize,
     cacheClearing: performanceCacheClearing,
-    message: performanceMessage,
-    cacheMessage: performanceCacheMessage,
+    message: performanceMessage ? t(performanceMessage) : '',
+    cacheMessage: performanceCacheMessage ? t(performanceCacheMessage) : '',
   };
 }
 
@@ -1634,7 +1635,7 @@ function setPerformanceSettings(value) {
     savePerformanceSettings(performanceSettingsFile, next);
     performanceMessage = '';
   } catch {
-    performanceMessage = t('performance.error.saveFailed');
+    performanceMessage = 'performance.error.saveFailed';
   }
   performanceSettings = next;
   publish();
@@ -1690,7 +1691,7 @@ async function refreshPerformanceCache() {
     performanceCacheSize = await profile.getCacheSize();
     publish();
   } catch {
-    performanceCacheMessage = t('performance.error.cacheSize');
+    performanceCacheMessage = 'performance.error.cacheSize';
     publish();
   }
 }
@@ -1703,9 +1704,9 @@ async function clearPerformanceCache() {
   try {
     await profile.clearCache();
     performanceCacheSize = await profile.getCacheSize();
-    performanceCacheMessage = t('performance.cache.cleared');
+    performanceCacheMessage = 'performance.cache.cleared';
   } catch {
-    performanceCacheMessage = t('performance.error.cacheClear');
+    performanceCacheMessage = 'performance.error.cacheClear';
   } finally {
     performanceCacheClearing = false;
     publish();
@@ -2246,7 +2247,7 @@ const agentBrowser = {
         }
         if (!Object.keys(patch).length) return { error: '没有提供要修改的性能选项' };
         setPerformanceSettings(patch);
-        if (performanceMessage) return { error: performanceMessage };
+        if (performanceMessage) return { error: t(performanceMessage) };
         const performance = performanceSummary();
         return {
           ok: true,
@@ -3390,7 +3391,7 @@ app.whenReady().then(() => {
   if (process.platform === 'win32') app.setAppUserModelId('com.petrel.browser');
   if (isMac) Menu.setApplicationMenu(buildApplicationMenu());
   i18n.initLanguage(app.getPath('userData'), app.getLocale());
-  performanceMessage = performanceReadFailed ? t('performance.error.readSettings') : '';
+  performanceMessage = performanceReadFailed ? 'performance.error.readSettings' : '';
   try {
     const saved = fs.readFileSync(path.join(app.getPath('userData'), 'theme-mode'), 'utf8');
     nativeTheme.themeSource = ['system', 'light', 'dark'].includes(saved) ? saved : 'system';
