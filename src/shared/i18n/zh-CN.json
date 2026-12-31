@@ -1139,6 +1139,7 @@
   "agent.confirm.allowSite": "始终允许该站点",
   "agent.confirm.egressTitle": "外发确认",
   "agent.confirm.egressMessage": "将向模型发送以下敏感内容：",
+  "agent.confirm.egressMessageOrigin": "将向模型发送以下敏感内容（{origin}）：",
   "agent.confirm.sendRedacted": "只发送脱敏版",
   "agent.confirm.sendRaw": "原样发送",
   "agent.confirm.alwaysConfirmHint": "此操作每次执行前都需要确认",
@@ -1157,5 +1158,9 @@
   "agent.error.deniedBefore": "你已拒绝过相同操作，本次不再执行。",
   "agent.error.invalidDecision": "无效的确认选项",
   "agent.error.unknownTool": "未知工具：{tool}",
-  "agent.error.invalidPolicyMode": "策略模式无效"
+  "agent.error.invalidPolicyMode": "策略模式无效",
+  "agent.error.toolNotAvailable": "该工具在当前请求中未启用，请根据已有工具调整操作",
+  "agent.error.taskBudgetExceeded": "本次任务输入 token 已超出预算（{used}/{max}），已停止运行",
+  "agent.tool.get_tool_output": "读取工具输出",
+  "agent.tool.egress": "外发确认"
 }

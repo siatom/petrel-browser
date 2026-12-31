@@ -16,6 +16,7 @@ const { HISTORY_RANGE_MINUTES, parseAgentTime, historyRangeFilter } = require('.
 const { openTranslation } = require('./translation');
 const { openAI } = require('./ai');
 const { createAgent } = require('./agent');
+const { snapshotCache } = require('./page-snapshot');
 const { menuItem, menuIconDataUrl } = require('./menu-icons');
 const { createPageControls } = require('./page-controls');
 const { createAddressSuggestions } = require('./address-suggestions');
@@ -2249,6 +2250,26 @@ function toggleAgent(open = !agentOpen) {
 const agentBrowser = {
   pageInfo: agentPageInfo,
   page: agentPage,
+  // A3 自动上下文数据源：只读 A2 页面快照缓存（不触发任何页面注入），无缓存/无痕时 snapshot 为 null；
+  // 标签页只提供数量与当前计数（不读标题/URL）。
+  autoContext() {
+    const page = agentPage();
+    const activeTab = tabs.get(active);
+    const incognito = Boolean(activeTab?.incognito);
+    let snapshot = null;
+    if (!incognito && page && !page.isDestroyed()) {
+      try {
+        snapshot = snapshotCache.get(page.id) || null;
+      } catch {
+        snapshot = null;
+      }
+    }
+    return {
+      snapshot,
+      tabs: [...tabs.values()].map(item => ({ active: item.id === active })),
+      incognito,
+    };
+  },
   // 仅返回当前页面来源可用的已保存账号（不含密码），供 Agent 选择后按来源校验读取凭据。
   savedLogins() {
     const page = agentPage();
@@ -2643,7 +2664,56 @@ async function manageAgent(event, action, value) {
   if (action === 'rename-chat') return agent.renameChat(value);
   if (action === 'save-skill') return agent.saveSkill(value);
   if (action === 'delete-skill') return agent.deleteSkill(value);
+  // S9 审计与策略状态管理（供设置页/测试使用）。
+  if (action === 'policy-state') return { policy: agent.getPolicyState() };
+  if (action === 'set-policy-mode') {
+    const mode = value && typeof value === 'object' ? value.mode : value;
+    return agent.setPolicyMode(mode);
+  }
+  if (action === 'audit-query') {
+    if (value !== undefined && value !== null && (typeof value !== 'object' || Array.isArray(value))) {
+      return { error: t('agent.error.invalidAction') };
+    }
+    return { audit: agent.auditQuery(value ?? {}) };
+  }
+  if (action === 'audit-export') {
+    const input = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+    const format = typeof input.format === 'string' ? input.format.trim().toLowerCase() : 'json';
+    if (format !== 'json' && format !== 'csv') return { error: t('agent.error.invalidAction') };
+    if (input.filter !== undefined && input.filter !== null && (typeof input.filter !== 'object' || Array.isArray(input.filter))) {
+      return { error: t('agent.error.invalidAction') };
+    }
+    return { audit: agent.auditExport(format, input.filter ?? {}) };
+  }
+  if (action === 'audit-clear') return { audit: agent.auditClear(), stats: agent.auditStats() };
+  if (action === 'audit-stats') return { audit: agent.auditStats() };
   return { error: t('agent.error.invalidAction') };
+}
+
+// S9 审计文件加密适配（safeStorage 异步接口；不可用/linux basic_text 时返回 null，由审计模块按明文落盘）。
+function createAuditEncryption() {
+  try {
+    const electron = require('electron');
+    const storage = electron?.safeStorage;
+    if (!storage ||
+      typeof storage.encryptStringAsync !== 'function' ||
+      typeof storage.decryptStringAsync !== 'function' ||
+      typeof storage.isEncryptionAvailable !== 'function') {
+      return null;
+    }
+    if (!storage.isEncryptionAvailable()) return null;
+    if (process.platform === 'linux' &&
+      typeof storage.getSelectedStorageBackend === 'function' &&
+      storage.getSelectedStorageBackend() === 'basic_text') {
+      return null;
+    }
+    return {
+      encrypt: text => storage.encryptStringAsync(text),
+      decrypt: buffer => storage.decryptStringAsync(buffer).then(result => (result && typeof result === 'object' ? result.result : result)),
+    };
+  } catch {
+    return null;
+  }
 }
 
 function toggleTranslation() {
@@ -3682,6 +3752,9 @@ app.whenReady().then(() => {
     policyFile: path.join(app.getPath('userData'), 'agent-policy.json'),
     runtimeMode: 'standard',
     dataDir: path.join(app.getPath('userData'), 'agent'),
+    // S9 审计日志落盘 + safeStorage 加密（不可用时明文 JSON）。
+    auditFile: path.join(app.getPath('userData'), 'agent-audit.json'),
+    auditEncryption: createAuditEncryption(),
     onChange: state => send('agent:state', state),
     onDelta: delta => send('agent:delta', delta),
   });

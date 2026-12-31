@@ -258,6 +258,14 @@ const TOOL_META = Object.freeze({
     confirmTemplate: null, outputProfile: { tier: 'tiny', typicalChars: 80, maxChars: 300 },
     duration: 'fast',
   }),
+
+  // ---- 工具结果外置读取（C2） ----
+  get_tool_output: Object.freeze({
+    name: 'get_tool_output', group: 'read', risk: 'R0', dataLevel: 'L2',
+    reads: ['artifacts'], sideEffects: 'read', alwaysConfirm: false, persistable: false,
+    confirmTemplate: null, outputProfile: { tier: 'large', typicalChars: 4000, maxChars: 12000 },
+    duration: 'fast',
+  }),
 });
 
 const TOOL_NAMES = Object.freeze(Object.keys(TOOL_META));

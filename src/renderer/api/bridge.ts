@@ -141,7 +141,38 @@ export interface AgentModelOption {
 export interface AgentUsage {
   inputTokens: number;
   outputTokens: number;
+  cachedTokens?: number;
   estimated?: boolean;
+}
+
+export interface AgentTaskBudget {
+  maxInputTokens: number;
+  used: number;
+  remaining: number;
+  ratio: number;
+  status: 'ok' | 'warn' | 'exceeded' | string;
+  warnRatio?: number;
+  pauseRatio?: number;
+}
+
+export interface AgentBudgetState {
+  task: AgentTaskBudget;
+  lastRequestTokens: number;
+  requestMaxInputTokens: number | null;
+  lastPreprocessMs: number;
+  lastContext: {
+    tokens: number;
+    dropped: string[];
+    sections: Array<{ id: string; tokens: number; included: boolean; truncated: boolean; chars: number }>;
+  } | null;
+  lastRoute: { tools: string[]; hash: string; prefixHash: string } | null;
+  trimmed: {
+    removedTurns: number;
+    foldedToolResults: number;
+    truncatedSystem: boolean;
+    truncatedMessages: number;
+    droppedTools: string[];
+  } | null;
 }
 
 export interface AgentContextUsage {
@@ -255,13 +286,24 @@ export interface AgentState {
   currentId: string | null;
   skills: AgentSkill[];
   messages: AgentMessage[];
-  usage: { inputTokens: number; outputTokens: number; calls: number };
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    calls: number;
+    cachedTokens?: number;
+    cachedInputTokens?: number;
+    cacheHitRate?: number;
+  };
+  budget?: AgentBudgetState;
   context: AgentContextUsage;
 }
 
 export interface AgentManageResult {
   state?: AgentState;
   error?: string;
+  policy?: Record<string, unknown>;
+  audit?: unknown;
+  stats?: unknown;
 }
 
 export interface BrowserState {

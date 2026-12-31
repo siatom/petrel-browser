@@ -1139,6 +1139,7 @@
   "agent.confirm.allowSite": "Always allow on this site",
   "agent.confirm.egressTitle": "Egress confirmation",
   "agent.confirm.egressMessage": "The following sensitive content will be sent to the model:",
+  "agent.confirm.egressMessageOrigin": "The following sensitive content will be sent to the model ({origin}):",
   "agent.confirm.sendRedacted": "Send redacted version",
   "agent.confirm.sendRaw": "Send raw",
   "agent.confirm.alwaysConfirmHint": "This action requires confirmation every time",
@@ -1157,5 +1158,9 @@
   "agent.error.deniedBefore": "You already denied this action, so it will not run again.",
   "agent.error.invalidDecision": "Invalid confirmation choice",
   "agent.error.unknownTool": "Unknown tool: {tool}",
-  "agent.error.invalidPolicyMode": "Invalid policy mode"
+  "agent.error.invalidPolicyMode": "Invalid policy mode",
+  "agent.error.toolNotAvailable": "This tool is not enabled for the current request. Adjust your actions using the available tools.",
+  "agent.error.taskBudgetExceeded": "This task exceeded its input token budget ({used}/{max}); the run was stopped.",
+  "agent.tool.get_tool_output": "Read tool output",
+  "agent.tool.egress": "Egress confirmation"
 }

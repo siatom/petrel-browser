@@ -12,6 +12,33 @@ const path = require('node:path');
 
 const { createAgent } = require('../src/main/agent');
 const { t } = require('../src/main/i18n');
+const { getToolMeta } = require('../src/shared/agent-tool-meta');
+
+// C3 工具路由：每条用户消息只下发命中的意图组工具（默认最多 15 个）。
+// 测试按脚本实际调用的工具所属分组合成用户文本，保证被测工具被路由召回（隐藏工具守卫保持生效）。
+const GROUP_HINTS = {
+  settings: '设置 主题',
+  browser: '标签',
+  bookmarks: '书签',
+  history: '历史记录',
+  network: '网络请求',
+  skills: '技能',
+  page: '点击 登录',
+  read: '读取页面内容',
+};
+
+function intentTextForScript(script) {
+  const groups = new Set();
+  for (const item of script) {
+    const calls = item && Array.isArray(item.toolCalls) ? item.toolCalls : [];
+    for (const call of calls) {
+      const meta = getToolMeta(call?.name);
+      if (meta) groups.add(meta.group);
+    }
+  }
+  const hints = [...groups].map(group => GROUP_HINTS[group]).filter(Boolean);
+  return '执行测试指令：' + hints.join(' ');
+}
 
 const ORIGIN = 'https://example.com';
 const CREDENTIAL = { id: 'cred-1', username: 'alice@example.com', origin: ORIGIN, password: 'Alice-Passw0rd!' };
@@ -152,12 +179,12 @@ async function createHarness(options = {}) {
 
   async function run(script, onConfirm) {
     service.script(...script);
-    const sent = agent.send('执行测试指令');
+    const sent = agent.send(intentTextForScript(script));
     assert.deepEqual(sent, {}, 'agent.send 应成功受理请求');
     return drive(onConfirm);
   }
 
-  return { agent, service, browser: fake.browser, browserState: fake.state, policyFile, dir, toolResults, lastAssistant, drive, run };
+  return { agent, service, browser: fake.browser, browserState: fake.state, policyFile, dir, toolResults, lastAssistant, drive, run, intentTextForScript };
 }
 
 const results = [];
@@ -263,7 +290,7 @@ async function main() {
       { content: '', toolCalls: [toolCall('set_theme', { mode: 'dark' }, 'c1')] },
       { content: '完成' },
     );
-    assert.deepEqual(h.agent.send('执行测试指令'), {});
+    assert.deepEqual(h.agent.send(h.intentTextForScript([{ content: '', toolCalls: [toolCall('set_theme', { mode: 'dark' }, 'c1')] }])), {});
     const deadline = Date.now() + 2000;
     let pending = null;
     while (Date.now() < deadline) {
@@ -537,7 +564,13 @@ async function main() {
       },
       { content: '完成' },
     );
-    assert.deepEqual(std.agent.send('执行测试指令'), {});
+    assert.deepEqual(std.agent.send(std.intentTextForScript([{
+      content: '',
+      toolCalls: [
+        toolCall('open_tab', { url: 'https://b.example' }, 'q3'),
+        toolCall('close_tab', {}, 'q4'),
+      ],
+    }])), {});
     const deadline = Date.now() + 2000;
     let pending = null;
     while (Date.now() < deadline) {
