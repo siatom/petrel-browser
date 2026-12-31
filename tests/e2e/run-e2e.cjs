@@ -907,6 +907,33 @@ async function runTests() {
     assert.equal(modelPane.hasPerf, false, '「模型」页签不应包含性能开关');
     assert.equal(modelPane.hasAgentCard, false, '「模型」页签不应包含智能体配置');
 
+    // 模型页签以「每个提供商一行卡片 + switch 开关」列出主流提供商（9 个预设 + 自定义接口入口），且不展示翻译使用标记。
+    const providerTiles = await pageEval(`(() => {
+      const pane = document.querySelector('#settings-section-ai #settings-ai-pane-model');
+      if (!pane) return null;
+      const cards = Array.from(pane.querySelectorAll('.ai-provider-card'));
+      return {
+        count: cards.length,
+        presets: cards.map(el => el.getAttribute('data-preset')),
+        switches: cards.filter(el => el.querySelector('.ai-switch[role="switch"]')).length,
+        list: Boolean(pane.querySelector('.ai-provider-list')),
+        rows: new Set(cards.map(el => Math.round(el.getBoundingClientRect().top))).size,
+        translationUsage: Array.from(pane.querySelectorAll('.ai-providers .ai-badge')).some(el => el.textContent.includes('翻译')),
+        translationNotice: Boolean(pane.querySelector('.ai-warning')),
+      };
+    })()`);
+    assert.ok(providerTiles, '应找到模型提供商列表区域');
+    assert.equal(providerTiles.list, true, '模型提供商应以一行一张卡片的列表展示');
+    assert.ok(providerTiles.count >= 10, '应列出主流模型提供商与自定义接口入口，实际 ' + providerTiles.count);
+    assert.equal(providerTiles.rows, providerTiles.count, '每个提供商应独占一行卡片');
+    assert.ok(
+      ['openai', 'deepseek', 'qwen', 'moonshot', 'zhipu', 'siliconflow', 'anthropic', 'gemini', 'ollama', 'custom'].every(id => providerTiles.presets.includes(id)),
+      '应包含全部主流模型提供商预设，实际 ' + providerTiles.presets.join(','),
+    );
+    assert.equal(providerTiles.switches, 9, '每个主流提供商卡片应带 switch 启动/关闭开关');
+    assert.equal(providerTiles.translationUsage, false, '模型页签不应展示翻译使用标记');
+    assert.equal(providerTiles.translationNotice, false, '模型页签不应展示翻译使用提示');
+
     // 切到「智能体」页签：展示智能体、任务 Token 预算与性能与降级，加载策略状态后展示默认值。
     await clickAiTab('agent');
     await waitFor('智能体页签加载完成', async () => (await pageEval(`(() => {

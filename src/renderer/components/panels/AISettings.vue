@@ -23,9 +23,8 @@ const ids = computed(() => {
   return {
     form: prefix + 'form',
     status: prefix + 'status',
-    translationNotice: prefix + 'translation-notice',
-    add: prefix + 'add',
-    provider: prefix + 'provider',
+    dialog: prefix + 'provider-dialog',
+    title: prefix + 'provider-title',
     name: prefix + 'name',
     protocol: prefix + 'protocol',
     endpoint: prefix + 'endpoint',
@@ -49,6 +48,18 @@ interface ProviderForm {
   key: string;
   models: string[];
   enabled: boolean;
+}
+
+// 平铺卡片：主流预设各占一张卡片（未配置时展示为待配置状态），已保存的自定义/额外提供商各占一张卡片。
+interface ProviderTile {
+  key: string;
+  preset: string;
+  name: string;
+  protocol: AIProtocol;
+  endpoint: string;
+  models: string[];
+  provider: AIProvider | null;
+  add?: boolean;
 }
 
 const protocolOptions = computed<{ value: AIProtocol; label: string }[]>(() => [
@@ -97,27 +108,72 @@ const removeDialog = computed(() => {
 });
 let originalEndpoint = '';
 let revision = 0;
+let previousFocus: HTMLElement | null = null;
 
 const endpointHint = computed(() => editor.value?.protocol === 'gemini'
   ? t('aiPanel.endpointHint.gemini')
   : t('aiPanel.endpointHint.default'));
 
-const translationNotice = computed(() => {
-  const selection = translation.value;
-  if (!selection) return '';
-  const provider = providersList.value.find(item => item.id === selection.providerId);
-  if (!provider) return t('aiPanel.notice.providerRemoved');
-  if (!provider.enabled) return t('aiPanel.notice.providerDisabled', { provider: provider.name });
-  if (!provider.models.includes(selection.model)) {
-    return t('aiPanel.notice.modelMissing', { model: selection.model, provider: provider.name });
+const editorTitle = computed(() => {
+  const value = editor.value;
+  if (!value) return '';
+  if (value.id) return t('aiPanel.editor.editTitle');
+  if (value.preset !== 'custom') return t('aiPanel.editor.configureTitle', { provider: value.name });
+  return t('aiPanel.editor.addTitle');
+});
+
+// 主流预设按固定顺序平铺，未配置的预设也展示为可配置卡片；额外保存的自定义接口/重复预设追加在后。
+const tiles = computed<ProviderTile[]>(() => {
+  const list = providersList.value;
+  const claimed = new Set<string>();
+  const result: ProviderTile[] = [];
+  for (const preset of providerPresets) {
+    if (preset.id === 'custom') continue;
+    const provider = list.find(item => item.preset === preset.id && !claimed.has(item.id)) ?? null;
+    if (provider) claimed.add(provider.id);
+    result.push({
+      key: 'preset:' + preset.id,
+      preset: preset.id,
+      name: provider ? provider.name : presetName(preset),
+      protocol: (provider ? provider.protocol : preset.protocol) as AIProtocol,
+      endpoint: provider ? provider.endpoint : preset.endpoint,
+      models: provider ? provider.models : (preset.model ? [preset.model] : []),
+      provider,
+    });
   }
-  return '';
+  for (const provider of list) {
+    if (claimed.has(provider.id)) continue;
+    result.push({
+      key: 'provider:' + provider.id,
+      preset: provider.preset || 'custom',
+      name: provider.name,
+      protocol: provider.protocol,
+      endpoint: provider.endpoint,
+      models: provider.models,
+      provider,
+    });
+  }
+  result.push({
+    key: 'preset:custom',
+    preset: 'custom',
+    name: t('ai.preset.custom'),
+    protocol: 'openai',
+    endpoint: '',
+    models: [],
+    provider: null,
+    add: true,
+  });
+  return result;
 });
 
 function presetName(preset: { id: string; name: string }): string {
   const key = 'ai.preset.' + preset.id;
   const label = t(key);
   return label === key ? preset.name : label;
+}
+
+function tileInitial(tile: ProviderTile): string {
+  return (tile.name.trim().charAt(0) || '?').toUpperCase();
 }
 
 function applySettings(settings: AISettings): void {
@@ -135,9 +191,20 @@ function clearStatus(): void {
   statusKind.value = '';
 }
 
-function openAdd(): void {
+function focusDialog(): void {
+  previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  void nextTick(() => nameRef.value?.focus());
+}
+
+function restoreFocus(): void {
+  const target = previousFocus;
+  previousFocus = null;
+  if (target?.isConnected) target.focus();
+}
+
+function openPreset(presetId: string): void {
   if (busy.value || !ready.value) return;
-  const preset = providerPresets[0];
+  const preset = providerPresets.find(item => item.id === presetId) ?? providerPresets[providerPresets.length - 1];
   editor.value = {
     id: '',
     preset: preset.id,
@@ -152,7 +219,11 @@ function openAdd(): void {
   modelInput.value = '';
   keyVisible.value = false;
   clearStatus();
-  void nextTick(() => nameRef.value?.focus());
+  focusDialog();
+}
+
+function openAdd(): void {
+  openPreset('custom');
 }
 
 function openEdit(provider: AIProvider): void {
@@ -171,7 +242,7 @@ function openEdit(provider: AIProvider): void {
   modelInput.value = '';
   keyVisible.value = false;
   clearStatus();
-  void nextTick(() => nameRef.value?.focus());
+  focusDialog();
 }
 
 function cancelEdit(): void {
@@ -180,21 +251,21 @@ function cancelEdit(): void {
   modelInput.value = '';
   keyVisible.value = false;
   clearStatus();
+  restoreFocus();
 }
 
-function choosePreset(): void {
-  const value = editor.value;
-  if (!value) return;
-  const preset = providerPresets.find(item => item.id === value.preset) ?? providerPresets[providerPresets.length - 1];
-  value.name = presetName(preset);
-  value.protocol = preset.protocol as AIProtocol;
-  value.endpoint = preset.endpoint;
-  value.models = preset.model ? [preset.model] : [];
-  value.key = '';
-  originalEndpoint = preset.endpoint;
-  modelInput.value = '';
-  keyVisible.value = false;
-  clearStatus();
+function configureTile(tile: ProviderTile): void {
+  if (tile.provider) openEdit(tile.provider);
+  else openPreset(tile.preset);
+}
+
+function toggleTile(tile: ProviderTile): void {
+  if (tile.provider) void toggleProvider(tile.provider);
+  else openPreset(tile.preset);
+}
+
+function removeTile(tile: ProviderTile): void {
+  if (tile.provider) removeProvider(tile.provider);
 }
 
 function editEndpoint(): void {
@@ -245,10 +316,12 @@ watch(() => [props.active, state.translationStatus] as const, async () => {
   status.value = '';
   statusKind.value = '';
   pendingReset.value = false;
+  pendingRemove.value = null;
   ready.value = false;
   busy.value = '';
   providersList.value = [];
   translation.value = null;
+  previousFocus = null;
   if (!props.active) return;
   busy.value = 'read';
   try {
@@ -347,6 +420,7 @@ async function perform(action: 'save' | 'test'): Promise<void> {
     editor.value = null;
     status.value = t('aiPanel.status.saved');
     statusKind.value = 'success';
+    restoreFocus();
   } catch {
     if (request === revision) {
       status.value = t('common.actionFailed');
@@ -400,7 +474,10 @@ async function confirmRemoveProvider(): Promise<void> {
       return;
     }
     if (result.settings) applySettings(result.settings);
-    if (editor.value?.id === provider.id) editor.value = null;
+    if (editor.value?.id === provider.id) {
+      editor.value = null;
+      restoreFocus();
+    }
     status.value = t('aiPanel.status.removed', { provider: provider.name });
     statusKind.value = 'success';
   } catch {
@@ -422,135 +499,157 @@ async function confirmRemoveProvider(): Promise<void> {
             <h2>{{ t('aiPanel.providers') }}</h2>
             <p>{{ t('aiPanel.providersDescription') }}</p>
           </div>
-          <button :id="ids.add" type="button" class="icon ai-add" :disabled="!ready || Boolean(busy)" :title="t('aiPanel.addProvider')" :aria-label="t('aiPanel.addProvider')" @click="openAdd">
-            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-          </button>
         </div>
-        <p v-if="!providersList.length" class="ai-empty">{{ t('aiPanel.empty') }}</p>
-        <ul v-else class="ai-provider-list">
-          <li v-for="provider in providersList" :key="provider.id" class="ai-provider-row" :class="{ 'is-disabled': !provider.enabled }">
+        <ul class="ai-provider-list">
+          <li
+            v-for="tile in tiles"
+            :key="tile.key"
+            class="ai-provider-card"
+            :class="{ 'is-enabled': tile.provider?.enabled, 'is-off': Boolean(tile.provider) && !tile.provider?.enabled, 'is-unconfigured': !tile.provider, 'is-add': tile.add }"
+            :data-preset="tile.preset"
+          >
+            <span class="ai-provider-avatar" aria-hidden="true">
+              <svg v-if="tile.add" class="lucide-icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+              <template v-else>{{ tileInitial(tile) }}</template>
+            </span>
             <div class="ai-provider-main">
               <div class="ai-provider-title">
-                <span class="ai-provider-name">{{ provider.name }}</span>
-                <span class="ai-badge" :data-enabled="provider.enabled">{{ provider.enabled ? t('aiPanel.enabled') : t('aiPanel.disabled') }}</span>
-                <span v-if="translation?.providerId === provider.id" class="ai-badge is-used">{{ t('aiPanel.usedByTranslation') }}</span>
+                <span class="ai-provider-name" :title="tile.name">{{ tile.name }}</span>
+                <span class="ai-provider-tag">{{ tile.add ? t('aiPanel.protocol.openai') : protocolLabel(tile.protocol) }}</span>
+                <span v-if="tile.add" class="ai-badge">{{ t('aiPanel.tile.addBadge') }}</span>
+                <span v-else-if="tile.provider" class="ai-badge" :data-enabled="tile.provider.enabled">{{ tile.provider.enabled ? t('aiPanel.enabled') : t('aiPanel.disabled') }}</span>
+                <span v-else class="ai-badge">{{ t('aiPanel.tile.unconfigured') }}</span>
               </div>
-              <p class="ai-provider-meta" :title="provider.endpoint">{{ protocolLabel(provider.protocol) }} · {{ provider.endpoint }}</p>
-              <p class="ai-provider-models" :title="provider.models.join('\n')">{{ t('aiPanel.models', { models: provider.models.join(t('common.listSeparator')) }) }}</p>
+              <template v-if="tile.add">
+                <p class="ai-provider-meta">{{ t('aiPanel.tile.customHint') }}</p>
+              </template>
+              <template v-else-if="tile.provider">
+                <p class="ai-provider-meta" :title="tile.endpoint">{{ tile.endpoint }}</p>
+                <p class="ai-provider-meta" :title="tile.models.join('\n')">{{ t('aiPanel.models', { models: tile.models.join(t('common.listSeparator')) }) }}</p>
+              </template>
+              <template v-else>
+                <p class="ai-provider-meta">{{ t('aiPanel.tile.unconfiguredHint') }}</p>
+              </template>
             </div>
             <div class="ai-provider-actions">
               <button
+                v-if="tile.add"
                 type="button"
-                class="icon option"
-                :disabled="Boolean(busy)"
-                :title="t('aiPanel.action.edit', { provider: provider.name })"
-                :aria-label="t('aiPanel.action.edit', { provider: provider.name })"
-                @click="openEdit(provider)"
+                class="icon option add"
+                :disabled="!ready || Boolean(busy)"
+                :title="t('aiPanel.addProvider')"
+                :aria-label="t('aiPanel.addProvider')"
+                @click="openAdd"
               >
-                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 3 5 5M4 20l4-1L21 6a2.8 2.8 0 0 0-4-4L4 15l-1 6Z"/></svg>
+                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
               </button>
-              <button
-                type="button"
-                class="icon option power"
-                :class="{ 'is-off': !provider.enabled }"
-                :disabled="Boolean(busy)"
-                :title="provider.enabled ? t('aiPanel.action.disable', { provider: provider.name }) : t('aiPanel.action.enable', { provider: provider.name })"
-                :aria-label="provider.enabled ? t('aiPanel.action.disable', { provider: provider.name }) : t('aiPanel.action.enable', { provider: provider.name })"
-                :aria-pressed="provider.enabled"
-                @click="toggleProvider(provider)"
-              >
-                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>
-              </button>
-              <button
-                type="button"
-                class="icon option remove"
-                :disabled="Boolean(busy)"
-                :title="t('aiPanel.action.remove', { provider: provider.name })"
-                :aria-label="t('aiPanel.action.remove', { provider: provider.name })"
-                @click="removeProvider(provider)"
-              >
-                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/></svg>
-              </button>
+              <template v-else>
+                <button
+                  type="button"
+                  class="ai-switch"
+                  role="switch"
+                  :aria-checked="tile.provider?.enabled === true"
+                  :disabled="!ready || Boolean(busy)"
+                  :title="tile.provider?.enabled ? t('aiPanel.action.disable', { provider: tile.name }) : t('aiPanel.action.enable', { provider: tile.name })"
+                  :aria-label="tile.provider?.enabled ? t('aiPanel.action.disable', { provider: tile.name }) : t('aiPanel.action.enable', { provider: tile.name })"
+                  @click="toggleTile(tile)"
+                ></button>
+                <button
+                  type="button"
+                  class="icon option edit"
+                  :disabled="!ready || Boolean(busy)"
+                  :title="tile.provider ? t('aiPanel.action.edit', { provider: tile.name }) : t('aiPanel.action.configure', { provider: tile.name })"
+                  :aria-label="tile.provider ? t('aiPanel.action.edit', { provider: tile.name }) : t('aiPanel.action.configure', { provider: tile.name })"
+                  @click="configureTile(tile)"
+                >
+                  <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 3 5 5M4 20l4-1L21 6a2.8 2.8 0 0 0-4-4L4 15l-1 6Z"/></svg>
+                </button>
+                <button
+                  v-if="tile.provider"
+                  type="button"
+                  class="icon option remove"
+                  :disabled="!ready || Boolean(busy)"
+                  :title="t('aiPanel.action.remove', { provider: tile.name })"
+                  :aria-label="t('aiPanel.action.remove', { provider: tile.name })"
+                  @click="removeTile(tile)"
+                >
+                  <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/></svg>
+                </button>
+              </template>
             </div>
           </li>
         </ul>
-        <p v-if="translationNotice" :id="ids.translationNotice" class="ai-warning" role="status">{{ translationNotice }}</p>
       </section>
+      <p v-if="status && !editor" :id="ids.status" class="ai-status" role="status" :data-state="statusKind">{{ status }}</p>
 
-      <fieldset v-if="editor" class="translation-card ai-connection ai-editor" :disabled="!ready || Boolean(busy)">
-        <div class="ai-card-heading">
-          <span class="ai-symbol" aria-hidden="true"><svg class="lucide-icon" viewBox="0 0 24 24"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M6 6l2 2m8 8 2 2M6 18l2-2M16 8l2-2"/><rect x="8" y="8" width="8" height="8" rx="2"/></svg></span>
-          <div>
-            <h2>{{ editor.id ? t('aiPanel.editor.editTitle') : t('aiPanel.editor.addTitle') }}</h2>
-            <p>{{ t('aiPanel.editor.description') }}</p>
-          </div>
-        </div>
-        <div class="translation-fields">
-          <label v-if="!editor.id">{{ t('aiPanel.editor.preset') }}
-            <select :id="ids.provider" v-model="editor.preset" name="preset" @change="choosePreset">
-              <option v-for="preset in providerPresets" :key="preset.id" :value="preset.id">{{ presetName(preset) }}</option>
-            </select>
-          </label>
-          <label>{{ t('aiPanel.editor.displayName') }}
-            <input :id="ids.name" ref="nameRef" v-model="editor.name" name="name" type="text" required maxlength="128" autocomplete="off" spellcheck="false" :placeholder="t('aiPanel.editor.namePlaceholder')">
-          </label>
-          <label v-if="editor.id">{{ t('aiPanel.editor.protocol') }}
-            <select :id="ids.protocol" v-model="editor.protocol" name="protocol">
-              <option v-for="option in protocolOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-            </select>
-          </label>
-        </div>
-        <label v-if="!editor.id">{{ t('aiPanel.editor.protocol') }}
-          <select :id="ids.protocol" v-model="editor.protocol" name="protocol">
-            <option v-for="option in protocolOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-          </select>
-        </label>
-        <label>{{ t('aiPanel.editor.endpoint') }}
-          <input :id="ids.endpoint" v-model="editor.endpoint" name="endpoint" type="url" required maxlength="4096" spellcheck="false" :aria-describedby="ids.endpointHint" @input="editEndpoint">
-        </label>
-        <p :id="ids.endpointHint" class="ai-field-hint">{{ endpointHint }}</p>
-        <div class="translation-key-field">
-          <label :for="ids.key">API Key</label>
-          <div class="translation-key-input">
-            <input :id="ids.key" v-model="editor.key" name="key" :type="keyVisible ? 'text' : 'password'" maxlength="8192" autocomplete="off" spellcheck="false" :placeholder="t('aiPanel.editor.keyPlaceholder')">
-            <button :id="ids.keyVisibility" class="ai-key-visibility" type="button" :aria-label="keyVisible ? t('aiPanel.editor.hideKey') : t('aiPanel.editor.showKey')" :aria-pressed="keyVisible" :aria-controls="ids.key" @click="keyVisible = !keyVisible">{{ keyVisible ? t('aiPanel.editor.hide') : t('aiPanel.editor.show') }}</button>
-          </div>
-        </div>
-        <div class="ai-models-field">
-          <label :for="ids.model">{{ t('aiPanel.editor.models') }}</label>
-          <div class="ai-model-add">
-            <input :id="ids.model" v-model="modelInput" name="model" type="text" maxlength="256" autocomplete="off" spellcheck="false" :placeholder="t('aiPanel.editor.modelPlaceholder')" @keydown.enter.prevent="addModel">
-            <button :id="ids.modelAdd" type="button" class="icon" :title="t('aiPanel.editor.addModel')" :aria-label="t('aiPanel.editor.addModel')" @click="addModel">
-              <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-            </button>
-          </div>
-          <ul v-if="editor.models.length" class="ai-model-chips">
-            <li v-for="model in editor.models" :key="model">
-              <span>{{ model }}</span>
-              <button type="button" class="icon" :title="t('aiPanel.editor.removeModel', { model })" :aria-label="t('aiPanel.editor.removeModel', { model })" @click="removeModel(model)">
-                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
-              </button>
-            </li>
-          </ul>
-          <p v-else class="ai-field-hint">{{ t('aiPanel.editor.noModels') }}</p>
-        </div>
-        <p class="ai-field-hint">{{ t('aiPanel.editor.hint') }}</p>
-        <div class="ai-editor-actions">
-          <p>{{ t('aiPanel.editor.testNote') }}</p>
-          <div class="translation-actions">
-            <button :id="ids.test" type="button" class="icon" :disabled="!ready || Boolean(busy)" :title="t('aiPanel.editor.test')" :aria-label="t('aiPanel.editor.test')" @click="perform('test')">
-              <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/></svg>
-            </button>
-            <button :id="ids.save" type="submit" class="icon ai-save" :disabled="!ready || Boolean(busy)" :title="editor.id ? t('aiPanel.editor.save') : t('aiPanel.editor.addTitle')" :aria-label="editor.id ? t('aiPanel.editor.save') : t('aiPanel.editor.addTitle')">
-              <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
-            </button>
-            <button :id="ids.cancel" type="button" class="icon" :disabled="!ready || Boolean(busy)" :title="t('aiPanel.editor.cancel')" :aria-label="t('aiPanel.editor.cancel')" @click="cancelEdit">
+      <div v-if="editor" class="ai-editor-overlay" @mousedown.self="cancelEdit" @keydown.esc.stop.prevent="cancelEdit">
+        <fieldset :id="ids.dialog" class="translation-card ai-editor-dialog" role="dialog" aria-modal="true" :aria-labelledby="ids.title" :disabled="!ready || Boolean(busy)">
+          <div class="ai-editor-head">
+            <div>
+              <h2 :id="ids.title">{{ editorTitle }}</h2>
+              <p>{{ t('aiPanel.editor.description') }}</p>
+            </div>
+            <button type="button" class="icon" :title="t('aiPanel.editor.cancel')" :aria-label="t('aiPanel.editor.cancel')" @click="cancelEdit">
               <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
             </button>
           </div>
-        </div>
-      </fieldset>
-      <p v-if="status" :id="ids.status" class="ai-status" role="status" :data-state="statusKind">{{ status }}</p>
+          <div class="translation-fields">
+            <label>{{ t('aiPanel.editor.displayName') }}
+              <input :id="ids.name" ref="nameRef" v-model="editor.name" name="name" type="text" required maxlength="128" autocomplete="off" spellcheck="false" :placeholder="t('aiPanel.editor.namePlaceholder')">
+            </label>
+            <label>{{ t('aiPanel.editor.protocol') }}
+              <select :id="ids.protocol" v-model="editor.protocol" name="protocol">
+                <option v-for="option in protocolOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+              </select>
+            </label>
+          </div>
+          <label>{{ t('aiPanel.editor.endpoint') }}
+            <input :id="ids.endpoint" v-model="editor.endpoint" name="endpoint" type="url" required maxlength="4096" spellcheck="false" :aria-describedby="ids.endpointHint" @input="editEndpoint">
+          </label>
+          <p :id="ids.endpointHint" class="ai-field-hint">{{ endpointHint }}</p>
+          <div class="translation-key-field">
+            <label :for="ids.key">API Key</label>
+            <div class="translation-key-input">
+              <input :id="ids.key" v-model="editor.key" name="key" :type="keyVisible ? 'text' : 'password'" maxlength="8192" autocomplete="off" spellcheck="false" :placeholder="t('aiPanel.editor.keyPlaceholder')">
+              <button :id="ids.keyVisibility" class="ai-key-visibility" type="button" :aria-label="keyVisible ? t('aiPanel.editor.hideKey') : t('aiPanel.editor.showKey')" :aria-pressed="keyVisible" :aria-controls="ids.key" @click="keyVisible = !keyVisible">{{ keyVisible ? t('aiPanel.editor.hide') : t('aiPanel.editor.show') }}</button>
+            </div>
+          </div>
+          <div class="ai-models-field">
+            <label :for="ids.model">{{ t('aiPanel.editor.models') }}</label>
+            <div class="ai-model-add">
+              <input :id="ids.model" v-model="modelInput" name="model" type="text" maxlength="256" autocomplete="off" spellcheck="false" :placeholder="t('aiPanel.editor.modelPlaceholder')" @keydown.enter.prevent="addModel">
+              <button :id="ids.modelAdd" type="button" class="icon" :title="t('aiPanel.editor.addModel')" :aria-label="t('aiPanel.editor.addModel')" @click="addModel">
+                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+            </div>
+            <ul v-if="editor.models.length" class="ai-model-chips">
+              <li v-for="model in editor.models" :key="model">
+                <span>{{ model }}</span>
+                <button type="button" class="icon" :title="t('aiPanel.editor.removeModel', { model })" :aria-label="t('aiPanel.editor.removeModel', { model })" @click="removeModel(model)">
+                  <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+                </button>
+              </li>
+            </ul>
+            <p v-else class="ai-field-hint">{{ t('aiPanel.editor.noModels') }}</p>
+          </div>
+          <p class="ai-field-hint">{{ t('aiPanel.editor.hint') }}</p>
+          <p v-if="status" :id="ids.status" class="ai-status" role="status" :data-state="statusKind">{{ status }}</p>
+          <div class="ai-editor-actions">
+            <p>{{ t('aiPanel.editor.testNote') }}</p>
+            <div class="translation-actions">
+              <button :id="ids.test" type="button" class="icon" :disabled="!ready || Boolean(busy)" :title="t('aiPanel.editor.test')" :aria-label="t('aiPanel.editor.test')" @click="perform('test')">
+                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/></svg>
+              </button>
+              <button :id="ids.save" type="submit" class="icon ai-save" :disabled="!ready || Boolean(busy)" :title="editor.id ? t('aiPanel.editor.save') : t('aiPanel.editor.addTitle')" :aria-label="editor.id ? t('aiPanel.editor.save') : t('aiPanel.editor.addTitle')">
+                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+              </button>
+              <button :id="ids.cancel" type="button" class="icon" :disabled="!ready || Boolean(busy)" :title="t('aiPanel.editor.cancel')" :aria-label="t('aiPanel.editor.cancel')" @click="cancelEdit">
+                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+              </button>
+            </div>
+          </div>
+        </fieldset>
+      </div>
     </form>
     <ConfirmDialog
       v-if="resetDialog"
@@ -582,28 +681,51 @@ async function confirmRemoveProvider(): Promise<void> {
 .ai-list-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .ai-list-heading h2 { margin: 0; }
 .ai-list-heading p { margin: 6px 0 0; color: var(--muted); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 1.7; }
-.ai-empty { margin: 0; color: var(--muted); font-size: calc(13px * var(--ui-font-scale, 1)); line-height: 1.8; }
-.ai-provider-list { list-style: none; margin: 0; padding: 0; }
-.ai-provider-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 13px 0; border-top: 1px solid var(--line); }
-.ai-provider-row:first-child { border-top: 0; }
-.ai-provider-row.is-disabled .ai-provider-main { opacity: .62; }
-.ai-provider-main { min-width: 0; flex: 1; }
-.ai-provider-title { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
-.ai-provider-name { font-size: calc(14px * var(--ui-font-scale, 1)); font-weight: 600; }
+.ai-provider-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.ai-provider-card { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--input); transition: border-color .15s ease, background .15s ease; }
+.ai-provider-card.is-enabled { border-color: color-mix(in srgb, var(--green) 42%, var(--line)); }
+.ai-provider-card.is-off .ai-provider-main { opacity: .62; }
+.ai-provider-card.is-unconfigured, .ai-provider-card.is-add { border-style: dashed; background: transparent; }
+.ai-provider-avatar { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 9px; background: var(--subtle); color: #fff; font-size: calc(14px * var(--ui-font-scale, 1)); font-weight: 700; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1); }
+.ai-provider-avatar .lucide-icon { width: 17px; height: 17px; stroke-width: 1.9; }
+.ai-provider-card.is-add .ai-provider-avatar { background: var(--subtle); color: var(--muted); box-shadow: none; }
+.ai-provider-card[data-preset="openai"] .ai-provider-avatar { background: #10a37f; }
+.ai-provider-card[data-preset="deepseek"] .ai-provider-avatar { background: #4d6bfe; }
+.ai-provider-card[data-preset="qwen"] .ai-provider-avatar { background: #615ced; }
+.ai-provider-card[data-preset="moonshot"] .ai-provider-avatar { background: #1f2937; }
+.ai-provider-card[data-preset="zhipu"] .ai-provider-avatar { background: #2563eb; }
+.ai-provider-card[data-preset="siliconflow"] .ai-provider-avatar { background: #7c3aed; }
+.ai-provider-card[data-preset="anthropic"] .ai-provider-avatar { background: #d97757; }
+.ai-provider-card[data-preset="gemini"] .ai-provider-avatar { background: #4285f4; }
+.ai-provider-card[data-preset="ollama"] .ai-provider-avatar { background: #475569; }
+.ai-provider-main { display: grid; gap: 3px; flex: 1; min-width: 0; }
+.ai-provider-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.ai-provider-name { font-size: calc(14px * var(--ui-font-scale, 1)); font-weight: 600; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-provider-tag { color: var(--muted); font-size: calc(11px * var(--ui-font-scale, 1)); line-height: 1.4; }
+.ai-provider-meta { margin: 0; color: var(--muted); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 1.55; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-provider-actions { display: flex; align-items: center; flex: none; gap: 4px; }
 .ai-badge { padding: 2px 7px; border-radius: 999px; font-size: calc(11px * var(--ui-font-scale, 1)); line-height: 1.5; background: var(--subtle); color: var(--muted); }
 .ai-badge[data-enabled="true"] { color: var(--green); }
-.ai-badge.is-used { background: var(--warning); color: var(--text); }
-.ai-provider-meta, .ai-provider-models { margin: 5px 0 0; font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--muted); line-height: 1.6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ai-provider-actions { display: flex; align-items: center; flex: none; gap: 2px; }
+.ai-switch { position: relative; flex: none; width: 36px; height: 20px; margin: 0 4px; padding: 0; border: 0; border-radius: 999px; background: var(--line); cursor: pointer; transition: background .15s ease; }
+.ai-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 2px #00000033; transition: transform .15s ease; }
+.ai-switch[aria-checked="true"] { background: var(--green); }
+.ai-switch[aria-checked="true"]::after { transform: translateX(16px); }
+.ai-switch:focus-visible { outline: 2px solid var(--focus-strong); outline-offset: 2px; }
+.ai-switch:disabled { cursor: default; opacity: .6; }
 .icon { display: grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 0; border-radius: 7px; color: var(--muted); transition: background .15s ease, color .15s ease; }
 .icon .lucide-icon { width: 17px; height: 17px; stroke-width: 1.8; }
 .icon:not(:disabled):hover { background: var(--hover); color: var(--text); }
-.option.power.is-off { color: var(--danger); }
 .option.remove:not(:disabled):hover { background: var(--danger-bg); color: var(--danger); }
-.ai-add:not(:disabled):hover, .ai-save:not(:disabled):hover { color: var(--green); }
-.ai-add, .ai-save { width: 34px; height: 34px; }
-.ai-editor { display: grid; gap: 14px; }
-.ai-editor .ai-card-heading { margin-bottom: 0; }
+.option.add:not(:disabled):hover, .ai-save:not(:disabled):hover { color: var(--green); }
+.ai-save { width: 34px; height: 34px; }
+.ai-editor-overlay { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 16px; background: light-dark(rgba(25, 33, 27, .32), rgba(0, 0, 0, .55)); animation: ai-editor-fade .14s ease-out; }
+.ai-editor-dialog { display: grid; gap: 12px; width: min(100%, 560px); max-height: calc(100vh - 32px); overflow: auto; padding: 20px 22px; border-radius: 14px; box-shadow: 0 16px 40px light-dark(rgba(29, 40, 32, .18), rgba(0, 0, 0, .45)); animation: ai-editor-rise .16s ease-out; }
+.ai-editor-dialog label { margin-top: 0; }
+.ai-editor-dialog .translation-fields { gap: 14px; }
+.ai-editor-dialog .ai-field-hint { margin-top: 0 !important; }
+.ai-editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.ai-editor-head h2 { margin: 0; }
+.ai-editor-head p { margin: 5px 0 0; color: var(--muted); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 1.6; }
 .ai-models-field { display: grid; gap: 8px; font-size: calc(13px * var(--ui-font-scale, 1)); font-weight: 500; }
 .ai-model-add { display: flex; align-items: center; gap: 6px; }
 .ai-model-add input { flex: 1; width: auto; min-width: 0; }
@@ -617,15 +739,19 @@ async function confirmRemoveProvider(): Promise<void> {
 .ai-status { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); font-size: calc(13px * var(--ui-font-scale, 1)); line-height: 1.7; overflow-wrap: anywhere; }
 .ai-status[data-state="success"] { color: var(--green); }
 .ai-status[data-state="error"] { color: var(--danger); }
-.ai-warning { margin: 12px 0 0; padding: 9px 11px; border-radius: 7px; background: var(--warning); color: var(--text); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 1.7; }
 .ai-settings :deep(.translation-key-input input) { padding-inline-end: 60px; }
 .ai-key-visibility { position: absolute; inset-inline-end: 5px; top: 50%; transform: translateY(-50%); padding: 6px 8px; border-radius: 4px; color: var(--muted); font-size: calc(12px * var(--ui-font-scale, 1)); }
 .ai-key-visibility:hover { background: var(--surface); color: var(--green); }
+@keyframes ai-editor-fade { from { opacity: 0; } }
+@keyframes ai-editor-rise { from { opacity: 0; transform: translateY(6px) scale(.98); } }
 @media (max-width: 640px) {
-  .translation-fields { grid-template-columns: 1fr; gap: 0; }
+  .ai-provider-card { padding: 10px 12px; gap: 10px; }
+  .ai-editor-dialog .translation-fields { grid-template-columns: 1fr; gap: 12px; }
   .translation-actions, .ai-editor-actions .translation-actions { justify-content: flex-end; }
-  .ai-provider-row, .ai-editor-actions { flex-direction: column; align-items: stretch; gap: 10px; }
-  .ai-provider-actions { justify-content: flex-end; }
+  .ai-editor-actions { flex-direction: column; align-items: stretch; gap: 10px; }
 }
-@media (prefers-reduced-motion: reduce) { .icon { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .icon, .ai-switch, .ai-switch::after { transition: none; }
+  .ai-editor-overlay, .ai-editor-dialog { animation: none; }
+}
 </style>
