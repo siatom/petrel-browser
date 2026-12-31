@@ -19,7 +19,11 @@
     "package:mac": "pnpm build && node scripts/package.mjs mac",
     "package:linux": "pnpm build && node scripts/package.mjs linux",
     "install:local": "pnpm package && node scripts/install.mjs",
-    "test:c4": "node tests/evals/c4-gate.cjs"
+    "test:c4": "node tests/evals/c4-gate.cjs",
+    "test:security": "node tests/security-matrix.test.cjs",
+    "test:perf": "node tests/perf/gate.cjs",
+    "test:evals": "node tests/evals/run-evals.cjs",
+    "test:verify": "node scripts/verify-agent.mjs"
   },
   "keywords": [],
   "homepage": "https://github.com/siatom/petrel-browser",
