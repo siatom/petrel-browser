@@ -108,3 +108,41 @@ node tests/evals/run-evals.cjs --help
 7. **`toolLocalMs` 只覆盖 mock browser 可观测的操作**：`browser.control`、页面 `executeJavaScript`、网络 `getResponseBody`。`wait` 工具（真实睡眠）与 `get_network_requests`（纯内存列表）不计入；被确认拒绝/拦截的步骤不计工具耗时。
 8. **`monitorEventLoopDelay` 仅在任务运行期间开启**：评测器本身会创建该采样定时器并在任务结束时 `disable()`；`src/main/agent-trace.js` 模块自身零定时器、零监听（由其单测的零定时器用例断言）。
 9. **长对话“压缩”目前由 C1 历史预算裁剪代表**：A6 会话滚动摘要若后续接入，本任务的 `trimmed` 断言与 token 基线会自然反映其效果；如需同时断言摘要消息存在，可在任务 constraints 中扩展。
+
+## C4 Token 成本门禁（c4-gate）
+
+C4 是一次任务级 token 回归门禁：把评测每次运行的聚合指标与 `baseline.json` 对比，给出 PASS / FAIL 判定，并对异常项输出可读报告。
+
+```bash
+# 运行门禁（先跑评测再判定，退出码 0=PASS / 1=FAIL / 2=执行错误）
+node tests/evals/c4-gate.cjs
+node tests/evals/c4-gate.cjs --json                  # 只输出 JSON
+node tests/evals/c4-gate.cjs --baseline path.json    # 指定基线
+node tests/evals/c4-gate.cjs --report report.md      # 输出 Markdown 报告
+node tests/evals/c4-gate.cjs --out tests/evals/last-c4-gate.json
+
+# 规则自测（7 个场景，不依赖真实评测运行）
+node tests/evals/c4-selftest.cjs
+```
+
+### 判定规则（`tests/evals/c4-rules.cjs` → `evaluateC4Gate`）
+
+| 规则 | 阈值 | 级别 | 说明 |
+| --- | --- | --- | --- |
+| `avgInputTokens` | 基线 × 1.10 | FAIL | 聚合平均输入 token 上涨 >10% 即回归 |
+| `peakInputTokens` | 基线 × 1.10 | FAIL | 聚合峰值输入 token 上涨 >10% 即回归 |
+| `successRate` | 基线值 | FAIL | 成功率低于基线（任一任务失败）即回归 |
+| `cacheHitRate` | 基线值 | WARN | 缓存命中率下降只告警不拦截 |
+| 单任务 `inputTokens` | 自身基线 × 1.10 | WARN | 任务级超阈值仅告警并列出任务名 |
+
+失败与告警都带 `rule / actual / baseline / threshold / deltaRatio` 明细；`summary` 给出 `avgInputRatio / peakInputRatio / cacheHitRateDelta` 便于趋势跟踪。基线更新走 `run-evals.cjs --write-baseline`，禁止手改数字。
+
+### 最近一次实测（main `b36863f` 同源基线）
+
+```
+[c4-gate] verdict = PASS（失败 0 项）
+avgInput +7.1%  peak +6.6%  successRate 5/5（持平）  cacheHitRate 56.8% vs 52.1%
+warn: page-read inputTokens +18.2%、network-debug inputTokens +12.1%（任务级仅告警）
+```
+
+`--out` 生成的 `tests/evals/last-c4-gate.json` 属本地报告，已加入 `.gitignore`，不提交。

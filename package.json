@@ -17,7 +17,8 @@
     "package:win": "pnpm build && node scripts/package.mjs win",
     "package:mac": "pnpm build && node scripts/package.mjs mac",
     "package:linux": "pnpm build && node scripts/package.mjs linux",
-    "install:local": "pnpm package && node scripts/install.mjs"
+    "install:local": "pnpm package && node scripts/install.mjs",
+    "test:c4": "node tests/evals/c4-gate.cjs"
   },
   "keywords": [],
   "homepage": "https://github.com/siatom/petrel-browser",
