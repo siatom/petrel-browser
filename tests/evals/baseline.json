@@ -1,0 +1,157 @@
+{
+  "version": 1,
+  "kind": "a9-eval-baseline",
+  "description": "A9 回归评测基线（由 node tests/evals/run-evals.cjs --write-baseline 真实运行生成）",
+  "generatedAt": "2026-12-31T18:09:35.130Z",
+  "node": "v22.23.4",
+  "platform": "win32",
+  "thresholds": {
+    "avgInputTokensMaxIncrease": 0.1,
+    "peakInputTokensMaxIncrease": 0.1,
+    "successRateDrop": 0
+  },
+  "sources": {
+    "inputTokens": "mock usage.inputTokens = estimateRequestTokens(实际请求).total（可由 mockScript[].usage 覆盖）",
+    "cachedTokens": "模拟稳定前缀缓存命中 = floor((estimate.system + estimate.tools) * 0.8)（可由 mockScript[].usage 覆盖）",
+    "outputTokens": "estimateTokens(content) + estimateTokens(toolCalls)（可由 mockScript[].usage 覆盖）",
+    "timings": "模型等待/首 token 来自 scripted mock service；工具本地耗时来自 mock browser 包装计时（span 归因到对应工具）；preprocessMs 为 snapshot.budget.lastPreprocessMs（最后一次请求）；峰值事件循环延迟来自 perf_hooks.monitorEventLoopDelay（分辨率 5ms，仅任务运行期间启用）"
+  },
+  "aggregate": {
+    "tasks": 5,
+    "passed": 5,
+    "successRate": 1,
+    "avgSteps": 5.6,
+    "peakSteps": 21,
+    "avgInputTokens": 31911.6,
+    "peakInputTokens": 132468,
+    "totalInputTokens": 159558,
+    "avgCachedTokens": 16628.4,
+    "peakCachedTokens": 62370,
+    "cacheHitRate": 0.521077,
+    "avgOutputTokens": 142.6,
+    "peakOutputTokens": 483,
+    "avgTotalMs": 536.8,
+    "peakTotalMs": 1564,
+    "avgFirstTokenMs": 12.79,
+    "avgModelWaitMs": 115.56,
+    "avgToolLocalMs": 38.89,
+    "avgPreprocessMs": 2.99,
+    "peakEventLoopLagMs": 39.22,
+    "totalChatCalls": 53
+  },
+  "tasks": {
+    "page-read": {
+      "passed": true,
+      "success": true,
+      "steps": 1,
+      "chatCalls": 2,
+      "inputTokens": 3863,
+      "cachedTokens": 2970,
+      "outputTokens": 47,
+      "totalMs": 163,
+      "firstTokenMs": 26.114,
+      "modelWaitMs": 36.074,
+      "toolLocalMs": 2.411,
+      "preprocessMs": 4.095,
+      "peakEventLoopLagMs": 39.223,
+      "decisionSequence": [
+        "read_page:allow"
+      ]
+    },
+    "form-action": {
+      "passed": true,
+      "success": true,
+      "steps": 2,
+      "chatCalls": 3,
+      "inputTokens": 7725,
+      "cachedTokens": 5844,
+      "outputTokens": 53,
+      "totalMs": 733,
+      "firstTokenMs": 5.521,
+      "modelWaitMs": 34.747,
+      "toolLocalMs": 18.173,
+      "preprocessMs": 2,
+      "peakEventLoopLagMs": 26.345,
+      "decisionSequence": [
+        "type_text:confirm",
+        "click_element:confirm"
+      ]
+    },
+    "network-debug": {
+      "passed": true,
+      "success": true,
+      "steps": 2,
+      "chatCalls": 3,
+      "inputTokens": 8751,
+      "cachedTokens": 6654,
+      "outputTokens": 78,
+      "totalMs": 150,
+      "firstTokenMs": 9.24,
+      "modelWaitMs": 63.383,
+      "toolLocalMs": 11.811,
+      "preprocessMs": 2.856,
+      "peakEventLoopLagMs": 31.85,
+      "decisionSequence": [
+        "get_network_requests:allow",
+        "get_response_body:allow"
+      ]
+    },
+    "confirm-deny": {
+      "passed": true,
+      "success": true,
+      "steps": 2,
+      "chatCalls": 3,
+      "inputTokens": 6751,
+      "cachedTokens": 5304,
+      "outputTokens": 52,
+      "totalMs": 74,
+      "firstTokenMs": 4.252,
+      "modelWaitMs": 30.842,
+      "toolLocalMs": 0,
+      "preprocessMs": 1.219,
+      "peakEventLoopLagMs": 24.527,
+      "decisionSequence": [
+        "clear_history:deny",
+        "clear_history:blocked"
+      ]
+    },
+    "long-conversation": {
+      "passed": true,
+      "success": true,
+      "steps": 21,
+      "chatCalls": 42,
+      "inputTokens": 132468,
+      "cachedTokens": 62370,
+      "outputTokens": 483,
+      "totalMs": 1564,
+      "firstTokenMs": 18.832,
+      "modelWaitMs": 412.731,
+      "toolLocalMs": 162.032,
+      "preprocessMs": 4.791,
+      "peakEventLoopLagMs": 31.441,
+      "decisionSequence": [
+        "read_page:allow",
+        "read_page:allow",
+        "read_page:allow",
+        "read_page:allow",
+        "read_page:allow",
+        "read_page:allow",
+        "read_page:allow",
+        "read_page:allow",
+        "read_page:allow",
+        "read_page:allow",
+        "read_page:allow",
+        "read_page:allow",
+        "read_page:allow",
+        "read_page:allow",
+        "read_page:allow",
+        "read_page:allow",
+        "read_page:allow",
+        "read_page:allow",
+        "read_page:allow",
+        "read_page:allow",
+        "read_page:allow"
+      ]
+    }
+  }
+}
