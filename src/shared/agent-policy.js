@@ -108,6 +108,63 @@ const POLICY_MODE_LIST = Object.freeze(['strict', 'standard']);
 const RUNTIME_MODES = Object.freeze({ READONLY: 'readonly', STANDARD: 'standard', AGENT: 'agent' });
 const RUNTIME_MODE_LIST = Object.freeze(['readonly', 'standard', 'agent']);
 
+/**
+ * 运行模式能力矩阵（A8，2.2）：三种会话模式在「能力 / 成本 / 安全」上的显式差异。
+ * - readonly（只读）：仅 R0/R1 与 L0/L1；L2 外发与 R2/R3 动作直接拒绝；工具集仅只读工具；
+ *   自动上下文预算收紧到 600 token；关闭常驻采集、截图与视觉预取。
+ * - standard（标准）：默认策略与预算（自动上下文 1200 token）；全部工具；R2 按策略确认。
+ * - agent（代理）：与 standard 同等预算上限，但放宽 L1/L2 确认记忆粒度（允许会话级与站点级记忆），
+ *   常驻采集可按需开启；仍守全部硬规则（L3 恒脱敏、R3 每次确认、无痕收紧、预算硬上限）。
+ * 注意：能力矩阵只描述上限，不放宽任何硬规则；实际判定仍由 resolveActionDecision/resolveEgressDecision 给出。
+ */
+const RUNTIME_MODE_CAPS = Object.freeze({
+  readonly: Object.freeze({
+    id: 'readonly',
+    toolScope: 'readonly',
+    egressMaxLevel: 'L1',
+    autoContextTokens: 600,
+    memoryGranularity: 'none',
+    confirmMemory: false,
+    collect: 'off',
+    screenshot: false,
+    screenshotPrefetch: false,
+    labelKey: 'agent.policy.mode.readonly',
+    description: '仅读取与可逆本地操作；敏感外发与写操作一律拒绝',
+  }),
+  standard: Object.freeze({
+    id: 'standard',
+    toolScope: 'all',
+    egressMaxLevel: 'L2',
+    autoContextTokens: 1200,
+    memoryGranularity: 'session',
+    confirmMemory: true,
+    collect: 'on-demand',
+    screenshot: true,
+    screenshotPrefetch: false,
+    labelKey: 'agent.policy.mode.standard',
+    description: '默认策略与预算；外部影响操作与敏感外发需确认',
+  }),
+  agent: Object.freeze({
+    id: 'agent',
+    toolScope: 'all',
+    egressMaxLevel: 'L2',
+    autoContextTokens: 1200,
+    memoryGranularity: 'site',
+    confirmMemory: true,
+    collect: 'on-demand',
+    screenshot: true,
+    screenshotPrefetch: false,
+    labelKey: 'agent.policy.mode.agent',
+    description: '放宽确认记忆粒度（会话/站点级），仍守硬规则与预算上限',
+  }),
+});
+
+/** 取运行模式能力（未知/非法回退 standard，默认最稳妥）。 */
+function getRuntimeModeCaps(mode) {
+  const key = typeof mode === 'string' ? mode.trim().toLowerCase() : '';
+  return RUNTIME_MODE_CAPS[key] || RUNTIME_MODE_CAPS.standard;
+}
+
 /** 策略优先级（2.3，由高到低） */
 const POLICY_PRIORITY = Object.freeze(['hard', 'incognito', 'strictMode', 'siteRule', 'sessionGrant', 'toolDefault']);
 
@@ -201,6 +258,8 @@ module.exports = {
   POLICY_MODE_LIST,
   RUNTIME_MODES,
   RUNTIME_MODE_LIST,
+  RUNTIME_MODE_CAPS,
+  getRuntimeModeCaps,
   POLICY_PRIORITY,
   POLICY_REASONS,
   CONFIRM_SCOPES,
