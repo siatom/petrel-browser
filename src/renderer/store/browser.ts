@@ -20,7 +20,7 @@ export const state = reactive<BrowserState>({
   theme: { mode: 'system', dark: false, message: '' },
   font: { size: 16, standard: '', serif: '', sansSerif: '', monospace: '', math: '', message: '' },
   ui: { font: '', size: 'standard', message: '' },
-  defaultBrowser: { supported: false, isDefault: false, registered: false, ready: false, message: '' },
+  defaultBrowser: { supported: false, isDefault: false, registered: false, readonly: false, ready: false, message: '' },
   about: {
     version: '', githubUrl: 'https://github.com/siatom/petrel-browser', autoCheck: true, status: 'idle',
     latestVersion: '', releaseUrl: '', assetName: '', canInstall: false, progress: 0, message: '',
@@ -47,7 +47,6 @@ export const state = reactive<BrowserState>({
   passwordMessage: '',
   passwordReady: false,
   translationStatus: '',
-  find: null,
 });
 
 export const downloads = reactive<{ rows: DownloadRow[] }>({ rows: [] });
@@ -71,7 +70,6 @@ export interface AddressInput {
 const addressInputCallbacks = new Set<Callback<AddressInput>>();
 const bookmarkCommandCallbacks = new Set<Callback<BookmarkCommand>>();
 const focusCallbacks = new Set<() => void>();
-const findFocusCallbacks = new Set<() => void>();
 const resizeCallbacks = new Set<(width: number) => void>();
 let pendingBookmarkCommand: { command: BookmarkCommand; at: number } | null = null;
 
@@ -94,10 +92,6 @@ export function onBookmarkCommand(callback: Callback<BookmarkCommand>): void {
 
 export function onFocus(callback: () => void): void {
   focusCallbacks.add(callback);
-}
-
-export function onFindFocus(callback: () => void): void {
-  findFocusCallbacks.add(callback);
 }
 
 export function onResize(callback: (width: number) => void): void {
@@ -134,9 +128,6 @@ export async function initStore(): Promise<void> {
   });
   bridge.onFocus(() => {
     for (const callback of focusCallbacks) callback();
-  });
-  bridge.onFindFocus(() => {
-    for (const callback of findFocusCallbacks) callback();
   });
   bridge.onResize(width => {
     for (const callback of resizeCallbacks) callback(width);

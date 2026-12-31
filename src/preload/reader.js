@@ -255,6 +255,23 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
   #petrel-reader-root .petrel-reader-brand span { display: none; }
   #petrel-reader-root .petrel-reader-article { width: min(var(--reader-width), calc(100% - 32px)); padding-top: 34px; }
 }
+@media print {
+  html[data-petrel-reader],
+  html[data-petrel-reader] body { height: auto !important; overflow: visible !important; background: #fff !important; }
+  #petrel-reader-root {
+    position: static !important; height: auto !important; overflow: visible !important;
+    background: #fff !important;
+    --reader-bg: #fff !important; --reader-text: #1b1b1b !important; --reader-muted: #555 !important;
+    --reader-line: #d8d8d8 !important; --reader-accent: #1f5c3f !important;
+    --reader-code-bg: #f4f4f4 !important; --reader-quote-bg: #f6f6f6 !important; --reader-quote-text: #333 !important;
+  }
+  #petrel-reader-root .petrel-reader-bar,
+  #petrel-reader-root .petrel-reader-menu { display: none !important; }
+  #petrel-reader-root .petrel-reader-article {
+    width: auto !important; max-width: none !important; margin: 0 !important; padding: 0 !important;
+  }
+  #petrel-reader-root .petrel-reader-article pre { overflow: visible !important; }
+}
 `;
   }
 

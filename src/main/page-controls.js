@@ -1,6 +1,6 @@
 const zoomFactors = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 
-function createPageControls({ window, getPage, publish }) {
+function createPageControls({ window, getPage, publish, onPrint }) {
   function state() {
     const page = getPage();
     const factor = page?.getZoomFactor() ?? 1;
@@ -11,6 +11,7 @@ function createPageControls({ window, getPage, publish }) {
       canResetZoom: Boolean(page && Math.abs(factor - 1) > 0.001),
       fullScreen: window.isFullScreen(),
       devToolsOpen: (page ?? window.webContents).isDevToolsOpened(),
+      canPrint: Boolean(page && !page.isDestroyed()),
     };
   }
 
@@ -36,6 +37,7 @@ function createPageControls({ window, getPage, publish }) {
     else if (action === 'fullscreen') window.setFullScreen(!window.isFullScreen());
     else if (action === 'exit-fullscreen') window.setFullScreen(false);
     else if (action === 'devtools') toggleDevTools();
+    else if (action === 'print') onPrint?.();
     else return false;
     return true;
   }
@@ -47,7 +49,8 @@ function createPageControls({ window, getPage, publish }) {
     let action;
     if (control && !input.alt && ['+', '=', 'add', '-', 'subtract', '0'].includes(key)) {
       action = key === '0' ? 'zoom-reset' : ['-', 'subtract'].includes(key) ? 'zoom-out' : 'zoom-in';
-    } else if (!control && !input.shift && key === 'f11') action = 'fullscreen';
+    } else if (control && !input.alt && !input.shift && key === 'p') action = 'print';
+    else if (!control && !input.shift && key === 'f11') action = 'fullscreen';
     else if (input.control && input.meta && !input.alt && !input.shift && key === 'f') action = 'fullscreen';
     else if ((!control && !input.shift && key === 'f12') ||
       (input.control && input.shift && !input.alt && key === 'i') ||

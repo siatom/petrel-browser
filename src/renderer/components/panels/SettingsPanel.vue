@@ -313,6 +313,7 @@ const defaultBrowserDetail = computed(() => {
   if (!browser.ready) return t('settings.defaultBrowser.detail.checking');
   if (!browser.supported) return t('settings.defaultBrowser.detail.unsupported');
   if (browser.isDefault) return t('settings.defaultBrowser.detail.isDefault');
+  if (browser.readonly) return t('settings.defaultBrowser.detail.readonly');
   if (browser.registered) return t('settings.defaultBrowser.detail.registered');
   return t('settings.defaultBrowser.detail.unregistered');
 });
@@ -704,11 +705,11 @@ function applyCustomUrls(): void {
                   <span>{{ defaultBrowserBadge }}</span>
                 </span>
                 <p>{{ defaultBrowserDetail }}</p>
-                <p v-if="state.defaultBrowser.ready && state.defaultBrowser.supported && !state.defaultBrowser.isDefault && state.defaultBrowser.registered" class="default-browser-registered">
+                <p v-if="state.defaultBrowser.ready && state.defaultBrowser.supported && !state.defaultBrowser.isDefault && !state.defaultBrowser.readonly && state.defaultBrowser.registered" class="default-browser-registered">
                   {{ t('settings.defaultBrowser.registeredNote') }}
                 </p>
                 <button
-                  v-if="state.defaultBrowser.ready && state.defaultBrowser.supported && !state.defaultBrowser.isDefault"
+                  v-if="state.defaultBrowser.ready && state.defaultBrowser.supported && !state.defaultBrowser.isDefault && !state.defaultBrowser.readonly"
                   class="settings-link"
                   @click="act('default-browser-set')"
                 >{{ t('settings.defaultBrowser.setDefault') }}</button>

@@ -5,7 +5,6 @@ import TabBar from './components/TabBar.vue';
 import Toolbar from './components/Toolbar.vue';
 import PasswordOffer from './components/PasswordOffer.vue';
 import BookmarkBar from './components/BookmarkBar.vue';
-import FindBar from './components/FindBar.vue';
 import HomePage from './components/HomePage.vue';
 import ErrorPage from './components/ErrorPage.vue';
 
@@ -55,7 +54,6 @@ const mainStyle = computed(() => {
     <Toolbar />
     <PasswordOffer />
     <BookmarkBar />
-    <FindBar />
   </header>
   <main :style="mainStyle">
     <TranslationPanel v-if="opened.translation" />

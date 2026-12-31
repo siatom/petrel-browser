@@ -37,6 +37,7 @@ const state = reactive<ToolsMenuState>({
   fullScreen: false,
   devToolsOpen: false,
   canFind: false,
+  canPrint: false,
   dark: false,
   themeMode: 'system',
 });
@@ -165,7 +166,6 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </div>
-      <div class="menu-separator" role="separator"></div>
 
       <div class="zoom-row">
         <div class="zoom-label">
@@ -232,6 +232,17 @@ onBeforeUnmount(() => {
         <span class="menu-shortcut">{{ devToolsShortcut }}</span>
       </button>
       <div class="menu-separator" role="separator"></div>
+      <button class="menu-item" type="button" role="menuitem" :disabled="!state.canPrint" @click="run('print')">
+        <span class="menu-icon menu-icon-svg" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/>
+            <path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/>
+            <rect x="6" y="14" width="12" height="8" rx="1"/>
+          </svg>
+        </span>
+        <span class="menu-label">{{ t('toolsmenu.print') }}</span>
+        <span class="menu-shortcut">{{ shortcutLabel('Ctrl+P') }}</span>
+      </button>
       <button class="menu-item" type="button" role="menuitem" :disabled="!state.canFind" @click="run('find')">
         <span class="menu-icon" aria-hidden="true" :style="iconStyle('search')"></span>
         <span class="menu-label">{{ t('toolsmenu.find') }}</span>
@@ -266,10 +277,12 @@ onBeforeUnmount(() => {
 .menu-icon { flex: none; width: 16px; height: 16px; background-repeat: no-repeat; }
 .menu-icon-info { display: grid; place-items: center; }
 .menu-icon-info svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.menu-icon-svg { display: grid; place-items: center; }
+.menu-icon-svg svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu-shortcut { flex: none; color: var(--muted); font-size: calc(11px * var(--ui-font-scale, 1)); letter-spacing: .01em; }
 .menu-separator { height: 1px; margin: 5px 6px; background: var(--line); }
-.zoom-row { display: flex; align-items: center; height: 38px; padding: 0 4px 0 10px; gap: 1px; }
+.zoom-row { display: flex; align-items: center; height: 40px; padding: 0 4px 0 10px; gap: 1px; }
 .zoom-label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 .zoom-glyph, .zoom-button svg {
   width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2;
@@ -287,7 +300,7 @@ onBeforeUnmount(() => {
 .zoom-button:not(:disabled):active, .zoom-value:not(:disabled):active { background: var(--pressed); }
 .zoom-button:focus-visible, .zoom-value:focus-visible { outline-offset: -2px; }
 .zoom-divider { flex: none; width: 1px; height: 18px; margin: 0 5px; background: var(--line); }
-.appearance-row { display: flex; align-items: center; height: 42px; padding: 0 4px 0 10px; gap: 8px; }
+.appearance-row { display: flex; align-items: center; height: 40px; padding: 0 4px 0 10px; gap: 8px; }
 .appearance-label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 .appearance-glyph { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .appearance-glyph .dot { fill: currentColor; stroke: none; }

@@ -25,6 +25,7 @@ export default defineConfig({
     toolsMenu: fileURLToPath(new URL('./src/renderer/tools-menu.html', import.meta.url)),
     siteControls: fileURLToPath(new URL('./src/renderer/site-controls.html', import.meta.url)),
     adblockPopup: fileURLToPath(new URL('./src/renderer/adblock-popup.html', import.meta.url)),
+    findPopup: fileURLToPath(new URL('./src/renderer/find-popup.html', import.meta.url)),
     fullscreenExit: fileURLToPath(new URL('./src/renderer/fullscreen-exit.html', import.meta.url)),
   },
   plugins: [vue(), devCsp()],

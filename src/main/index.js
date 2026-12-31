@@ -20,8 +20,10 @@ const { menuItem, menuIconDataUrl } = require('./menu-icons');
 const { createPageControls } = require('./page-controls');
 const { createAddressSuggestions } = require('./address-suggestions');
 const { createToolsMenu } = require('./tools-menu');
+const { createPrintDialog } = require('./print-dialog');
 const { createSiteControls } = require('./site-controls');
 const { createAdblockPopup } = require('./adblock-popup');
+const { createFindPopup } = require('./find-popup');
 const { createAdBlock } = require('./adblock');
 const { createFullscreenExit } = require('./fullscreen-exit');
 const { readerState, canReadPage } = require('./reader');
@@ -103,9 +105,11 @@ let bookmarkRenaming = false;
 let toolsOpen = false;
 let pageControls;
 let toolsMenu;
+let printDialog;
 let aboutUpdater;
 let siteControls;
 let adblockPopup;
+let findPopup;
 let adBlocker;
 let fullscreenExit;
 let fullscreenWatcher;
@@ -120,7 +124,7 @@ let downloadSettings = defaultDownloadSettings();
 let downloadSettingsMessage = '';
 const fontApplyQueues = new WeakMap();
 let defaultBrowserService;
-let defaultBrowserState = { supported: false, isDefault: false, registered: false, ready: false };
+let defaultBrowserState = { supported: false, isDefault: false, registered: false, readonly: false, ready: false };
 let defaultBrowserMessage = '';
 let defaultBrowserOpening = false;
 let browsingHistory;
@@ -152,7 +156,6 @@ let lastPublishedTopSites;
 let lastPublishedTabs = new Map();
 let lastPublishedTabOrder = '';
 let lastPublishedControls;
-let lastPublishedFind;
 let topSitesCache;
 let topSitesTimer;
 let resizeTimer;
@@ -636,8 +639,6 @@ function buildStateMessage(full = false) {
   const offer = passwordOffer && { origin: passwordOffer.origin, username: passwordOffer.username };
   const topSites = currentTopSites();
   const controls = pageControls.state();
-  const activeTab = tabs.get(active);
-  const find = !panel && activeTab?.findOpen ? { query: activeTab.findQuery, ...activeTab.findResult } : null;
   // 标量/轻量字段逐项比对，只下发发生变化的部分，避免每次发布都跨进程传输整包配置。
   const fields = {
     language: i18n.getLanguage(),
@@ -666,11 +667,9 @@ function buildStateMessage(full = false) {
   if (full) {
     message.tabs = state;
     message.pageControls = controls;
-    message.find = find;
     lastPublishedTabs = new Map(state.map(tab => [tab.id, tab]));
     lastPublishedTabOrder = order;
     lastPublishedControls = controls;
-    lastPublishedFind = find;
   } else {
     if (order !== lastPublishedTabOrder) {
       lastPublishedTabOrder = order;
@@ -689,10 +688,6 @@ function buildStateMessage(full = false) {
     if (!shallowEqual(controls, lastPublishedControls)) {
       lastPublishedControls = controls;
       message.pageControls = controls;
-    }
-    if (!shallowEqual(find, lastPublishedFind)) {
-      lastPublishedFind = find;
-      message.find = find;
     }
   }
   if (full || bookmarks !== lastPublishedBookmarks) {
@@ -717,6 +712,7 @@ function publishFull() {
   toolsMenu?.update();
   siteControls?.update();
   adblockPopup?.update();
+  syncFindPopup();
 }
 
 function publish() {
@@ -730,6 +726,7 @@ function publish() {
   toolsMenu?.update();
   siteControls?.update();
   adblockPopup?.update();
+  syncFindPopup();
 }
 
 function recordVisit(tab, rawUrl) {
@@ -1061,7 +1058,7 @@ function buildBookmarkFolderMenu(id, icons, start) {
 function layout() {
   if (!window || window.isDestroyed()) return;
   const [width, height] = window.getContentSize();
-  const top = window.isFullScreen() ? 0 : chromeHeight + (passwordOffer ? 48 : 0) + (showBookmarkBar() ? bookmarkBarHeight : 1) + (!panel && tabs.get(active)?.findOpen ? 44 : 0);
+  const top = window.isFullScreen() ? 0 : chromeHeight + (passwordOffer ? 48 : 0) + (showBookmarkBar() ? bookmarkBarHeight : 1);
   // 海燕侧栏可停靠左右两侧，网页视图让出侧栏宽度以保持并排可见。
   const sidebar = agentSidebarWidth(width);
   const pageWidth = Math.max(0, width - sidebar);
@@ -1077,6 +1074,7 @@ function layout() {
     view.setVisible(visible);
     if (visible) view.setBounds({ x: pageX, y: top, width: pageWidth, height: Math.max(0, height - top) });
   }
+  findPopup?.reposition();
 }
 
 function select(id) {
@@ -1193,14 +1191,38 @@ function reloadTab(tab, bypassCache) {
   else tab.view.webContents.reload();
 }
 
+function findPopupState() {
+  const tab = tabs.get(active);
+  if (panel || !tab?.findOpen || !tab.view || tab.home || tab.error) return null;
+  return {
+    query: tab.findQuery,
+    activeMatchOrdinal: tab.findResult.activeMatchOrdinal,
+    matches: tab.findResult.matches,
+    dark: nativeTheme.shouldUseDarkColors,
+    language: i18n.getLanguage(),
+    ui: uiAppearanceSnapshot(),
+  };
+}
+
+// 弹窗悬浮在页面右上角：位于工具栏（含密码提示条与书签栏）下方，全屏时贴近顶部。
+function findPopupTop() {
+  if (window.isFullScreen()) return 8;
+  return chromeHeight + (passwordOffer ? 48 : 0) + (showBookmarkBar() ? bookmarkBarHeight : 1) + 6;
+}
+
+function syncFindPopup() {
+  if (!findPopup) return;
+  if (findPopupState()) findPopup.show();
+  else findPopup.hide();
+}
+
 function openFind() {
   const tab = tabs.get(active);
   if (!tab || tab.home || tab.error || panel || !tab.view) return;
   tab.findOpen = true;
   layout();
   publish();
-  window.webContents.focus();
-  send('browser:find-focus');
+  findPopup?.focus();
 }
 
 function findInTab(query, forward, next) {
@@ -1219,12 +1241,15 @@ function findInTab(query, forward, next) {
 
 function closeFind() {
   const tab = tabs.get(active);
-  if (!tab?.findOpen || !tab.view) return;
+  if (!tab?.findOpen) {
+    findPopup?.hide();
+    return;
+  }
   tab.findOpen = false;
-  tab.view.webContents.stopFindInPage('clearSelection');
+  tab.view?.webContents.stopFindInPage('clearSelection');
   layout();
   publish();
-  tab.view.webContents.focus();
+  tab.view?.webContents.focus();
 }
 
 function privateTabItem() {
@@ -1567,7 +1592,7 @@ async function refreshDefaultBrowser(force = false) {
   try {
     status = await service.status();
   } catch {
-    status = { supported: service.supported, isDefault: false, registered: false };
+    status = { supported: service.supported, isDefault: false, registered: false, readonly: Boolean(service.readonly) };
   }
   if (check !== defaultBrowserCheck || service !== defaultBrowserService) return;
   defaultBrowserState = { ...status, ready: true };
@@ -1586,6 +1611,11 @@ async function requestDefaultBrowser() {
   if (!defaultBrowserService || defaultBrowserOpening) return;
   if (!defaultBrowserService.supported) {
     defaultBrowserMessage = t('defaultBrowser.error.unsupported');
+    publish();
+    return;
+  }
+  if (defaultBrowserService.readonly) {
+    defaultBrowserMessage = t('defaultBrowser.error.devReadonly');
     publish();
     return;
   }
@@ -1622,8 +1652,9 @@ function openDataDialog(origin) {
   if (dataWindow || clearingData) return;
   addressSuggestions.close('dismiss');
   dataTarget = origin ? { id: active, origin } : null;
+  const english = i18n.getLanguage() === 'en-US';
   const child = new BrowserWindow({
-    parent: window, modal: true, show: false, width: 516, height: origin ? 554 : 574, useContentSize: true,
+    parent: window, modal: true, show: false, width: 516, height: origin ? (english ? 606 : 554) : (english ? 622 : 574), useContentSize: true,
     icon: windowIcon,
     resizable: false, minimizable: false, maximizable: false, autoHideMenuBar: true,
     title: origin ? t('data.title.site') : t('data.title.all'),
@@ -1648,6 +1679,43 @@ function openDataDialog(origin) {
 
 function trustDataDialog(event) {
   return dataWindow && event.sender === dataWindow.webContents && event.senderFrame === event.sender.mainFrame;
+}
+
+function printDialogUrl({ title, url }) {
+  const href = new URL(window.webContents.getURL());
+  href.searchParams.delete('dataDialog');
+  href.searchParams.set('printDialog', '1');
+  href.searchParams.set('printTitle', title ?? '');
+  href.searchParams.set('printUrl', url ?? '');
+  href.searchParams.set('theme', nativeTheme.shouldUseDarkColors ? 'dark' : 'light');
+  href.searchParams.set('language', i18n.getLanguage());
+  href.searchParams.set('uiFont', uiSettings.font);
+  href.searchParams.set('uiSize', uiSettings.size);
+  return href.href;
+}
+
+function openPrintDialog() {
+  const tab = tabs.get(active);
+  const page = tab?.view?.webContents;
+  if (!tab || panel || tab.home || tab.error || !page || page.isDestroyed()) return false;
+  toolsMenu?.close();
+  addressSuggestions?.close('dismiss');
+  let title = page.getTitle() || '';
+  let url = '';
+  try {
+    url = httpUrl(page.getURL()) || '';
+  } catch {
+    url = '';
+  }
+  if (!title && url) {
+    try {
+      title = new URL(url).host;
+    } catch {
+      title = '';
+    }
+  }
+  printDialog.open({ page, title: title.slice(0, 300), url: url.slice(0, 2048) });
+  return true;
 }
 
 async function deleteBrowserData(event, selection, minutes) {
@@ -2347,7 +2415,7 @@ function stopFullscreenWatch() {
 function shortcuts(event, input) {
   if (input.type !== 'keyDown') return;
   const key = input.key.toLowerCase();
-  if (dataWindow) return;
+  if (dataWindow || printDialog?.isOpen()) return;
   if ((input.control || input.meta) && input.shift && !input.alt && (key === 'delete' || (isMac && key === 'backspace'))) {
     event.preventDefault();
     openDataDialog(null);
@@ -2752,6 +2820,7 @@ function handleReaderEvent(event, payload) {
 
 function handle(event, action, value) {
   if (action === 'dismiss-data-dialog' && trustDataDialog(event)) return dataWindow.close();
+  if (action === 'dismiss-print-dialog' && printDialog?.trust(event)) return printDialog.close();
   if (!trustShell(event)) return;
   if (pageControls.act(action)) return;
   const tab = tabs.get(active);
@@ -2986,6 +3055,7 @@ function schedulePrewarm() {
     [800, () => siteControls?.prewarm()],
     [1050, () => fullscreenExit?.prewarm()],
     [1300, () => adblockPopup?.prewarm()],
+    [1550, () => findPopup?.prewarm()],
   ];
   for (const [delay, run] of steps) {
     const timer = setTimeout(() => {
@@ -3044,6 +3114,8 @@ app.whenReady().then(() => {
     execPath: process.execPath,
     appPath: app.isPackaged ? null : app.getAppPath(),
     development: !app.isPackaged && process.argv.includes('--dev'),
+    // 未打包运行时只读检测，避免开发态把系统注册表写成 electron.exe + 源码目录。
+    readonly: !app.isPackaged,
     openSettings: uri => shell.openExternal(uri),
   });
   loadBookmarks();
@@ -3121,6 +3193,13 @@ app.whenReady().then(() => {
       return tab && !panel && !tab.home && !tab.error ? tab.view?.webContents ?? null : null;
     },
     publish,
+    onPrint: () => { openPrintDialog(); },
+  });
+  printDialog = createPrintDialog({
+    owner: window,
+    icon: windowIcon,
+    rendererUrl: params => printDialogUrl(params),
+    t,
   });
   toolsMenu = createToolsMenu({
     owner: window,
@@ -3178,6 +3257,16 @@ app.whenReady().then(() => {
     rendererUrl: devServer ? new URL('/adblock-popup.html', devServer).href
       : pathToFileURL(path.join(__dirname, '../../dist/renderer/adblock-popup.html')).href,
     getState: adblockPopupState,
+  });
+  findPopup = createFindPopup({
+    owner: window,
+    rendererUrl: devServer ? new URL('/find-popup.html', devServer).href
+      : pathToFileURL(path.join(__dirname, '../../dist/renderer/find-popup.html')).href,
+    getState: findPopupState,
+    getTop: findPopupTop,
+    onFind: value => findInTab(value?.query, value?.forward !== false, value?.next === true),
+    onClose: () => closeFind(),
+    handleInput: shortcuts,
   });
   const fullscreenExitUrl = devServer ? new URL('/fullscreen-exit.html', devServer) : pathToFileURL(path.join(__dirname, '../../dist/renderer/fullscreen-exit.html'));
   fullscreenExit = createFullscreenExit({

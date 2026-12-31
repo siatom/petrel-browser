@@ -233,7 +233,7 @@ function restore(): void {
       <img :src="activeEngine.icon" width="16" height="16" alt="" draggable="false">
       <select id="engine" v-model="engine" :title="t('address.switchEngineTitle', { engine: engineLabel })" :aria-label="t('address.switchEngineLabel', { engine: engineLabel })" @change="changeEngine">
         <optgroup v-for="group in groups" :key="group.label" :label="group.label">
-          <option v-for="item in group.items" :key="item.id" :value="item.id" :style="{ '--engine-icon': 'url(' + item.icon + ')' }">
+          <option v-for="item in group.items" :key="item.id" :value="item.id" :style="{ '--engine-icon': 'url(&quot;' + item.icon + '&quot;)' }">
             {{ engineDisplayName(item) }}
           </option>
         </optgroup>

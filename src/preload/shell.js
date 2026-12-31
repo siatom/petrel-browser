@@ -8,7 +8,6 @@ contextBridge.exposeInMainWorld('browser', {
   onDownloads: callback => ipcRenderer.on('browser:downloads', (_, rows) => callback(rows)),
   onFocus: callback => ipcRenderer.on('browser:focus', () => callback()),
   onBookmarkCommand: callback => ipcRenderer.on('browser:bookmark-command', (_, command) => callback(command)),
-  onFindFocus: callback => ipcRenderer.on('browser:find-focus', () => callback()),
   onResize: callback => ipcRenderer.on('browser:resize', (_, width) => callback(width)),
   managePassword: (action, value) => ipcRenderer.invoke('password:manage', action, value),
   clearBrowsingData: (selection, minutes) => ipcRenderer.invoke('browser:clear-data', selection, minutes),
@@ -28,4 +27,5 @@ contextBridge.exposeInMainWorld('browser', {
   manageAria2: (action, value) => ipcRenderer.invoke('aria2:settings', action, value),
   manageDownloadSettings: (action, value) => ipcRenderer.invoke('download:settings', action, value),
   listFonts: () => ipcRenderer.invoke('font:list'),
+  managePrint: (action, value) => ipcRenderer.invoke('print:manage', action, value),
 });

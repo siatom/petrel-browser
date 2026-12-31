@@ -1,8 +1,8 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { state } from './browser';
-import google from '../../../assets/engines/google.ico';
+import google from '../../../assets/engines/google.svg';
 import bing from '../../../assets/engines/bing.png';
-import chatgpt from '../../../assets/engines/chatgpt.png';
+import chatgpt from '../../../assets/engines/chatgpt.svg';
 import deepseek from '../../../assets/engines/deepseek.ico';
 import doubao from '../../../assets/engines/doubao.png';
 import searchIcon from '../../../assets/engines/search.svg';

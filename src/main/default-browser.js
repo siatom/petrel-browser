@@ -111,11 +111,19 @@ async function registerWindowsDefaultBrowser(registry, options) {
   return command;
 }
 
+// Windows 11 24H2+ 把用户在“默认应用”里的选择写入 UserChoiceLatest，旧的 UserChoice 会保留旧值。
+// 先读 UserChoiceLatest，缺失时再回退到旧位置。
+function userChoiceKey(protocol, latest) {
+  const base = URL_ASSOCIATIONS_KEY + '\\' + protocol;
+  return latest ? base + '\\UserChoiceLatest\\ProgId' : base + '\\UserChoice';
+}
+
 async function defaultBrowserStatus(registry, command) {
   const read = (key, name) => registry.getAsync ? registry.getAsync(key, name) : Promise.resolve(registry.get(key, name));
+  const choice = async protocol => (await read(userChoiceKey(protocol, true), 'ProgId')) || read(userChoiceKey(protocol, false), 'ProgId');
   const [http, https, registeredCommand] = await Promise.all([
-    read(URL_ASSOCIATIONS_KEY + '\\http\\UserChoice', 'ProgId'),
-    read(URL_ASSOCIATIONS_KEY + '\\https\\UserChoice', 'ProgId'),
+    choice('http'),
+    choice('https'),
     read(PROG_ID_KEY + '\\shell\\open\\command'),
   ]);
   const isDefault = http?.toLowerCase() === PROG_ID.toLowerCase() && https?.toLowerCase() === PROG_ID.toLowerCase();
@@ -125,13 +133,14 @@ async function defaultBrowserStatus(registry, command) {
 }
 
 function createDefaultBrowser({
-  platform = process.platform, execPath, appPath, development = false, registry, openSettings,
+  platform = process.platform, execPath, appPath, development = false, readonly = development, registry, openSettings,
 } = {}) {
   if (platform !== 'win32') {
     const unsupported = () => { throw Object.assign(new Error(t('defaultBrowser.error.unsupported')), { code: 'UNSUPPORTED' }); };
     return {
       supported: false,
-      status: async () => ({ supported: false, isDefault: false, registered: false }),
+      readonly: true,
+      status: async () => ({ supported: false, isDefault: false, registered: false, readonly: true }),
       register: unsupported,
       openSettings: async () => unsupported(),
     };
@@ -139,10 +148,14 @@ function createDefaultBrowser({
   const windowsRegistry = registry ?? createWindowsRegistry();
   const options = { execPath, appPath, development };
   const command = buildOpenCommand(options);
+  const readOnly = Boolean(readonly);
   return {
     supported: true,
-    status: () => defaultBrowserStatus(windowsRegistry, command).then(status => ({ supported: true, ...status })),
-    register: () => registerWindowsDefaultBrowser(windowsRegistry, options),
+    readonly: readOnly,
+    status: () => defaultBrowserStatus(windowsRegistry, command).then(status => ({ supported: true, readonly: readOnly, ...status })),
+    register: readOnly
+      ? async () => { throw Object.assign(new Error(t('defaultBrowser.error.devReadonly')), { code: 'READONLY' }); }
+      : () => registerWindowsDefaultBrowser(windowsRegistry, options),
     openSettings: async () => {
       if (!openSettings) throw new Error(t('defaultBrowser.error.missingOpenSettings'));
       await openSettings(DEFAULT_APPS_URI);
@@ -169,6 +182,7 @@ module.exports = {
   createWindowsRegistry,
   parseRegistryValue,
   registerWindowsDefaultBrowser,
+  defaultBrowserStatus,
   createDefaultBrowser,
   urlsFromCommandLine,
 };

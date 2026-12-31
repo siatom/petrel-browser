@@ -54,11 +54,7 @@ function onAutoCheck(event: Event): void {
         <span :style="{ width: state.about.progress + '%' }"></span>
       </div>
       <div class="about-update-actions">
-        <button class="about-action" type="button" :title="t('about.check')" :aria-label="t('about.check')" :disabled="checkDisabled" @click="manage('check')">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>
-          </svg>
-        </button>
+        <button class="settings-link about-check" type="button" :disabled="checkDisabled" @click="manage('check')">{{ t('about.check') }}</button>
         <button v-if="state.about.status === 'available' && state.about.canInstall" class="about-action primary" type="button"
           :title="t('about.download')" :aria-label="t('about.download')" @click="manage('download')">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -77,13 +73,12 @@ function onAutoCheck(event: Event): void {
       <button v-if="state.about.releaseUrl && state.about.status === 'available' && !state.about.canInstall" class="about-link about-release"
         @click="manage('open-release')">{{ state.about.releaseUrl }}</button>
       <p v-if="error" class="about-error" role="alert">{{ error }}</p>
-    </div>
-    <div class="settings-card">
-      <h2>{{ t('about.autoCheckSection') }}</h2>
-      <p>{{ t('about.autoCheckDescription') }}</p>
-      <label class="settings-option about-toggle">
-        <input type="checkbox" :checked="state.about.autoCheck" :disabled="busy" @change="onAutoCheck">{{ t('about.autoCheck') }}
-      </label>
+      <div class="about-auto-check">
+        <p>{{ t('about.autoCheckDescription') }}</p>
+        <label class="settings-option about-toggle">
+          <input type="checkbox" :checked="state.about.autoCheck" :disabled="busy" @change="onAutoCheck">{{ t('about.autoCheck') }}
+        </label>
+      </div>
     </div>
   </div>
 </template>
@@ -108,8 +103,11 @@ function onAutoCheck(event: Event): void {
 .about-action.primary:not(:disabled):hover { background: var(--primary-hover); }
 .about-action:disabled { opacity: .38; }
 .about-action svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.about-check { flex: none; display: inline-flex; align-items: center; height: 34px; padding: 0 14px; white-space: nowrap; }
 .about-percent { font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--muted); font-variant-numeric: tabular-nums; }
 .about-asset { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--muted); }
 .about-error { margin: 10px 0 0; font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--danger); }
-.about-toggle { margin-top: 12px; }
+.about-auto-check { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.about-auto-check p { margin: 0 0 12px; font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--muted); line-height: 1.8; }
+.about-toggle { margin-top: 0; }
 </style>

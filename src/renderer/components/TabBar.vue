@@ -20,6 +20,10 @@ function closeTab(id: number): void {
 
 function tabFavicon(tab: TabState): string {
   if (tab.incognito) return privateTabIcon;
+  if (tab.url.startsWith('petrel://')) {
+    if (tab.url === 'petrel://about') return petrelIcon;
+    return tab.favicon || defaultTabIcon;
+  }
   return tab.home ? petrelIcon : tab.favicon || defaultTabIcon;
 }
 

@@ -9,6 +9,7 @@
     "dev:renderer": "vite",
     "typecheck": "vue-tsc --noEmit",
     "test:login-autofill": "electron tests/login-autofill.test.cjs",
+    "test:default-browser": "node tests/default-browser.test.cjs",
     "build": "vite build",
     "start": "electron . --dev",
     "package": "pnpm build && node scripts/package.mjs",

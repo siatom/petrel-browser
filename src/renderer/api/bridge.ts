@@ -31,6 +31,7 @@ export interface DefaultBrowserState {
   supported: boolean;
   isDefault: boolean;
   registered: boolean;
+  readonly: boolean;
   ready: boolean;
   message: string;
 }
@@ -78,12 +79,6 @@ export interface PasswordSummary {
   id: string;
   origin: string;
   username: string;
-}
-
-export interface FindState {
-  query: string;
-  activeMatchOrdinal: number;
-  matches: number;
 }
 
 export interface PasswordOfferState {
@@ -227,7 +222,6 @@ export interface BrowserState {
   passwordMessage: string;
   passwordReady: boolean;
   translationStatus: string;
-  find: FindState | null;
 }
 
 export interface DownloadRow {
@@ -338,6 +332,29 @@ export interface AddressSuggestionState {
   ui?: UiAppearance;
 }
 
+export interface PrintPrinter {
+  name: string;
+  displayName: string;
+  description: string;
+  isDefault: boolean;
+}
+
+export interface PrintSettings {
+  deviceName: string;
+  copies: number;
+  color: boolean;
+  duplexMode: 'simplex' | 'longEdge' | 'shortEdge';
+  landscape: boolean;
+  printBackground: boolean;
+}
+
+export interface PrintManageResult {
+  printers?: PrintPrinter[];
+  ok?: boolean;
+  cancelled?: boolean;
+  error?: string;
+}
+
 export interface ToolsMenuState {
   zoomFactor: number;
   canZoomIn: boolean;
@@ -346,6 +363,7 @@ export interface ToolsMenuState {
   fullScreen: boolean;
   devToolsOpen: boolean;
   canFind: boolean;
+  canPrint: boolean;
   dark: boolean;
   themeMode: ThemeMode;
   language?: string;
@@ -389,6 +407,15 @@ export interface SiteControlsState {
   ui?: UiAppearance;
 }
 
+export interface FindPopupState {
+  query: string;
+  activeMatchOrdinal: number;
+  matches: number;
+  dark: boolean;
+  language?: string;
+  ui?: UiAppearance;
+}
+
 export interface Aria2State {
   command: string;
   resolved: string;
@@ -427,13 +454,13 @@ export interface BrowserBridge {
   manageAria2(action: string, value?: unknown): Promise<{ state?: Aria2State; error?: string }>;
   manageDownloadSettings(action: string, value?: unknown): Promise<DownloadSettingsResult>;
   listFonts(): Promise<{ fonts: string[] }>;
+  managePrint(action: string, value?: unknown): Promise<PrintManageResult>;
   act(action: string, value?: unknown): void;
   onState(callback: (state: BrowserStateUpdate) => void): void;
   initialState(): Promise<BrowserStateUpdate | null>;
   onDownloads(callback: (rows: DownloadRow[]) => void): void;
   onFocus(callback: () => void): void;
   onBookmarkCommand(callback: (command: BookmarkCommand) => void): void;
-  onFindFocus(callback: () => void): void;
   onResize(callback: (width: number) => void): void;
   managePassword(action: string, value?: unknown): Promise<PasswordResult>;
   clearBrowsingData(selection: string[], minutes: number): Promise<ActionError>;
@@ -461,6 +488,11 @@ declare global {
     };
     adblockPopup: {
       onState(callback: (state: AdblockPopupState) => void): void;
+      act(action: string, value?: unknown): void;
+    };
+    findPopup: {
+      onState(callback: (state: FindPopupState) => void): void;
+      onFocus(callback: () => void): void;
       act(action: string, value?: unknown): void;
     };
   }

@@ -111,6 +111,7 @@ h2 { margin: 0; font-family: var(--ui-font-family, "Segoe UI", "Microsoft YaHei 
 h3 { display: flex; justify-content: space-between; margin: 17px 0 8px; font-size: calc(13px * var(--ui-font-scale, 1)); line-height: 19px; font-weight: 600; }
 h3 span { color: var(--muted); font-weight: 400; font-size: calc(12px * var(--ui-font-scale, 1)); }
 .range { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; padding: 4px; background: var(--field); border-radius: 12px; }
+dialog:lang(en) .range { grid-template-columns: repeat(3, 1fr); }
 .range button { height: 32px; border-radius: 9px; color: var(--muted); font-size: calc(13px * var(--ui-font-scale, 1)); white-space: nowrap; }
 .range button:hover { background: var(--hover); color: var(--text); }
 .range button[aria-pressed=true] { background: var(--primary); color: white; font-weight: 600; }
