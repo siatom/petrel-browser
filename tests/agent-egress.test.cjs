@@ -917,7 +917,7 @@ async function testChatAIHook() {
       mock.restore();
     }
 
-    // ---- 无 beforeSend：Anthropic 请求体与原实现一致 ----
+    // ---- 无 beforeSend：Anthropic 请求体与原实现一致（C3 起 system/tools 带 Prompt 缓存标记） ----
     {
       const mock = installFetchMock(async () => ({
         ok: true,
@@ -935,8 +935,13 @@ async function testChatAIHook() {
         model: 'test-model',
         max_tokens: 4096,
         messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
-        system: 'S1',
-        tools: [{ name: 'wait', description: '等待', input_schema: { type: 'object', properties: {} } }],
+        system: [{ type: 'text', text: 'S1', cache_control: { type: 'ephemeral' } }],
+        tools: [{
+          name: 'wait',
+          description: '等待',
+          input_schema: { type: 'object', properties: {} },
+          cache_control: { type: 'ephemeral' },
+        }],
       });
       assert.strictEqual(result.content, 'hi there');
       mock.restore();

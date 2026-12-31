@@ -170,22 +170,70 @@ function parseToolArguments(value) {
   return {};
 }
 
-function normalizeUsage(input, output) {
+function normalizeUsage(input, output, cached) {
   const inputTokens = Math.max(0, Math.round(Number(input) || 0));
   const outputTokens = Math.max(0, Math.round(Number(output) || 0));
-  if (!inputTokens && !outputTokens) return undefined;
-  return { inputTokens, outputTokens };
+  const cachedTokens = Math.max(0, Math.round(Number(cached) || 0));
+  if (!inputTokens && !outputTokens && !cachedTokens) return undefined;
+  const usage = { inputTokens, outputTokens };
+  // 仅在缓存命中 > 0 时附带 cachedTokens；缺失 / 0 时保持原有字段形状。
+  if (cachedTokens > 0) usage.cachedTokens = cachedTokens;
+  return usage;
+}
+
+function firstPositive(...values) {
+  for (const value of values) {
+    if (value === undefined || value === null || value === '') continue;
+    const number = Number(value);
+    if (Number.isFinite(number) && number > 0) return Math.round(number);
+  }
+  return undefined;
+}
+
+// OpenAI 兼容（含 DeepSeek）：prompt_tokens_details.cached_tokens →
+// usage.cached_tokens → DeepSeek 的 prompt_cache_hit_tokens。
+function openaiCachedTokens(usage) {
+  if (!usage || typeof usage !== 'object') return undefined;
+  return firstPositive(
+    usage.prompt_tokens_details?.cached_tokens,
+    usage.cached_tokens,
+    usage.prompt_cache_hit_tokens,
+  );
+}
+
+// Anthropic：usage.input_tokens 只统计未命中缓存的输入，这里把 inputTokens 归一化为总输入
+// （input_tokens + cache_read_input_tokens + cache_creation_input_tokens），
+// cachedTokens 只统计缓存读取命中（cache_read_input_tokens）。
+function anthropicUsage(raw) {
+  if (!raw || typeof raw !== 'object') return {};
+  const pick = value => {
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    if (typeof value === 'string' && value.trim() && Number.isFinite(Number(value))) return Number(value);
+    return undefined;
+  };
+  const input = pick(raw.input_tokens);
+  const read = pick(raw.cache_read_input_tokens);
+  const creation = pick(raw.cache_creation_input_tokens);
+  const output = pick(raw.output_tokens);
+  const totalInput = input === undefined && read === undefined && creation === undefined
+    ? undefined
+    : (input ?? 0) + (read ?? 0) + (creation ?? 0);
+  return { input: totalInput, output, cached: read };
 }
 
 function extractUsage(protocol, data) {
   if (!data || typeof data !== 'object') return undefined;
-  if (protocol === 'anthropic') return normalizeUsage(data.usage?.input_tokens, data.usage?.output_tokens);
+  if (protocol === 'anthropic') {
+    const usage = anthropicUsage(data.usage);
+    return normalizeUsage(usage.input, usage.output, usage.cached);
+  }
   if (protocol === 'gemini') {
     const meta = data.usageMetadata;
-    return normalizeUsage(meta?.promptTokenCount, meta?.candidatesTokenCount);
+    return normalizeUsage(meta?.promptTokenCount, meta?.candidatesTokenCount, meta?.cachedContentTokenCount);
   }
   if (protocol === 'ollama') return normalizeUsage(data.prompt_eval_count, data.eval_count);
-  return normalizeUsage(data.usage?.prompt_tokens, data.usage?.completion_tokens);
+  const usage = data.usage;
+  return normalizeUsage(usage?.prompt_tokens, usage?.completion_tokens, openaiCachedTokens(usage));
 }
 
 function chatToolResult(protocol, data) {
@@ -255,11 +303,23 @@ async function readChatStream(response, protocol, onDelta) {
   const anthropicBlocks = new Map();
   let usage;
   // 各协议的用量字段出现时机不同，按已拿到的值增量合并。
-  const mergeUsage = (input, output) => {
+  // cached 仅在拿到 > 0 的值时更新，避免后续 chunk 缺省 / 0 覆盖已得到的缓存命中数。
+  const mergeUsage = (input, output, cached) => {
     usage = normalizeUsage(
       input !== undefined ? input : usage?.inputTokens,
       output !== undefined ? output : usage?.outputTokens,
+      Number(cached) > 0 ? cached : usage?.cachedTokens,
     );
+  };
+  // Anthropic 流式的 message_start / message_delta 都带 usage，合并时换算总输入并保留 cachedTokens。
+  const mergeAnthropicUsage = raw => {
+    const next = anthropicUsage(raw);
+    if (next.input === undefined && next.output === undefined && next.cached === undefined) return;
+    // message_delta 若只给 input_tokens（不含缓存字段），补上前面已得到的 cachedTokens 保持总输入口径。
+    const input = next.input !== undefined
+      ? next.input + (next.cached === undefined ? (usage?.cachedTokens ?? 0) : 0)
+      : undefined;
+    mergeUsage(input, next.output, next.cached);
   };
   const pushDelta = text => {
     if (typeof text !== 'string' || !text) return;
@@ -284,9 +344,9 @@ async function readChatStream(response, protocol, onDelta) {
     }
     if (protocol === 'anthropic') {
       if (data.type === 'message_start') {
-        mergeUsage(data.message?.usage?.input_tokens, data.message?.usage?.output_tokens);
+        mergeAnthropicUsage(data.message?.usage);
       } else if (data.type === 'message_delta') {
-        mergeUsage(data.usage?.input_tokens, data.usage?.output_tokens);
+        mergeAnthropicUsage(data.usage);
       } else if (data.type === 'content_block_start') {
         const block = data.content_block ?? {};
         if (block.type === 'text') pushDelta(block.text ?? '');
@@ -311,7 +371,7 @@ async function readChatStream(response, protocol, onDelta) {
     }
     if (protocol === 'gemini') {
       if (data.usageMetadata) {
-        mergeUsage(data.usageMetadata.promptTokenCount, data.usageMetadata.candidatesTokenCount);
+        mergeUsage(data.usageMetadata.promptTokenCount, data.usageMetadata.candidatesTokenCount, data.usageMetadata.cachedContentTokenCount);
       }
       const parts = data.candidates?.[0]?.content?.parts ?? [];
       for (const part of parts) {
@@ -334,7 +394,7 @@ async function readChatStream(response, protocol, onDelta) {
       }
       return;
     }
-    if (data.usage) mergeUsage(data.usage.prompt_tokens, data.usage.completion_tokens);
+    if (data.usage) mergeUsage(data.usage.prompt_tokens, data.usage.completion_tokens, openaiCachedTokens(data.usage));
     const delta = data.choices?.[0]?.delta ?? {};
     if (typeof delta.content === 'string') pushDelta(delta.content);
     else if (Array.isArray(delta.content)) {
@@ -476,9 +536,15 @@ async function chatAI(settings, request, signal, onDelta) {
     }
     for (const item of list) delete item.toolResults;
     body = { model, max_tokens: 4096, messages: list };
-    if (system) body.system = system;
+    // C3 Prompt 缓存：Anthropic 显式缓存标记（最多 4 个断点）——system 作为文本块数组，
+    // 工具列表最后一个工具打标，二者共同覆盖稳定前缀（工具 schema → system）。
+    if (system) body.system = [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }];
     if (streaming) body.stream = true;
-    if (tools.length) body.tools = tools.map(tool => ({ name: tool.name, description: tool.description, input_schema: tool.parameters }));
+    if (tools.length) {
+      const anthropicTools = tools.map(tool => ({ name: tool.name, description: tool.description, input_schema: tool.parameters }));
+      anthropicTools[anthropicTools.length - 1].cache_control = { type: 'ephemeral' };
+      body.tools = anthropicTools;
+    }
   } else if (protocol === 'gemini') {
     delete headers.Authorization;
     headers['x-goog-api-key'] = key;
