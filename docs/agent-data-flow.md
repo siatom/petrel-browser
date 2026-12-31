@@ -1,6 +1,6 @@
 # 海燕 Agent 外发通道与敏感数据盘点（S1）
 
-> **阅读提示（交付后更新）**：本文件 §1–§6 是 S1 阶段对**改造前代码**的基线盘点（当时 36 个工具、无出站闸门/审计/预算），保留作为对照与交接记录；**改造后的实际通道、模块与工具数以 §7 为准**。工具清单的单一事实来源是 `src/shared/agent-tool-meta.js` 与 `src/main/agent-tools.js` 的 `TOOLS`（P3 懒加载后已从 `agent.js` 拆出），当前 38 个，A4/A11 接线波次合入后为 44 个。
+> **阅读提示（交付后更新）**：本文件 §1–§6 是 S1 阶段对**改造前代码**的基线盘点（当时 36 个工具、无出站闸门/审计/预算），保留作为对照与交接记录；**改造后的实际通道、模块与工具数以 §7 为准**。工具清单的单一事实来源是 `src/shared/agent-tool-meta.js` 与 `src/main/agent-tools.js` 的 `TOOLS`（P3 懒加载后已从 `agent.js` 拆出），当前 44 个（A4 的 3 个 provider 只读工具与 A11 的 3 个记忆工具已随 `wt-core` 合入）。
 
 - 任务：S1 盘点外发通道与敏感数据（`agent-todo.md` §4 S1）
 - 契约依据：`docs/agent-adr.md`（D1–D6）、`src/shared/agent-policy.js`（数据等级 L0–L3、动作风险 R0–R3）、`src/shared/agent-tool-meta.js`（36 个工具元数据）

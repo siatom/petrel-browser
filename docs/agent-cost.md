@@ -27,7 +27,7 @@
 
 ## 2. 单次请求成本控制
 
-1. **工具路由（C3）**：`selectTools` 按意图 + 最近使用工具（`recentTools`，最多 10 个）+ 只读/风险过滤，最多下发 `toolRouting.maxTools = 15` 个工具 schema，避免 38 个工具全量进入请求。
+1. **工具路由（C3）**：`selectTools` 按意图 + 最近使用工具（`recentTools`，最多 10 个）+ 只读/风险过滤，最多下发 `toolRouting.maxTools = 15` 个工具 schema，避免 44 个工具全量进入请求。
 2. **结果外置（C2）**：单个工具结果超过 `segments.toolResult = 800` tokens 时，`externalizeToolResult` 把全文写入 artifact 存储（会话级 ≤20 条 / ≤2MB），消息里只保留外置 JSON（`{ artifact, tool, totalChars, tokens, preview, hint }`，`hint` 提示"完整结果已外置为 artifact <id>，调用 `get_tool_output` 分段读取"）；模型需要细节时调用 `get_tool_output`（`id` + 可选 `offset` / `max_length`）。
 3. **裁剪（T5）**：超出 `request` 预算时 `trimToBudget` 按保留优先级裁剪：`system-core → latest-user → recent-tool-results → conversation-summary → older-history`。
 4. **前缀稳定（C3 缓存）**：`buildRequest` 把稳定前缀（核心提示 + 技能段）与动态段（autoContext / 当前页面）分离，并输出 `systemCachePrefix`。Anthropic 协议下匹配成功才把 `system` 拆成带 `cache_control: { type: 'ephemeral' }` 的稳定块 + 动态块，匹配失败退回单块；OpenAI / Gemini 的 `usage.cached_tokens` 与 Anthropic 的 `cache_read_input_tokens` 统一归一为 `cachedTokens`，并计算 `cacheHitRate = cachedTokens / inputTokens`。
