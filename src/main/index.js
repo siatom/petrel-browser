@@ -6,6 +6,7 @@ const { createPrivateSessions } = require('./private-sessions');
 const { createDownloads, checkAria2, normalizeAria2Command, resolveAria2Command } = require('./downloads');
 const { exportBookmarks, importBookmarks, bookmarkIcon } = require('./bookmark-html');
 const { openPasswords, passwordOrigin } = require('./passwords');
+const { exportPasswordsCsv, parsePasswordsCsv } = require('./password-csv');
 const { createIconLoader, trackIconRedirects } = require('./page-icons');
 const { syncMissingBookmarkIcons } = require('./bookmark-icon-sync');
 const { checkBookmarkLinks, invalidBookmarkKeys } = require('./bookmark-links');
@@ -122,6 +123,7 @@ let historyRevision = 0;
 let historyMessage = '';
 let passwords;
 let passwordStatus = 'loading';
+let passwordMessage = '';
 let passwordOffer;
 let offerTimer;
 let translation;
@@ -407,6 +409,24 @@ function offerPassword(event, value) {
   publish();
 }
 
+function passwordAutofillFrame(event) {
+  const frame = event.senderFrame;
+  if (!passwords || !frame || frame !== event.sender.mainFrame) return null;
+  const tab = [...tabs.values()].find(item => item.view?.webContents === event.sender);
+  if (!tab || tab.incognito || !/^https?:\/\//i.test(frame.url || '')) return null;
+  return frame;
+}
+
+function passwordAutofillCandidates(event) {
+  const frame = passwordAutofillFrame(event);
+  return frame ? passwords.autofillCandidates(frame.url) : [];
+}
+
+function passwordAutofillCredential(event, id) {
+  const frame = passwordAutofillFrame(event);
+  return frame && typeof id === 'string' ? passwords.autofillCredential(id, frame.url) : null;
+}
+
 async function passwordAction(event, action, value) {
   if (!trustShell(event) || !passwords || panel !== 'passwords') return { error: t('passwords.error.unavailable') };
   try {
@@ -416,11 +436,59 @@ async function passwordAction(event, action, value) {
     }
     if (action === 'save') await passwords.save(value ?? {});
     else if (action === 'remove' && typeof value === 'string') await passwords.remove(value);
+    passwordMessage = '';
     publish();
     return {};
   } catch (error) {
     return { error: error instanceof Error && !error.code ? error.message : t('passwords.error.saveFailed') };
   }
+}
+
+async function importPasswordsFromFile() {
+  if (!passwords) return;
+  try {
+    const result = await dialog.showOpenDialog(window, {
+      title: t('passwords.dialog.importTitle'),
+      defaultPath: app.getPath('downloads'),
+      filters: [{ name: t('passwords.dialog.csvFilter'), extensions: ['csv', 'txt'] }],
+      properties: ['openFile'],
+    });
+    if (result.canceled || !result.filePaths[0]) return;
+    const file = result.filePaths[0];
+    if ((await fs.promises.stat(file)).size > 16 * 1024 * 1024) throw new Error('password file too large');
+    const incoming = parsePasswordsCsv(await fs.promises.readFile(file, 'utf8'));
+    passwordStatus = '';
+    if (!incoming) {
+      passwordMessage = t('passwords.status.importInvalidFormat');
+      publish();
+      return;
+    }
+    passwordMessage = t('passwords.status.imported', await passwords.importMany(incoming));
+  } catch {
+    passwordStatus = '';
+    passwordMessage = t('passwords.status.importFailed');
+  }
+  publish();
+}
+
+async function exportPasswords() {
+  if (!passwords) return;
+  try {
+    const result = await dialog.showSaveDialog(window, {
+      title: t('passwords.dialog.exportTitle'),
+      defaultPath: path.join(app.getPath('downloads'), 'petrel-passwords.csv'),
+      filters: [{ name: t('passwords.dialog.csvFilter'), extensions: ['csv'] }],
+    });
+    if (result.canceled || !result.filePath) return;
+    const entries = passwords.exportEntries();
+    await fs.promises.writeFile(result.filePath, exportPasswordsCsv(entries), { encoding: 'utf8', mode: 0o600 });
+    passwordStatus = '';
+    passwordMessage = t('passwords.status.exported', { count: entries.length });
+  } catch {
+    passwordStatus = '';
+    passwordMessage = t('passwords.status.exportFailed');
+  }
+  publish();
 }
 
 
@@ -577,7 +645,7 @@ function buildStateMessage(full = false) {
     bookmarkBarVisible: showBookmarkBar(), bookmarkBarMode, toolsOpen, historyRevision, historyMessage,
     defaultBrowser: { ...defaultBrowserState, message: defaultBrowserMessage },
     passwords: panel === 'passwords' ? passwords?.list() ?? [] : [],
-    passwordStatus: passwordStatusText(), passwordReady: Boolean(passwords),
+    passwordStatus: passwordStatusText(), passwordMessage, passwordReady: Boolean(passwords),
     translationStatus: translationStatusText(),
     about: aboutSnapshot(),
     adblock: adBlocker ? adBlocker.state() : emptyAdblockState,
@@ -1580,6 +1648,7 @@ function togglePanel(name, open = panel !== name) {
       tab.panelForward = [];
     }
     tab.panel = name;
+    if (name === 'passwords') passwordMessage = '';
     if (tab.id === active) {
       panel = name;
       window.webContents.focus();
@@ -1589,6 +1658,7 @@ function togglePanel(name, open = panel !== name) {
     return;
   }
   if (!tab.panel) return;
+  if (tab.panel === 'passwords') passwordMessage = '';
   tab.panel = null;
   tab.panelHistory = [];
   tab.panelForward = [];
@@ -2565,6 +2635,12 @@ function handle(event, action, value) {
     case 'downloads': togglePanel('downloads'); break;
     case 'bookmarks': togglePanel('bookmarks'); break;
     case 'passwords': togglePanel('passwords'); break;
+    case 'password-import':
+      if (passwords && panel === 'passwords') void importPasswordsFromFile();
+      break;
+    case 'password-export':
+      if (passwords && panel === 'passwords') void exportPasswords();
+      break;
     case 'history': togglePanel('history'); break;
     case 'bookmark-bar-mode': if (typeof value === 'string') setBookmarkBarMode(value); break;
     case 'default-browser-set': void requestDefaultBrowser(); break;
@@ -2587,6 +2663,7 @@ function handle(event, action, value) {
       if (offer && action === 'password-accept') {
         passwords.save(offer).then(() => {
           passwordStatus = 'saved';
+          passwordMessage = '';
           publish();
         }).catch(() => {
           passwordStatus = 'saveFailed';
@@ -2957,6 +3034,8 @@ app.whenReady().then(() => {
   ipcMain.on('page:reader', handleReaderEvent);
   ipcMain.on('password:offer', offerPassword);
   ipcMain.handle('password:manage', passwordAction);
+  ipcMain.handle('password:autofill-list', passwordAutofillCandidates);
+  ipcMain.handle('password:autofill-fill', passwordAutofillCredential);
   ipcMain.handle('browser:clear-data', deleteBrowserData);
   ipcMain.handle('history:manage', manageHistory);
   ipcMain.handle('translation:settings', translationSettings);

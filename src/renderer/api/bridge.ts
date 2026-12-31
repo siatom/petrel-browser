@@ -195,6 +195,7 @@ export interface BrowserState {
   historyMessage: string;
   passwords: PasswordSummary[];
   passwordStatus: string;
+  passwordMessage: string;
   passwordReady: boolean;
   translationStatus: string;
   find: FindState | null;

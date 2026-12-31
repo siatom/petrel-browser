@@ -42,6 +42,7 @@ export const state = reactive<BrowserState>({
   historyMessage: '',
   passwords: [],
   passwordStatus: '',
+  passwordMessage: '',
   passwordReady: false,
   translationStatus: '',
   find: null,

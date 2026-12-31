@@ -45,7 +45,7 @@ watch(entries, rows => {
 watch(query, hideSecret);
 watch(panelOpen, (open, wasOpen) => {
   if (open) {
-    statusMessage.value = state.passwordStatus;
+    statusMessage.value = state.passwordMessage || state.passwordStatus;
     return;
   }
   if (wasOpen) {
@@ -53,8 +53,8 @@ watch(panelOpen, (open, wasOpen) => {
     resetForm();
   }
 }, { immediate: true });
-watch(() => state.passwordStatus, message => {
-  if (panelOpen.value) statusMessage.value = message;
+watch(() => [state.passwordStatus, state.passwordMessage] as const, () => {
+  if (panelOpen.value) statusMessage.value = state.passwordMessage || state.passwordStatus;
 });
 
 function onSearch(event: Event): void {
@@ -147,6 +147,12 @@ onBeforeUnmount(() => window.removeEventListener('blur', onWindowBlur));
     <div class="downloads-heading">
       <h1>{{ t('passwords.title') }}</h1>
       <div class="bookmark-actions">
+        <button id="password-import" class="icon" :title="t('passwords.import')" :aria-label="t('passwords.import')" :disabled="!state.passwordReady" @click="act('password-import')">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 15v5h14v-5"/></svg>
+        </button>
+        <button id="password-export" class="icon" :title="t('passwords.export')" :aria-label="t('passwords.export')" :disabled="!state.passwordReady || !entries.length" @click="act('password-export')">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-4 4 4-4 4 4M5 15v5h14v-5"/></svg>
+        </button>
         <button id="password-add" class="icon" :title="t('passwords.add')" :aria-label="t('passwords.add')" :disabled="!state.passwordReady" @click="openAdd">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         </button>
