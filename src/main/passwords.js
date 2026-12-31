@@ -41,12 +41,12 @@ function sameSite(origin, other) {
   return siteKey(origin) === siteKey(other);
 }
 
-// 自动填充与保存合并使用的域名匹配：按可注册域名（eTLD+1）匹配，忽略子域、端口和路径差异；
-// 允许 http 凭据用于 https 页面，但禁止 https 凭据降级填充到 http 页面。
+// 自动填充与保存合并使用的域名匹配：仅匹配完全相同的主机名，禁止兄弟子域互相读取或填充凭据；
+// 允许 http 凭据用于同主机的 https 页面，但禁止 https 凭据降级填充到 http 页面。
 function relatedSite(origin, other) {
-  if (siteHost(origin) !== siteHost(other)) return false;
   const source = new URL(origin);
   const target = new URL(other);
+  if (source.hostname !== target.hostname) return false;
   return source.protocol === target.protocol || (source.protocol === 'http:' && target.protocol === 'https:');
 }
 
@@ -106,7 +106,7 @@ async function openPasswords(file) {
     read: id => entries.find(item => item.id === id)?.password,
     matches: ({ origin, username, password }) => entries.some(item =>
       item.username === username && item.password === password && relatedSite(item.origin, origin)),
-    // 自动填充候选：按域名匹配（不要求来源完全一致），来源完全一致优先，其次同主机名，再按更新时间倒序。
+    // 自动填充候选：按主机名匹配，来源完全一致优先，其次同主机名（忽略端口），再按更新时间倒序。
     autofillCandidates: value => {
       const origin = storedOrigin(value);
       if (!origin) return [];

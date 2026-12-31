@@ -27,6 +27,19 @@ function tabFavicon(tab: TabState): string {
   return tab.home ? petrelIcon : tab.favicon || defaultTabIcon;
 }
 
+function formatMemory(megabytes: number): string {
+  if (!Number.isFinite(megabytes) || megabytes <= 0) return '';
+  if (megabytes >= 1024) return (megabytes / 1024).toFixed(1) + ' GB';
+  return Math.round(megabytes) + ' MB';
+}
+
+function tabTooltip(tab: TabState): string {
+  let title = tab.title + (tab.muted ? t('tabbar.mutedSuffix') : '');
+  if (!tab.sleeping) return title;
+  const saved = formatMemory(tab.sleepMemoryMB ?? 0);
+  return title + (saved ? t('tabbar.sleepingSaved', { size: saved }) : t('tabbar.sleepingSuffix'));
+}
+
 function onFaviconError(event: Event): void {
   const image = event.target as HTMLImageElement;
   if (image.getAttribute('src') !== defaultTabIcon) image.src = defaultTabIcon;
@@ -62,7 +75,7 @@ watch(() => [state.active, state.tabs.length] as const, async () => {
         v-for="tab in state.tabs"
         :key="tab.id"
         class="tab"
-        :class="{ active: tab.id === state.active, incognito: tab.incognito }"
+        :class="{ active: tab.id === state.active, incognito: tab.incognito, sleeping: tab.sleeping }"
         :data-tab-id="tab.id"
         @contextmenu="onTabContext($event, tab.id)"
         @auxclick="onTabAux($event, tab.id)"
@@ -73,7 +86,7 @@ watch(() => [state.active, state.tabs.length] as const, async () => {
           role="tab"
           :aria-label="(tab.incognito ? t('tabbar.incognitoPrefix') : '') + tab.title"
           :aria-selected="tab.id === state.active"
-          :title="tab.title + (tab.muted ? t('tabbar.mutedSuffix') : '')"
+          :title="tabTooltip(tab)"
           @click="selectTab(tab.id)"
         >
           <img class="tab-favicon" :src="tabFavicon(tab)" alt="" @error="onFaviconError">

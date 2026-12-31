@@ -148,7 +148,18 @@ async function main() {
     },
   };
 
-  const agent = createAgent({ getAI: () => service, browser, onChange: () => {} });
+  // 敏感工具默认需要用户确认；测试中注入 onConfirm 模拟用户点击“允许/拒绝”。
+  let confirmResult = true;
+  const confirmRequests = [];
+  const agent = createAgent({
+    getAI: () => service,
+    browser,
+    onChange: () => {},
+    onConfirm: payload => {
+      confirmRequests.push(payload);
+      return confirmResult;
+    },
+  });
   await agent.whenReady();
 
   async function ask(toolArgs) {
@@ -219,7 +230,7 @@ async function main() {
 
   await test('选择对应账号：自动填充用户名和密码并提交登录', async () => {
     await win.loadURL(`${origin}/login`);
-    await ask({ username: 'bob@example.com' });
+    await ask({ username: 'bob@example.com', submit: true });
     const output = toolOutput();
     assert.equal(output.ok, true);
     assert.equal(output.mode, 'password');
@@ -236,9 +247,40 @@ async function main() {
     assert.equal(state.panel, false, 'Agent 填充聚焦时不应弹出保存密码候选面板');
   });
 
+  await test('默认只填充不自动提交（需用户确认）', async () => {
+    await win.loadURL(`${origin}/login`);
+    const before = confirmRequests.length;
+    await ask({ username: 'bob@example.com' });
+    const output = toolOutput();
+    assert.equal(output.ok, true);
+    assert.equal(output.submitted, false);
+    assert.deepEqual(output.filled.sort(), ['password', 'username']);
+    assert.equal(confirmRequests.length, before + 1, '填充已保存密码前应请求用户确认');
+    assert.equal(confirmRequests[confirmRequests.length - 1].name, 'fill_saved_login');
+    assert.ok(!JSON.stringify(confirmRequests[confirmRequests.length - 1]).includes(BOB_PASSWORD), '确认提示不应包含密码明文');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    const state = await readState(win);
+    assert.equal(state.state, null, '未传 submit:true 时不应提交表单');
+  });
+
+  await test('用户拒绝确认时不执行敏感工具', async () => {
+    await win.loadURL(`${origin}/login`);
+    confirmResult = false;
+    try {
+      await ask({ username: 'bob@example.com', submit: true });
+    } finally {
+      confirmResult = true;
+    }
+    const output = toolOutput();
+    assert.ok(typeof output.error === 'string' && output.error.length > 0, '拒绝后应返回错误结果');
+    const state = await readState(win);
+    assert.equal(state.state, null, '拒绝后不应提交表单');
+    assert.ok(state.inputEvents.length === 0, '拒绝后不应写入任何输入框');
+  });
+
   await test('按用户名精确匹配另一账号的密码', async () => {
     await win.loadURL(`${origin}/login`);
-    await ask({ username: 'alice@example.com' });
+    await ask({ username: 'alice@example.com', submit: true });
     const output = toolOutput();
     assert.equal(output.ok, true);
     assert.equal(output.username, 'alice@example.com');
@@ -279,7 +321,7 @@ async function main() {
 
   await test('分步登录：仅存在用户名框时填充账号并点击下一步', async () => {
     await win.loadURL(`${origin}/step1`);
-    await ask({ username: 'alice@example.com' });
+    await ask({ username: 'alice@example.com', submit: true });
     const output = toolOutput();
     assert.equal(output.ok, true);
     assert.equal(output.mode, 'username-only');

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { act, state } from '../store/browser';
-import { bridge, type AgentState, type AgentToolCall, type AgentConversation, type AgentSkill, type AgentUsage } from '../api/bridge';
+import { bridge, type AgentState, type AgentToolCall, type AgentConversation, type AgentSkill, type AgentUsage, type AgentMessage } from '../api/bridge';
 import { shortcutLabel } from '../utils/platform';
 import { renderMarkdown } from '../utils/markdown';
 import { t } from '../i18n';
@@ -12,6 +12,8 @@ const emptyState = (): AgentState => ({
   running: false,
   streaming: false,
   error: '',
+  storageWarning: '',
+  confirm: null,
   selection: null,
   models: [],
   maxSteps: 50,
@@ -38,9 +40,10 @@ const renameDraft = ref('');
 const skillForm = ref<{ id: string; name: string; description: string; sites: string; instructions: string; enabled: boolean } | null>(null);
 const skillError = ref('');
 let unsubscribe: (() => void) | undefined;
+let unsubscribeDelta: (() => void) | undefined;
 let stopResize: (() => void) | undefined;
 
-const errorText = computed(() => localError.value || session.value.error);
+const errorText = computed(() => localError.value || session.value.error || session.value.storageWarning);
 
 const inputStyle = computed(() => {
   const standard = state.font.standard.replace(/["\\\r\n]/g, '').trim();
@@ -71,13 +74,46 @@ const suggestions = computed(() => [
   t('agent.suggestion.history'),
 ]);
 
-watch(session, () => {
+// 按消息 id 缓存 Markdown 渲染结果，流式输出时只重新渲染变化的那条消息。
+const mdCache = new Map<string, { content: string; html: string }>();
+function renderMessage(message: AgentMessage): string {
+  const cached = mdCache.get(message.id);
+  if (cached && cached.content === message.content) return cached.html;
+  const html = renderMarkdown(message.content);
+  mdCache.set(message.id, { content: message.content, html });
+  if (mdCache.size > 400) {
+    const active = new Set(session.value.messages.map(item => item.id));
+    for (const key of mdCache.keys()) {
+      if (!active.has(key)) mdCache.delete(key);
+    }
+  }
+  return html;
+}
+
+// 只观察最后一条消息的内容、工具结果和运行状态，避免深度遍历整份会话。
+const scrollSignal = computed(() => {
+  const list = session.value.messages;
+  const last = list[list.length - 1];
+  let callResultLength = 0;
+  for (const call of last?.toolCalls ?? []) callResultLength += (call.result?.length ?? 0);
+  return [
+    session.value.currentId ?? '',
+    list.length,
+    last?.content.length ?? 0,
+    callResultLength,
+    session.value.running ? 1 : 0,
+    session.value.streaming ? 1 : 0,
+    session.value.confirm ? 1 : 0,
+  ].join(':');
+});
+
+watch(scrollSignal, () => {
   if (!autoScroll.value) return;
   void nextTick(() => {
     const list = listRef.value;
     if (list) list.scrollTop = list.scrollHeight;
   });
-}, { deep: true });
+});
 
 function onScroll(): void {
   const list = listRef.value;
@@ -147,6 +183,15 @@ function onKeydown(event: KeyboardEvent): void {
 
 async function stop(): Promise<void> {
   await bridge.manageAgent('cancel');
+}
+
+async function answerConfirm(allow: boolean): Promise<void> {
+  const confirm = session.value.confirm;
+  if (!confirm) return;
+  localError.value = '';
+  const result = await bridge.manageAgent('confirm-tool', { id: confirm.id, allow });
+  if (result.state) session.value = result.state;
+  if (result.error) localError.value = result.error;
 }
 
 async function newChat(): Promise<void> {
@@ -354,6 +399,16 @@ onMounted(() => {
   unsubscribe = bridge.onAgentState(state => {
     session.value = state;
   });
+  unsubscribeDelta = bridge.onAgentDelta(({ messageId, delta }) => {
+    if (!delta) return;
+    let target = session.value.messages.find(item => item.id === messageId);
+    if (!target) {
+      target = { id: messageId, role: 'assistant', content: '', createdAt: Date.now(), toolCalls: [] };
+      session.value.messages.push(target);
+    }
+    target.content += delta;
+    if (!session.value.streaming) session.value.streaming = true;
+  });
   void bridge.manageAgent('state').then(result => {
     if (result.state) session.value = result.state;
   });
@@ -362,6 +417,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   unsubscribe?.();
+  unsubscribeDelta?.();
   stopResize?.();
 });
 </script>
@@ -434,14 +490,14 @@ onBeforeUnmount(() => {
       </div>
       <template v-for="message in session.messages" :key="message.id">
         <div v-if="message.role === 'user'" class="agent-message is-user">
-          <div class="agent-bubble agent-md" v-html="renderMarkdown(message.content)"></div>
+          <div class="agent-bubble agent-md" v-html="renderMessage(message)"></div>
         </div>
         <div v-else class="agent-message is-assistant">
           <div
             v-if="message.content"
             class="agent-text agent-md"
             :class="{ 'is-streaming': session.streaming && message.id === lastAssistantId }"
-            v-html="renderMarkdown(message.content)"
+            v-html="renderMessage(message)"
           ></div>
           <div
             v-for="call in message.toolCalls ?? []"
@@ -476,6 +532,23 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <p v-if="errorText" class="agent-error" role="alert">{{ errorText }}</p>
+    <div v-if="session.confirm" class="agent-confirm" role="alertdialog" aria-live="assertive" :aria-label="session.confirm.title">
+      <div class="agent-confirm-head">
+        <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>
+        <span class="agent-confirm-title">{{ toolLabel(session.confirm.name) }}</span>
+        <span class="agent-confirm-badge">{{ session.confirm.title }}</span>
+      </div>
+      <p class="agent-confirm-message">{{ session.confirm.message }}</p>
+      <pre v-if="session.confirm.detail" class="agent-confirm-detail">{{ session.confirm.detail }}</pre>
+      <div class="agent-confirm-actions">
+        <button type="button" class="agent-confirm-btn is-deny" :title="session.confirm.denyLabel" :aria-label="session.confirm.denyLabel" @click="answerConfirm(false)">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+        <button type="button" class="agent-confirm-btn is-allow" :title="session.confirm.allowLabel" :aria-label="session.confirm.allowLabel" @click="answerConfirm(true)">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+        </button>
+      </div>
+    </div>
     <form class="agent-composer" @submit.prevent="submit">
       <textarea
         ref="inputRef"
@@ -707,6 +780,20 @@ onBeforeUnmount(() => {
 .agent-ring[data-level="warn"] .agent-ring-text { color: light-dark(#b7791f, #e0b252); }
 .agent-ring[data-level="high"] .agent-ring-text { color: var(--danger); }
 .agent-error { flex: none; margin: 0; padding: 8px 14px; border-top: 1px solid var(--line); background: var(--danger-bg); color: var(--danger); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 1.6; overflow-wrap: anywhere; }
+.agent-confirm { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--surface); }
+.agent-confirm-head { display: flex; align-items: center; gap: 6px; color: var(--text); font-size: calc(12px * var(--ui-font-scale, 1)); }
+.agent-confirm-head .lucide-icon { flex: none; width: 15px; height: 15px; color: light-dark(#b7791f, #e0b252); }
+.agent-confirm-title { color: var(--text); font-weight: 600; }
+.agent-confirm-badge { margin-left: auto; padding: 1px 6px; border-radius: 999px; background: var(--subtle); color: var(--muted); font-size: calc(10px * var(--ui-font-scale, 1)); }
+.agent-confirm-message { margin: 0; color: var(--text); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 1.6; overflow-wrap: anywhere; }
+.agent-confirm-detail { margin: 0; padding: 7px 9px; max-height: 140px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--input); color: var(--text); font-family: Consolas, "Courier New", monospace; font-size: calc(11px * var(--ui-font-scale, 1)); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.agent-confirm-btn { display: grid; place-items: center; width: 34px; height: 30px; border: 1px solid var(--line); border-radius: 8px; }
+.agent-confirm-btn .lucide-icon { width: 16px; height: 16px; }
+.agent-confirm-btn.is-deny { background: var(--surface); color: var(--muted); }
+.agent-confirm-btn.is-deny:hover { background: var(--hover); color: var(--text); }
+.agent-confirm-btn.is-allow { background: var(--primary); border-color: transparent; color: #fff; }
+.agent-confirm-btn.is-allow:hover { background: var(--primary-hover); }
 .agent-composer { display: flex; align-items: flex-end; gap: 6px; flex: none; padding: 10px 12px 12px; border-top: 1px solid var(--line); background: var(--canvas); }
 .agent-input { flex: 1; min-width: 0; max-height: 140px; resize: none; overflow-y: hidden; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--input); color: var(--text); font-size: calc(13px * var(--ui-font-scale, 1)); line-height: 1.55; }
 .agent-input::-webkit-scrollbar { width: 5px; }

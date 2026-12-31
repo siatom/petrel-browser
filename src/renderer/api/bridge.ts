@@ -27,6 +27,23 @@ export interface UiAppearanceState extends UiAppearance {
   message: string;
 }
 
+export interface PerformanceState {
+  hardwareAcceleration: boolean;
+  hardwareAccelerationActive: boolean;
+  backgroundThrottling: boolean;
+  tabSleep: boolean;
+  tabSleepMinutes: number;
+  sleepingTabs: number;
+  sleepingSavedMB: number;
+  memoryMB: number;
+  cpuPercent: number;
+  processCount: number;
+  cacheSize: number;
+  cacheClearing: boolean;
+  message: string;
+  cacheMessage: string;
+}
+
 export interface DefaultBrowserState {
   supported: boolean;
   isDefault: boolean;
@@ -61,6 +78,8 @@ export interface TabState {
   forward: boolean;
   incognito: boolean;
   home?: boolean;
+  sleeping?: boolean;
+  sleepMemoryMB?: number;
   readerActive?: boolean;
   readerAvailable?: boolean;
   adblockCount: number;
@@ -154,10 +173,27 @@ export interface AgentSkill {
   updatedAt: number;
 }
 
+export interface AgentConfirmRequest {
+  id: string;
+  title: string;
+  name: string;
+  message: string;
+  detail: string;
+  allowLabel: string;
+  denyLabel: string;
+}
+
+export interface AgentDelta {
+  messageId: string;
+  delta: string;
+}
+
 export interface AgentState {
   running: boolean;
   streaming: boolean;
   error: string;
+  storageWarning: string;
+  confirm: AgentConfirmRequest | null;
   selection: { providerId: string; model: string } | null;
   models: AgentModelOption[];
   maxSteps: number;
@@ -199,6 +235,7 @@ export interface BrowserState {
   theme: ThemeState;
   font: FontState;
   ui: UiAppearanceState;
+  performance: PerformanceState;
   defaultBrowser: DefaultBrowserState;
   about: AboutState;
   adblock: AdblockSettingsState;
@@ -450,6 +487,7 @@ export interface BrowserBridge {
   manageAI(action: string, value?: unknown): Promise<{ settings?: AISettings | null; result?: string; error?: string }>;
   manageAgent(action: string, value?: unknown): Promise<AgentManageResult>;
   onAgentState(callback: (state: AgentState) => void): () => void;
+  onAgentDelta(callback: (delta: AgentDelta) => void): () => void;
   manageAbout(action: string, value?: unknown): Promise<{ state?: AboutState; error?: string }>;
   manageAria2(action: string, value?: unknown): Promise<{ state?: Aria2State; error?: string }>;
   manageDownloadSettings(action: string, value?: unknown): Promise<DownloadSettingsResult>;

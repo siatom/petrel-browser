@@ -2,8 +2,13 @@ const { bookmarkIcon } = require('./bookmark-html');
 const { net } = require('electron');
 const { t } = require('./i18n');
 
+// 主体页面和图标都可能由当前网页声明，限制单页最多尝试的图标来源数量。
+const MAX_ICON_SOURCES = 8;
+const MAX_CONCURRENT_REQUESTS = 6;
+
 async function readIconPage(profile, url, httpUrl) {
-  const request = net.request({ url, session: profile, redirect: 'manual', useSessionCookies: true });
+  // 图标读取不需要页面登录态，显式忽略 Cookie 与会话凭据，避免页面借用户登录态发起跨域请求。
+  const request = net.request({ url, session: profile, redirect: 'manual', credentials: 'omit' });
   let target = url;
   let redirects = 0;
   let timer;
@@ -54,7 +59,7 @@ async function readIconPage(profile, url, httpUrl) {
 }
 
 async function downloadIcon(profile, source) {
-  const image = await profile.fetch(source, { signal: AbortSignal.timeout(4000) });
+  const image = await profile.fetch(source, { credentials: 'omit', signal: AbortSignal.timeout(4000) });
   const type = image.headers.get('content-type')?.split(';')[0].trim();
   const limit = 512 * 1024;
   if (!image.ok || !/^image\/[\w.+-]+$/i.test(type) || Number(image.headers.get('content-length')) > limit) {
@@ -75,6 +80,38 @@ async function downloadIcon(profile, source) {
 function createIconLoader(profile, httpUrl) {
   const pending = new Map();
   const resolved = new Map();
+  let activeRequests = 0;
+  const requestQueue = [];
+
+  // 图标抓取跨标签页、书签共享同一个并发上限，防止页面批量声明图标压垮网络与主进程。
+  function limited(task) {
+    return new Promise((resolve, reject) => {
+      const finish = () => {
+        activeRequests--;
+        while (activeRequests < MAX_CONCURRENT_REQUESTS && requestQueue.length) requestQueue.shift()();
+      };
+      const start = () => {
+        activeRequests++;
+        let promise;
+        try {
+          promise = Promise.resolve(task());
+        } catch (error) {
+          finish();
+          reject(error);
+          return;
+        }
+        promise.then(value => {
+          finish();
+          resolve(value);
+        }, error => {
+          finish();
+          reject(error);
+        });
+      };
+      if (activeRequests < MAX_CONCURRENT_REQUESTS) start();
+      else requestQueue.push(start);
+    });
+  }
 
   function remember(key, icon) {
     resolved.delete(key);
@@ -85,14 +122,22 @@ function createIconLoader(profile, httpUrl) {
   function load(source) {
     if (source.startsWith('data:')) return Promise.resolve(source);
     if (!pending.has(source)) {
-      pending.set(source, downloadIcon(profile, source).finally(() => pending.delete(source)));
+      pending.set(source, limited(() => downloadIcon(profile, source)).finally(() => pending.delete(source)));
     }
     return pending.get(source);
   }
 
   async function loadIcons(tab, origin, sources, dark = false) {
     const fallback = origin + '/favicon.ico';
-    const icons = [...new Set(sources.map(source => bookmarkIcon(source, undefined, httpUrl)).filter(Boolean))];
+    const icons = [];
+    const seen = new Set();
+    for (const source of Array.isArray(sources) ? sources : []) {
+      const icon = bookmarkIcon(source, undefined, httpUrl);
+      if (!icon || seen.has(icon)) continue;
+      seen.add(icon);
+      icons.push(icon);
+      if (icons.length >= MAX_ICON_SOURCES) break;
+    }
     if (!icons.length) icons.push(fallback);
     const key = JSON.stringify(icons);
     if (tab.iconRequest?.key === key && tab.iconRequest.dark === dark) return tab.iconRequest.favicon;
@@ -103,8 +148,8 @@ function createIconLoader(profile, httpUrl) {
     }
     const request = { key, dark, favicon: undefined };
     tab.iconRequest = request;
-    for (let index = 0; index < icons.length; index += 2) {
-      const batch = icons.slice(index, index + 2);
+    for (let index = 0; index < icons.length; index += 4) {
+      const batch = icons.slice(index, index + 4);
       const icon = await Promise.any(batch.map(load)).catch(() => undefined);
       if (tab.iconRequest !== request) return;
       if (icon) {
@@ -131,7 +176,7 @@ function createIconLoader(profile, httpUrl) {
     let target = url;
     const sources = [];
     try {
-      const page = await readIconPage(profile, url, httpUrl);
+      const page = await limited(() => readIconPage(profile, url, httpUrl));
       target = page.target;
       const { parse } = await import('parse5');
       const document = parse(page.html);
@@ -158,7 +203,7 @@ function createIconLoader(profile, httpUrl) {
     if (favicon) return { favicon, iconUrl: target };
   }
 
-  return { loadIcons, loadPageIcon, loadAlternate: sources => Promise.any(sources
+  return { loadIcons, loadPageIcon, loadAlternate: sources => Promise.any((Array.isArray(sources) ? sources.slice(0, 2) : [])
     .map(source => bookmarkIcon(source, undefined, httpUrl)).filter(Boolean).slice(0, 2).map(load)).catch(() => undefined) };
 }
 

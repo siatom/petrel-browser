@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { ipcMain } = require('electron');
+const { createRequire } = require('node:module');
+const { ipcMain, net, utilityProcess } = require('electron');
 const { ElectronBlocker } = require('@ghostery/adblocker-electron');
 const { t, getLanguage } = require('./i18n');
 
@@ -8,6 +9,10 @@ const fetchTimeout = 20000;
 const cacheMaxAge = 7 * 24 * 60 * 60 * 1000;
 const retryDelay = 30 * 60 * 1000;
 const maxCustomUrls = 20;
+// 单个规则列表大小上限，防止恶意或异常大文件撑爆内存。
+const maxListBytes = 8 * 1024 * 1024;
+const maxTotalBytes = 24 * 1024 * 1024;
+const workerTimeout = 30000;
 const builtinLists = [
   {
     id: 'easylist',
@@ -84,13 +89,137 @@ function parseCustomUrlsInput(raw) {
   return { urls };
 }
 
-async function fetchList(name, urls) {
+// 引擎模块在 @ghostery/adblocker-electron 的嵌套依赖中，解析一次路径供工作进程加载。
+function resolveEngineModule() {
+  try {
+    return createRequire(require.resolve('@ghostery/adblocker-electron')).resolve('@ghostery/adblocker');
+  } catch {
+    return '';
+  }
+}
+
+async function readLimitedText(response, limit) {
+  if (Number(response.headers.get('content-length')) > limit) {
+    await response.body?.cancel();
+    throw new Error(t('adblock.error.tooLarge'));
+  }
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) {
+        await reader.cancel().catch(() => {});
+        throw new Error(t('adblock.error.tooLarge'));
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock?.();
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+let parseWorker = null;
+let parseWorkerBroken = false;
+let parseSeq = 0;
+const parseCalls = new Map();
+let engineModule = null;
+
+function closeParseCalls(error) {
+  for (const call of parseCalls.values()) call.reject(error);
+  parseCalls.clear();
+}
+
+function getParseWorker() {
+  if (parseWorkerBroken) return null;
+  if (parseWorker) return parseWorker;
+  try {
+    const child = utilityProcess.fork(path.join(__dirname, 'adblock-worker.js'), [], { serviceName: 'petrel-adblock' });
+    child.on('message', message => {
+      const call = parseCalls.get(message?.id);
+      if (!call) return;
+      parseCalls.delete(message.id);
+      if (message.error) {
+        call.reject(new Error(message.error));
+        return;
+      }
+      if (!message.bytes) {
+        call.reject(new Error('empty engine'));
+        return;
+      }
+      call.resolve(message.bytes instanceof Uint8Array ? message.bytes : new Uint8Array(message.bytes));
+    });
+    child.on('exit', () => {
+      // 解析中途退出的工作进程不再复用，由主线程回退解析一次并记录失败状态。
+      if (parseCalls.size) parseWorkerBroken = true;
+      parseWorker = null;
+      closeParseCalls(new Error('adblock worker exited'));
+    });
+    parseWorker = child;
+    return child;
+  } catch {
+    parseWorkerBroken = true;
+    return null;
+  }
+}
+
+function parseInWorker(text) {
+  const child = getParseWorker();
+  const modulePath = engineModule ?? (engineModule = resolveEngineModule());
+  if (!child || !modulePath) return Promise.reject(new Error('adblock worker unavailable'));
+  return new Promise((resolve, reject) => {
+    const id = ++parseSeq;
+    const timer = setTimeout(() => {
+      parseCalls.delete(id);
+      reject(new Error('adblock worker timeout'));
+    }, workerTimeout);
+    timer.unref?.();
+    parseCalls.set(id, {
+      resolve: bytes => {
+        clearTimeout(timer);
+        resolve(bytes);
+      },
+      reject: error => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    });
+    try {
+      child.postMessage({ type: 'parse', id, text, module: modulePath });
+    } catch (error) {
+      clearTimeout(timer);
+      parseCalls.delete(id);
+      reject(error);
+    }
+  });
+}
+
+async function parseFilters(text) {
+  try {
+    return ElectronBlocker.deserialize(await parseInWorker(text));
+  } catch {
+    // 工作进程不可用或解析失败时回退主线程，保证过滤规则仍能加载。
+    return ElectronBlocker.parse(text);
+  }
+}
+
+async function fetchList(name, urls, session) {
   let lastError;
   for (const url of urls) {
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(fetchTimeout) });
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      const text = await response.text();
+      // 使用当前浏览器会话发起请求，遵守代理设置；规则列表不需要 Cookie。
+      const target = session && typeof session.fetch === 'function' ? session : net;
+      const response = await target.fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(fetchTimeout) });
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error('HTTP ' + response.status);
+      }
+      const text = await readLimitedText(response, maxListBytes);
       if (text.trim().length < 8) throw new Error(t('adblock.error.emptyList'));
       return text;
     } catch (error) {
@@ -110,6 +239,7 @@ function createAdBlock({ cacheFile, settingsFile, onRequest, onChange }) {
   let updatedAt = 0;
   let message = '';
   let settings = defaultSettings();
+  let netSession = null;
   let stateCache;
   const wiredSessions = new WeakSet();
   const metaFile = cacheFile + '.json';
@@ -231,8 +361,16 @@ function createAdBlock({ cacheFile, settingsFile, onRequest, onChange }) {
 
   async function refresh() {
     const sources = activeSources();
-    const texts = await Promise.all(sources.map(source => fetchList(source.name, source.urls)));
-    const next = ElectronBlocker.parse(texts.join('\n'));
+    // 逐个读取并累计大小，避免多个大文件同时驻留内存。
+    const texts = [];
+    let total = 0;
+    for (const source of sources) {
+      const text = await fetchList(source.name, source.urls, netSession);
+      total += Buffer.byteLength(text);
+      if (total > maxTotalBytes) throw new Error(t('adblock.error.tooLarge'));
+      texts.push(text);
+    }
+    const next = await parseFilters(texts.join('\n'));
     bind(next);
     blocker = next;
     updatedAt = Date.now();
@@ -339,6 +477,7 @@ function createAdBlock({ cacheFile, settingsFile, onRequest, onChange }) {
   }
 
   function init(profileSession) {
+    netSession = profileSession && typeof profileSession.fetch === 'function' ? profileSession : null;
     registerCosmeticHandlers();
     attachSession(profileSession);
     loadSettings();

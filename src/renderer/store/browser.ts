@@ -20,6 +20,11 @@ export const state = reactive<BrowserState>({
   theme: { mode: 'system', dark: false, message: '' },
   font: { size: 16, standard: '', serif: '', sansSerif: '', monospace: '', math: '', message: '' },
   ui: { font: '', size: 'standard', message: '' },
+  performance: {
+    hardwareAcceleration: true, hardwareAccelerationActive: true, backgroundThrottling: true,
+    tabSleep: true, tabSleepMinutes: 15, sleepingTabs: 0, sleepingSavedMB: 0, memoryMB: 0, cpuPercent: 0, processCount: 0,
+    cacheSize: 0, cacheClearing: false, message: '', cacheMessage: '',
+  },
   defaultBrowser: { supported: false, isDefault: false, registered: false, readonly: false, ready: false, message: '' },
   about: {
     version: '', githubUrl: 'https://github.com/siatom/petrel-browser', autoCheck: true, status: 'idle',
@@ -51,7 +56,7 @@ export const state = reactive<BrowserState>({
 
 export const downloads = reactive<{ rows: DownloadRow[] }>({ rows: [] });
 
-export type SettingsSection = 'appearance' | 'font' | 'ai' | 'translation' | 'engines' | 'adblock' | 'downloads' | 'defaultBrowser' | 'about';
+export type SettingsSection = 'appearance' | 'font' | 'performance' | 'ai' | 'translation' | 'engines' | 'adblock' | 'downloads' | 'defaultBrowser' | 'about';
 export const settingsView = reactive<{ section: SettingsSection }>({ section: 'appearance' });
 
 export function openSettings(section: SettingsSection = 'appearance'): void {

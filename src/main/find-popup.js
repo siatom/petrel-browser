@@ -38,10 +38,12 @@ function createFindPopup({ owner, rendererUrl, getState, getTop, onFind, onClose
     const content = owner.getContentBounds();
     const width = panelWidth + margin * 2;
     const height = Math.ceil(panelHeight) + margin * 2;
-    const top = Math.max(8, Math.min(getTop(), content.height - height - 8));
+    // getTop() 返回面板顶部相对内容区顶部的偏移，窗口本身额外包含透明阴影边距。
+    const windowY = Math.max(0, Math.min(getTop() - margin, content.height - height));
+    const left = content.x + Math.max(0, content.width - width);
     popup.setBounds({
-      x: Math.round(content.x + content.width - width),
-      y: Math.round(content.y + top),
+      x: Math.round(left),
+      y: Math.round(content.y + windowY),
       width,
       height,
     });

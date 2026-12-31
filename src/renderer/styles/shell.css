@@ -176,3 +176,37 @@
 .download-controls .icon .lucide-icon { width: 16px; height: 16px; }
 .download-engine-form { margin-bottom: 0; }
 #settings-panel [role="tabpanel"] > .settings-card > .download-setting-hint { margin: 8px 0 0; }
+
+.perf-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.perf-stat {
+  display: grid; gap: 4px; min-width: 0; padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: 9px; background: var(--canvas);
+}
+.perf-stat-label { color: var(--muted); font-size: calc(12px * var(--ui-font-scale, 1)); }
+.perf-stat-value {
+  color: var(--text); font-size: calc(18px * var(--ui-font-scale, 1)); font-weight: 600;
+  line-height: 1.3; font-variant-numeric: tabular-nums;
+}
+.perf-delay {
+  display: grid; gap: 9px; margin-top: 16px; padding-top: 16px;
+  border-top: 1px solid var(--line); transition: opacity .15s ease;
+}
+.perf-delay.is-disabled { opacity: .52; }
+.perf-delay .settings-option:has(input:disabled) { cursor: default; }
+.perf-restart {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-top: 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 9px;
+  background: var(--canvas); color: var(--muted);
+  font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 1.7;
+}
+.perf-restart-button {
+  display: grid; place-items: center; flex: none; width: 30px; height: 30px;
+  border-radius: 7px; color: var(--muted); background: var(--subtle);
+}
+.perf-restart-button:hover { background: var(--hover); color: var(--green); }
+.perf-restart-button .lucide-icon { width: 16px; height: 16px; }
+.perf-cache-row { margin-bottom: 0; }
+@media (max-width: 760px) {
+  .perf-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) { .perf-delay { transition: none; } }

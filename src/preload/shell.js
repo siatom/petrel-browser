@@ -23,6 +23,11 @@ contextBridge.exposeInMainWorld('browser', {
     ipcRenderer.on('agent:state', listener);
     return () => ipcRenderer.removeListener('agent:state', listener);
   },
+  onAgentDelta: callback => {
+    const listener = (_event, delta) => callback(delta);
+    ipcRenderer.on('agent:delta', listener);
+    return () => ipcRenderer.removeListener('agent:delta', listener);
+  },
   manageAbout: (action, value) => ipcRenderer.invoke('about:manage', action, value),
   manageAria2: (action, value) => ipcRenderer.invoke('aria2:settings', action, value),
   manageDownloadSettings: (action, value) => ipcRenderer.invoke('download:settings', action, value),

@@ -60,10 +60,15 @@ function createAgentStore(dataDir) {
     }
   }
 
+  // 没有系统加密时不落盘任何明文，避免会话中的网页文本和接口响应暴露在磁盘上。
   async function encode(value) {
+    if (!crypto) throw new Error('encryption unavailable');
     const json = JSON.stringify(value);
-    if (!crypto) return Buffer.from(json, 'utf8');
     return Buffer.concat([MAGIC, await crypto.encryptStringAsync(json)]);
+  }
+
+  function isEncrypted(buffer) {
+    return buffer.length >= MAGIC.length && buffer.subarray(0, MAGIC.length).equals(MAGIC);
   }
 
   async function decode(buffer) {
@@ -106,6 +111,8 @@ function createAgentStore(dataDir) {
       await quarantine(file);
       return fallback;
     }
+    // 加密服务暂时不可用时无法解密已有密文，直接跳过且不隔离，避免误把可恢复的数据移走。
+    if (!crypto && isEncrypted(buffer)) return fallback;
     try {
       return await decode(buffer);
     } catch {
@@ -132,6 +139,8 @@ function createAgentStore(dataDir) {
   }
 
   async function migrateLegacy() {
+    // 无法加密时不迁移历史明文文件，保留原文件等待加密服务恢复后再处理。
+    if (!crypto) return;
     if (await exists(legacySkillsFile)) {
       let migrated = await exists(skillsFile);
       if (!migrated) {
@@ -206,6 +215,7 @@ function createAgentStore(dataDir) {
       skills: Array.isArray(skillsRaw?.skills) ? skillsRaw.skills : [],
       conversations,
       lastId: typeof metaRaw?.lastId === 'string' ? metaRaw.lastId : '',
+      encryptionAvailable: Boolean(crypto),
     };
   }
 

@@ -84,7 +84,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="overlay" @mousedown.self="act('close')">
+  <div class="overlay">
     <form ref="panelRef" class="find-panel" role="search" :aria-label="t('find.label')" @submit.prevent="findText(true, true)">
       <div class="query-field">
         <input

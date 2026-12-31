@@ -30,6 +30,8 @@ const { readerState, canReadPage } = require('./reader');
 const { defaultFontSettings, isDefaultFontSettings, normalizeFontSettings, loadFontSettings, saveFontSettings, fontWebPreferences, cdpFontSizes, cdpFontFamilies } = require('./font-settings');
 const { listSystemFonts } = require('./font-list');
 const { defaultUiSettings, normalizeUiSettings, loadUiSettings, saveUiSettings } = require('./ui-settings');
+const { TAB_SLEEP_MINUTES, defaultPerformanceSettings, normalizePerformanceSettings, loadPerformanceSettings, savePerformanceSettings } = require('./performance-settings');
+const { canSleepTab, idleSleepTabIds, resolveSleepUrl, wakeUrl, rendererMemoryMB, sleepingMemoryMB } = require('./tab-sleep');
 const { defaultDownloadSettings, normalizeDownloadSettings, loadDownloadSettings, saveDownloadSettings, isDirectory } = require('./download-settings');
 const { ancestors, updateBookmarks, mergeBookmarks, syncBookmarkIcons, bookmarkIconOrigins, associateBookmarkIcons, bookmarkFolderList, bookmarkFolderPath, resolveBookmarkFolder } = require('./bookmarks');
 const { bookmarkItems, openBookmarkPopup } = require('./bookmark-popup');
@@ -63,10 +65,26 @@ const primaryInstance = initializeRuntime({
 });
 if (primaryInstance) pendingExternalUrls.push(...urlsFromCommandLine(process.argv));
 
+// 硬件加速必须在 ready 之前决定，因此在模块初始化阶段读取性能设置文件。
+const performanceSettingsFile = path.join(app.getPath('userData'), 'performance-settings.json');
+const savedPerformance = loadPerformanceSettings(performanceSettingsFile);
+let performanceSettings = savedPerformance.settings;
+const performanceReadFailed = Boolean(savedPerformance.message);
+let performanceMessage = '';
+let performanceCacheSize = 0;
+let performanceCacheClearing = false;
+let performanceCacheMessage = '';
+let performanceMetrics = { memoryMB: 0, cpuPercent: 0, processCount: 0 };
+let performanceMetricsTimer = 0;
+let sleepScanTimer = 0;
+// 记录本次启动实际生效的硬件加速开关，用于判断是否需要重启。
+const hardwareAccelerationAtLaunch = performanceSettings.hardwareAcceleration;
+if (!hardwareAccelerationAtLaunch) app.disableHardwareAcceleration();
+
 const windowIcon = path.join(__dirname, process.platform === 'win32'
   ? '../../assets/branding/petrel.ico'
   : '../../assets/branding/petrel-icon.png');
-const tabBarHeight = 35;
+const tabBarHeight = 42;
 const chromeHeight = tabBarHeight + 46;
 const bookmarkBarHeight = 33;
 const tabs = new Map();
@@ -512,7 +530,8 @@ function internalPage(value) {
 }
 
 function tabAddress(tab) {
-  return tab.panel ? 'petrel://' + tab.panel : tab.error || tab.pendingUrl || (tab.view ? httpUrl(tab.view.webContents.getURL()) : '');
+  return tab.panel ? 'petrel://' + tab.panel : tab.error || tab.pendingUrl ||
+    (tab.sleeping ? tab.sleepUrl : tab.view ? httpUrl(tab.view.webContents.getURL()) : '');
 }
 
 function send(channel, data) {
@@ -577,17 +596,23 @@ function computeTabState(tab) {
   const page = view?.webContents;
   const pageUrl = page?.getURL() ?? '';
   const panelOpen = Boolean(tab.panel);
+  const sleeping = Boolean(tab.sleeping);
+  const pageTitle = page?.getTitle() || (pageUrl && pageUrl !== 'about:blank' ? pageUrl : '');
+  const reader = sleeping ? { readerActive: false, readerAvailable: false } : readerState(tab);
   return {
-    id, incognito: tab.incognito, home: tab.home,
-    title: (tab.panel && t(internalPages.get(tab.panel))) || page?.getTitle() || (pageUrl && pageUrl !== 'about:blank' ? pageUrl : tab.incognito ? t('tabs.title.incognito') : t('tabs.title.new')),
+    id, incognito: tab.incognito, home: tab.home, sleeping,
+    sleepMemoryMB: sleeping ? tab.sleepMemoryMB || 0 : 0,
+    title: (tab.panel && t(internalPages.get(tab.panel))) ||
+      (sleeping ? tab.sleepTitle || tabAddress(tab) || '' : pageTitle) ||
+      (tab.incognito ? t('tabs.title.incognito') : t('tabs.title.new')),
     favicon: tab.panel ? (tab.panel === 'about' ? '../assets/branding/petrel-icon.png' : menuIconDataUrl(internalPageIcons.get(tab.panel))) : error ? undefined : tab.home ? '../assets/branding/petrel-icon.png' : tab.favicon,
-    muted: page ? page.isAudioMuted() : false,
+    muted: !sleeping && page ? page.isAudioMuted() : false,
     url: tabAddress(tab) || pageUrl,
-    loading: !tab.panel && Boolean(page?.isLoading()),
+    loading: !tab.panel && !sleeping && Boolean(page?.isLoading()),
     error: tab.panel ? '' : error,
-    back: panelOpen ? true : page ? page.navigationHistory.canGoBack() : false,
-    forward: panelOpen ? tab.panelForward.length > 0 : page ? page.navigationHistory.canGoForward() : false,
-    ...readerState(tab),
+    back: sleeping ? false : panelOpen ? true : page ? page.navigationHistory.canGoBack() : false,
+    forward: sleeping ? false : panelOpen ? tab.panelForward.length > 0 : page ? page.navigationHistory.canGoForward() : false,
+    ...reader,
     adblockCount: tab.adblockCount,
   };
 }
@@ -648,6 +673,7 @@ function buildStateMessage(full = false) {
     theme: { mode: nativeTheme.themeSource, dark: nativeTheme.shouldUseDarkColors, message: themeMessage },
     font: { ...fontSettings, message: fontSettingsMessage },
     ui: { ...uiSettings, message: uiMessage },
+    performance: performanceSnapshot(),
     active, panel, offer,
     agent: { open: agentOpen, width: agentWidth, position: agentPosition },
     bookmarkMessage, bookmarkRevision, bookmarkIconSyncing, bookmarkLinkCheck,
@@ -708,6 +734,7 @@ function publishFull() {
     publishTimer = undefined;
   }
   if (!window || window.isDestroyed()) return;
+  syncPerformanceMonitor();
   send('browser:state', buildStateMessage(true));
   toolsMenu?.update();
   siteControls?.update();
@@ -721,6 +748,7 @@ function publish() {
     publishTimer = undefined;
   }
   if (!window || window.isDestroyed()) return;
+  syncPerformanceMonitor();
   const message = buildStateMessage(false);
   if (Object.keys(message).length) send('browser:state', message);
   toolsMenu?.update();
@@ -1081,10 +1109,15 @@ function select(id) {
   if (!tabs.has(id)) return;
   addressSuggestions.close('dismiss');
   if (active !== id) clearOffer();
+  const previous = tabs.get(active);
+  if (previous && previous.id !== id) previous.lastActiveAt = Date.now();
   active = id;
-  panel = tabs.get(id).panel ?? null;
-  layout();
   const tab = tabs.get(id);
+  // 休眠标签页在切换回来时重新创建视图并加载原地址。
+  if (tab.sleeping) wakeTab(tab);
+  tab.lastActiveAt = Date.now();
+  panel = tab.panel ?? null;
+  layout();
   if (!panel && !tab.home && !tab.error && tab.view) tab.view.webContents.focus();
   else window.webContents.focus();
   publish();
@@ -1271,12 +1304,28 @@ function buildTabMenu(id) {
   const right = ids.slice(ids.indexOf(id) + 1);
   const page = tab.view?.webContents;
   const muted = page ? page.isAudioMuted() : false;
+  const sleepEntry = tab.sleeping
+    ? menuItem('play', {
+      id: 'tab-wake', label: t('tabs.wake'),
+      click: () => {
+        if (!tabs.has(id) || !tab.sleeping) return;
+        wakeTab(tab);
+        publish();
+      },
+    })
+    : menuItem('pause', {
+      id: 'tab-sleep', label: t('tabs.sleep'), enabled: canSleepTab(tabSleepInfo(tab), active),
+      click: () => {
+        if (!tabs.has(id) || !sleepTab(tab)) return;
+        publish();
+      },
+    });
   return Menu.buildFromTemplate([
     ...entries, { type: 'separator' },
     menuItem('rotate-cw', { id: 'tab-reload', label: t('tabs.reload'), accelerator: 'CommandOrControl+R', enabled: !tab.home && !tab.panel, click: () => reloadTab(tab, false) }),
     menuItem('copy', { id: 'tab-duplicate', label: t('tabs.duplicate'), click: () => createTab(tabAddress(tab), true, tab.incognito) }),
     menuItem(muted ? 'volume-2' : 'volume-x', {
-      id: 'tab-mute', label: muted ? t('tabs.unmute') : t('tabs.mute'),
+      id: 'tab-mute', label: muted ? t('tabs.unmute') : t('tabs.mute'), enabled: !tab.sleeping,
       click: () => {
         if (!tabs.has(id) || !tab.view) return;
         tab.view.webContents.setAudioMuted(!tab.view.webContents.isAudioMuted());
@@ -1284,6 +1333,7 @@ function buildTabMenu(id) {
         publish();
       },
     }),
+    sleepEntry,
     { type: 'separator' },
     menuItem('x', { id: 'tab-close', label: t('tabs.close'), accelerator: 'CommandOrControl+W', click: () => close(id) }),
     menuItem('copy-x', { id: 'tab-close-others', label: t('tabs.closeOthers'), enabled: ids.length > 1, click: () => {
@@ -1458,7 +1508,7 @@ function applyTheme() {
   }
   window.setBackgroundColor(dark ? '#1d2320' : '#f5f4ee');
   for (const { view } of tabs.values()) view?.setBackgroundColor(dark ? '#1d2320' : '#f5f4ee');
-  if (!isMac) window.setTitleBarOverlay({ color: dark ? '#171d1a' : '#eae9e1', symbolColor: dark ? '#e4ebe4' : '#353c32' });
+  if (!isMac) window.setTitleBarOverlay({ color: dark ? '#171d1a' : '#eae9e1', symbolColor: dark ? '#e4ebe4' : '#353c32', height: tabBarHeight });
   touchTabs();
   publish();
 }
@@ -1539,6 +1589,209 @@ function setUiSettings(value) {
   }
   uiSettings = next;
   publish();
+}
+
+function countSleepingTabs() {
+  let count = 0;
+  for (const tab of tabs.values()) if (tab.sleeping) count++;
+  return count;
+}
+
+function performanceSummary() {
+  return {
+    hardwareAcceleration: performanceSettings.hardwareAcceleration,
+    hardwareAccelerationActive: hardwareAccelerationAtLaunch,
+    restartRequired: performanceSettings.hardwareAcceleration !== hardwareAccelerationAtLaunch,
+    backgroundThrottling: performanceSettings.backgroundThrottling,
+    tabSleep: performanceSettings.tabSleep,
+    tabSleepMinutes: performanceSettings.tabSleepMinutes,
+    sleepingTabs: countSleepingTabs(),
+    sleepingSavedMB: sleepingMemoryMB(tabs.values()),
+    memoryMB: performanceMetrics.memoryMB,
+    cpuPercent: performanceMetrics.cpuPercent,
+    processCount: performanceMetrics.processCount,
+  };
+}
+
+function performanceSnapshot() {
+  return {
+    ...performanceSummary(),
+    cacheSize: performanceCacheSize,
+    cacheClearing: performanceCacheClearing,
+    message: performanceMessage,
+    cacheMessage: performanceCacheMessage,
+  };
+}
+
+function setPerformanceSettings(value) {
+  if (!value || typeof value !== 'object') return;
+  const next = normalizePerformanceSettings({ ...performanceSettings, ...value });
+  if (next.hardwareAcceleration === performanceSettings.hardwareAcceleration &&
+      next.backgroundThrottling === performanceSettings.backgroundThrottling &&
+      next.tabSleep === performanceSettings.tabSleep &&
+      next.tabSleepMinutes === performanceSettings.tabSleepMinutes) return;
+  try {
+    savePerformanceSettings(performanceSettingsFile, next);
+    performanceMessage = '';
+  } catch {
+    performanceMessage = t('performance.error.saveFailed');
+  }
+  performanceSettings = next;
+  publish();
+}
+
+function samplePerformanceMetrics() {
+  try {
+    const metrics = app.getAppMetrics();
+    let workingSetKB = 0;
+    let cpuPercent = 0;
+    for (const metric of metrics) {
+      workingSetKB += metric.memory?.workingSetSize ?? 0;
+      cpuPercent += metric.cpu?.percentCPUUsage ?? 0;
+    }
+    performanceMetrics = {
+      memoryMB: Math.round(workingSetKB / 1024),
+      cpuPercent: Math.round(cpuPercent * 10) / 10,
+      processCount: metrics.length,
+    };
+  } catch {
+    // 指标不可用时保留上一次采样值
+  }
+}
+
+function stopPerformanceMonitor() {
+  if (!performanceMetricsTimer) return;
+  clearInterval(performanceMetricsTimer);
+  performanceMetricsTimer = 0;
+}
+
+// 仅在设置面板打开期间采样并推送资源占用，避免空闲时持续消耗 CPU。
+function syncPerformanceMonitor() {
+  if (panel !== 'settings') {
+    stopPerformanceMonitor();
+    return;
+  }
+  if (performanceMetricsTimer) return;
+  samplePerformanceMetrics();
+  performanceMetricsTimer = setInterval(() => {
+    if (panel !== 'settings') {
+      stopPerformanceMonitor();
+      return;
+    }
+    samplePerformanceMetrics();
+    publish();
+  }, 2000);
+  performanceMetricsTimer.unref?.();
+}
+
+async function refreshPerformanceCache() {
+  if (!profile) return;
+  try {
+    performanceCacheSize = await profile.getCacheSize();
+    publish();
+  } catch {
+    performanceCacheMessage = t('performance.error.cacheSize');
+    publish();
+  }
+}
+
+async function clearPerformanceCache() {
+  if (!profile || performanceCacheClearing) return;
+  performanceCacheClearing = true;
+  performanceCacheMessage = '';
+  publish();
+  try {
+    await profile.clearCache();
+    performanceCacheSize = await profile.getCacheSize();
+    performanceCacheMessage = t('performance.cache.cleared');
+  } catch {
+    performanceCacheMessage = t('performance.error.cacheClear');
+  } finally {
+    performanceCacheClearing = false;
+    publish();
+  }
+}
+
+// 收集判断标签页能否休眠所需的当前状态，供 tab-sleep 纯函数使用。
+function tabSleepInfo(tab) {
+  const page = tab.view?.webContents;
+  const alive = Boolean(page && !page.isDestroyed());
+  return {
+    id: tab.id,
+    sleeping: Boolean(tab.sleeping),
+    home: Boolean(tab.home),
+    panel: Boolean(tab.panel),
+    error: Boolean(tab.error),
+    pendingUrl: Boolean(tab.pendingUrl),
+    hasView: alive,
+    audible: alive && page.isCurrentlyAudible(),
+    loading: alive && page.isLoading(),
+    devtools: alive && page.isDevToolsOpened(),
+    lastActiveAt: tab.lastActiveAt ?? 0,
+  };
+}
+
+// 休眠前读取该标签页渲染进程的工作集大小，用于估算休眠释放的内存。
+function pageMemoryMB(page) {
+  try {
+    return rendererMemoryMB(app.getAppMetrics(), page.getOSProcessId());
+  } catch {
+    return 0;
+  }
+}
+
+// 回收后台标签页的 WebContents 以释放渲染进程内存；仅释放可安全恢复的网页。
+function sleepTab(tab, now = Date.now()) {
+  if (!tab || !canSleepTab(tabSleepInfo(tab), active)) return false;
+  const page = tab.view.webContents;
+  const previous = computeTabState(tab);
+  const target = resolveSleepUrl(previous.url, page.getURL(), httpUrl);
+  if (!target) return false;
+  tab.sleepMemoryMB = pageMemoryMB(page);
+  tab.sleeping = true;
+  tab.sleepTitle = previous.title;
+  tab.sleepUrl = target;
+  tab.lastActiveAt = now;
+  tab.layoutKey = '';
+  if (tab.iconTimer) {
+    clearTimeout(tab.iconTimer);
+    tab.iconTimer = undefined;
+  }
+  tab.iconRequest = undefined;
+  const view = tab.view;
+  tab.view = null;
+  window.contentView.removeChildView(view);
+  page.close();
+  touchTab(tab);
+  return true;
+}
+
+function wakeTab(tab) {
+  if (!tab?.sleeping) return;
+  tab.sleeping = false;
+  tab.sleepMemoryMB = 0;
+  const url = wakeUrl(tab.sleepUrl, httpUrl);
+  tab.sleepUrl = '';
+  tab.sleepTitle = '';
+  tab.lastActiveAt = Date.now();
+  tab.pendingUrl = url || '';
+  ensureView(tab);
+  touchTab(tab);
+  if (url) tab.view.webContents.loadURL(url).catch(() => {});
+}
+
+function sleepIdleTabs() {
+  if (!performanceSettings.tabSleep) return;
+  const timeout = performanceSettings.tabSleepMinutes * 60000;
+  const now = Date.now();
+  const infos = [...tabs.values()].map(tabSleepInfo);
+  const ids = idleSleepTabIds(infos, { activeId: active, now, timeout });
+  let changed = false;
+  for (const id of ids) {
+    const tab = tabs.get(id);
+    if (tab && sleepTab(tab, now)) changed = true;
+  }
+  if (changed) publish();
 }
 
 function setLanguage(value) {
@@ -1756,7 +2009,10 @@ function togglePanel(name, open = panel !== name) {
   touchTab(tab);
   if (open) {
     if (!internalPages.has(name)) return;
-    if (name === 'settings') void refreshDefaultBrowser(true);
+    if (name === 'settings') {
+      void refreshDefaultBrowser(true);
+      void refreshPerformanceCache();
+    }
     if (tab.panel === name) return;
     if (tab.panel) {
       tab.panelHistory.push(tab.panel);
@@ -1928,6 +2184,7 @@ const agentBrowser = {
       theme: { mode: nativeTheme.themeSource, dark: nativeTheme.shouldUseDarkColors },
       language: { current: i18n.getLanguage(), preference: i18n.getPreference() },
       font: { ...fontSettings },
+      performance: performanceSummary(),
       adblock: adblock ? {
         enabled: adblock.enabled,
         updating: adblock.updating,
@@ -1972,6 +2229,30 @@ const agentBrowser = {
         if (typeof input.enabled !== 'boolean') return { error: 'enabled 必须是布尔值' };
         adBlocker?.setEnabled(input.enabled);
         return { ok: true, adblock: adBlocker?.state().enabled };
+      }
+      case 'set_performance': {
+        const fields = ['hardwareAcceleration', 'backgroundThrottling', 'tabSleep', 'tabSleepMinutes'];
+        const patch = {};
+        for (const key of fields) {
+          const snake = key.replace(/[A-Z]/g, letter => '_' + letter.toLowerCase());
+          const raw = input[key] !== undefined ? input[key] : input[snake];
+          if (raw === undefined) continue;
+          if (key === 'tabSleepMinutes') {
+            if (!TAB_SLEEP_MINUTES.includes(raw)) return { error: 'tabSleepMinutes 只能是 5、15、30 或 60' };
+          } else if (typeof raw !== 'boolean') {
+            return { error: key + ' 必须是布尔值' };
+          }
+          patch[key] = raw;
+        }
+        if (!Object.keys(patch).length) return { error: '没有提供要修改的性能选项' };
+        setPerformanceSettings(patch);
+        if (performanceMessage) return { error: performanceMessage };
+        const performance = performanceSummary();
+        return {
+          ok: true,
+          performance,
+          ...(performance.restartRequired ? { note: '硬件加速更改需要重启浏览器后生效' } : {}),
+        };
       }
       case 'set_bookmark_bar_mode': {
         if (!['home', 'always', 'never'].includes(input.mode)) return { error: 'mode 只能是 home、always 或 never' };
@@ -2249,6 +2530,7 @@ async function manageAgent(event, action, value) {
   if (action === 'state') return { state: agent.snapshot() };
   if (action === 'send') return agent.send(value);
   if (action === 'cancel') return agent.cancel();
+  if (action === 'confirm-tool') return agent.confirmTool(value);
   if (action === 'reset') return agent.reset();
   if (action === 'select-model') return agent.selectModel(value);
   if (action === 'set-max-steps') return agent.setMaxSteps(value);
@@ -2597,6 +2879,7 @@ function ensureView(tab) {
       session: tab.session,
       sandbox: true, preload: tab.incognito ? undefined : path.join(__dirname, '../preload/password.js'),
       ...fontWebPreferences(fontSettings),
+      backgroundThrottling: performanceSettings.backgroundThrottling,
     },
   });
   view.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#1d2320' : '#f5f4ee');
@@ -2741,6 +3024,8 @@ function ensureView(tab) {
     if (sources.length && !tab.iconSources?.sources.length) void refreshPageIcon(tab, sources);
   });
   page.on('destroyed', () => {
+    // 休眠时会主动销毁旧视图，忽略其销毁事件，避免影响随后重建的新视图。
+    if (tab.view?.webContents !== page) return;
     tab.iconRequest = undefined;
     if (tab.iconTimer) {
       clearTimeout(tab.iconTimer);
@@ -2748,6 +3033,7 @@ function ensureView(tab) {
     }
   });
   function showLoadError(target) {
+    if (tab.sleeping || tab.view?.webContents !== page) return;
     touchTab(tab);
     tab.pendingUrl = '';
     tab.iconRequest = undefined;
@@ -2779,6 +3065,7 @@ function createTab(url, foreground = true, incognito = Boolean(url && tabs.get(a
   const tab = {
     id, view: null, incognito, session: incognito ? privateSessions.acquire() : profile, home: !url, hasContent: false,
     error: '', pendingUrl: httpUrl(url) || '', findOpen: false, findQuery: '',
+    sleeping: false, sleepUrl: '', sleepTitle: '', sleepMemoryMB: 0, lastActiveAt: Date.now(),
     panelHistory: [], panelForward: [],
     findResult: { activeMatchOrdinal: 0, matches: 0 }, readerActive: false, readerAvailable: undefined,
     adblockCount: 0, adblockItems: new Map(),
@@ -2839,6 +3126,15 @@ function handle(event, action, value) {
     case 'language-set': setLanguage(value); break;
     case 'font-set': setFontSettings(value); break;
     case 'ui-set': setUiSettings(value); break;
+    case 'performance-set': setPerformanceSettings(value); break;
+    case 'performance-refresh': if (panel === 'settings') void refreshPerformanceCache(); break;
+    case 'performance-clear-cache': if (panel === 'settings') void clearPerformanceCache(); break;
+    case 'performance-relaunch':
+      if (performanceSettings.hardwareAcceleration !== hardwareAccelerationAtLaunch) {
+        app.relaunch();
+        app.quit();
+      }
+      break;
     case 'new': createTab(); break;
     case 'close': close(value); break;
     case 'select': select(value); break;
@@ -3094,6 +3390,7 @@ app.whenReady().then(() => {
   if (process.platform === 'win32') app.setAppUserModelId('com.petrel.browser');
   if (isMac) Menu.setApplicationMenu(buildApplicationMenu());
   i18n.initLanguage(app.getPath('userData'), app.getLocale());
+  performanceMessage = performanceReadFailed ? t('performance.error.readSettings') : '';
   try {
     const saved = fs.readFileSync(path.join(app.getPath('userData'), 'theme-mode'), 'utf8');
     nativeTheme.themeSource = ['system', 'light', 'dark'].includes(saved) ? saved : 'system';
@@ -3165,7 +3462,7 @@ app.whenReady().then(() => {
     icon: windowIcon,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1d2320' : '#f5f4ee', titleBarStyle: 'hidden',
     ...(isMac
-      ? { trafficLightPosition: { x: 14, y: 11 } }
+      ? { trafficLightPosition: { x: 14, y: 15 } }
       : { titleBarOverlay: { color: nativeTheme.shouldUseDarkColors ? '#171d1a' : '#eae9e1', symbolColor: nativeTheme.shouldUseDarkColors ? '#e4ebe4' : '#353c32', height: tabBarHeight } }),
     webPreferences: { preload: path.join(__dirname, '../preload/shell.js'), sandbox: true },
   });
@@ -3228,6 +3525,7 @@ app.whenReady().then(() => {
     settingsFile: path.join(app.getPath('userData'), 'agent-settings.json'),
     dataDir: path.join(app.getPath('userData'), 'agent'),
     onChange: state => send('agent:state', state),
+    onDelta: delta => send('agent:delta', delta),
   });
   siteControls = createSiteControls({
     owner: window,
@@ -3304,6 +3602,11 @@ app.whenReady().then(() => {
   window.on('focus', syncDefaultBrowser);
   window.on('closed', () => {
     stopFullscreenWatch();
+    stopPerformanceMonitor();
+    if (sleepScanTimer) {
+      clearInterval(sleepScanTimer);
+      sleepScanTimer = 0;
+    }
     if (publishTimer) clearTimeout(publishTimer);
     if (topSitesTimer) clearTimeout(topSitesTimer);
     if (resizeTimer) clearTimeout(resizeTimer);
@@ -3325,6 +3628,9 @@ app.whenReady().then(() => {
     }),
     publish: rows => send('browser:downloads', rows),
   });
+  if (sleepScanTimer) clearInterval(sleepScanTimer);
+  sleepScanTimer = setInterval(sleepIdleTabs, 30000);
+  sleepScanTimer.unref?.();
   ipcMain.on('i18n:sync', event => { event.returnValue = i18n.catalog(); });
   ipcMain.handle('aria2:settings', aria2Settings);
   ipcMain.handle('download:settings', manageDownloadSettings);
