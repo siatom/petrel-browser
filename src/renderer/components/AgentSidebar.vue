@@ -14,6 +14,8 @@ const emptyState = (): AgentState => ({
   streaming: false,
   error: '',
   storageWarning: '',
+  policyWarning: '',
+  policy: { mode: 'strict', runtimeMode: 'standard' },
   confirm: null,
   selection: null,
   models: [],
@@ -132,7 +134,7 @@ const scrollSignal = computed(() => {
     callResultLength,
     session.value.running ? 1 : 0,
     session.value.streaming ? 1 : 0,
-    session.value.confirm ? 1 : 0,
+    session.value.confirm ? session.value.confirm.id : '',
   ].join(':');
 });
 
@@ -214,11 +216,13 @@ async function stop(): Promise<void> {
   await bridge.manageAgent('cancel');
 }
 
-async function answerConfirm(allow: boolean): Promise<void> {
+// 确认条回答：统一发送 decision（action: allow/allow-session/allow-site/deny；
+// egress: allow-redacted/allow-raw/allow-session/allow-site/deny）。
+async function answerConfirm(decision: string): Promise<void> {
   const confirm = session.value.confirm;
   if (!confirm) return;
   localError.value = '';
-  const result = await bridge.manageAgent('confirm-tool', { id: confirm.id, allow });
+  const result = await bridge.manageAgent('confirm-tool', { id: confirm.id, decision });
   if (result.state) session.value = result.state;
   if (result.error) localError.value = result.error;
 }
@@ -248,6 +252,69 @@ function toolLabel(name: string): string {
   const label = t(key);
   return label === key ? name : label;
 }
+
+const confirmIsEgress = computed(() => session.value.confirm?.kind === 'egress');
+const confirmHeading = computed(() => {
+  const confirm = session.value.confirm;
+  if (!confirm) return '';
+  if (confirm.kind === 'egress') return t('agent.confirm.egressTitle');
+  const name = confirm.tool || confirm.name;
+  return name ? toolLabel(name) : confirm.title;
+});
+const confirmBadgeLevel = computed(() => {
+  const confirm = session.value.confirm;
+  if (!confirm) return '';
+  return (confirm.kind === 'egress' ? confirm.egressLevel : confirm.risk) ?? '';
+});
+const confirmBadge = computed(() => {
+  const level = confirmBadgeLevel.value;
+  if (!level) return '';
+  return confirmIsEgress.value ? t('agent.policy.egress.' + level) : t('agent.policy.risk.' + level);
+});
+const confirmOriginHost = computed(() => {
+  const origin = session.value.confirm?.origin ?? '';
+  if (!origin) return '';
+  try {
+    return new URL(origin).host;
+  } catch {
+    return origin;
+  }
+});
+const confirmMore = computed(() => {
+  const count = (session.value.confirm?.queueLength ?? 1) - 1;
+  return count > 0 ? t('agent.confirm.queueMore', { count }) : '';
+});
+const confirmMessageText = computed(() => {
+  const confirm = session.value.confirm;
+  if (!confirm) return '';
+  if (confirm.kind === 'egress') return confirm.message || t('agent.confirm.egressMessage');
+  return confirm.message;
+});
+const confirmCategories = computed(() => {
+  const confirm = session.value.confirm;
+  if (!confirm || !Array.isArray(confirm.categories)) return [];
+  return confirm.categories.map(item => ({
+    id: item.id,
+    label: item.labelKey ? t(item.labelKey) : t('agent.confirm.category.' + item.id),
+    count: Math.max(0, Number(item.count) || 0),
+  }));
+});
+const confirmArgsSummary = computed(() => {
+  const confirm = session.value.confirm;
+  if (!confirm || confirm.kind === 'egress') return '';
+  return confirm.argsSummary ?? '';
+});
+// 授权按钮只在可持久/可会话授权时显示：alwaysConfirm（R3、fill_saved_login）与无痕均不显示。
+const confirmCanSession = computed(() => {
+  const confirm = session.value.confirm;
+  if (!confirm || confirm.persistable !== true || confirm.alwaysConfirm === true) return false;
+  return Array.isArray(confirm.scopes) && confirm.scopes.includes('session-site');
+});
+const confirmCanSite = computed(() => {
+  const confirm = session.value.confirm;
+  if (!confirm || confirm.persistable !== true || confirm.alwaysConfirm === true) return false;
+  return Array.isArray(confirm.scopes) && confirm.scopes.includes('site-rule');
+});
 
 function argsSummary(call: AgentToolCall): string {
   const entries = Object.entries(call.arguments ?? {});
@@ -586,16 +653,40 @@ onBeforeUnmount(() => {
     <div v-if="session.confirm" class="agent-confirm" role="alertdialog" aria-live="assertive" :aria-label="session.confirm.title">
       <div class="agent-confirm-head">
         <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>
-        <span class="agent-confirm-title">{{ toolLabel(session.confirm.name) }}</span>
-        <span class="agent-confirm-badge">{{ session.confirm.title }}</span>
+        <span class="agent-confirm-title">{{ confirmHeading }}</span>
+        <span v-if="confirmBadge" class="agent-confirm-risk" :data-level="confirmBadgeLevel">{{ confirmBadge }}</span>
+        <span v-if="confirmOriginHost" class="agent-confirm-origin" :title="session.confirm.origin">{{ confirmOriginHost }}</span>
       </div>
-      <p class="agent-confirm-message">{{ session.confirm.message }}</p>
+      <p v-if="confirmMore" class="agent-confirm-queue">{{ confirmMore }}</p>
+      <p class="agent-confirm-message">{{ confirmMessageText }}</p>
+      <ul v-if="confirmCategories.length" class="agent-confirm-categories">
+        <li v-for="item in confirmCategories" :key="item.id">
+          <span>{{ item.label }}</span>
+          <span class="agent-confirm-count">×{{ item.count }}</span>
+        </li>
+      </ul>
       <pre v-if="session.confirm.detail" class="agent-confirm-detail">{{ session.confirm.detail }}</pre>
+      <code v-if="confirmArgsSummary" class="agent-confirm-args" :title="confirmArgsSummary">{{ confirmArgsSummary }}</code>
+      <p v-if="session.confirm.alwaysConfirm" class="agent-confirm-hint">{{ t('agent.confirm.alwaysConfirmHint') }}</p>
       <div class="agent-confirm-actions">
-        <button type="button" class="agent-confirm-btn is-deny" :title="session.confirm.denyLabel" :aria-label="session.confirm.denyLabel" @click="answerConfirm(false)">
+        <button type="button" class="agent-confirm-btn is-deny" :title="session.confirm.denyLabel || t('agent.confirm.deny')" :aria-label="session.confirm.denyLabel || t('agent.confirm.deny')" @click="answerConfirm('deny')">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>
-        <button type="button" class="agent-confirm-btn is-allow" :title="session.confirm.allowLabel" :aria-label="session.confirm.allowLabel" @click="answerConfirm(true)">
+        <button v-if="confirmCanSession" type="button" class="agent-confirm-btn is-grant" :title="t('agent.confirm.allowSession')" :aria-label="t('agent.confirm.allowSession')" @click="answerConfirm('allow-session')">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        </button>
+        <button v-if="confirmCanSite" type="button" class="agent-confirm-btn is-grant" :title="t('agent.confirm.allowSite')" :aria-label="t('agent.confirm.allowSite')" @click="answerConfirm('allow-site')">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
+        </button>
+        <template v-if="confirmIsEgress">
+          <button v-if="session.confirm.allowRaw" type="button" class="agent-confirm-btn is-raw" :title="t('agent.confirm.sendRaw')" :aria-label="t('agent.confirm.sendRaw')" @click="answerConfirm('allow-raw')">
+            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></svg>
+          </button>
+          <button type="button" class="agent-confirm-btn is-allow" :title="t('agent.confirm.sendRedacted')" :aria-label="t('agent.confirm.sendRedacted')" @click="answerConfirm('allow-redacted')">
+            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
+          </button>
+        </template>
+        <button v-else type="button" class="agent-confirm-btn is-allow" :title="t('agent.confirm.allowOnce')" :aria-label="t('agent.confirm.allowOnce')" @click="answerConfirm('allow')">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
         </button>
       </div>
@@ -847,15 +938,28 @@ onBeforeUnmount(() => {
 .agent-confirm { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--surface); }
 .agent-confirm-head { display: flex; align-items: center; gap: 6px; color: var(--text); font-size: calc(12px * var(--ui-font-scale, 1)); }
 .agent-confirm-head .lucide-icon { flex: none; width: 15px; height: 15px; color: light-dark(#b7791f, #e0b252); }
-.agent-confirm-title { color: var(--text); font-weight: 600; }
-.agent-confirm-badge { margin-left: auto; padding: 1px 6px; border-radius: 999px; background: var(--subtle); color: var(--muted); font-size: calc(10px * var(--ui-font-scale, 1)); }
+.agent-confirm-title { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-confirm-risk { flex: none; padding: 1px 6px; border-radius: 999px; background: var(--subtle); color: var(--muted); font-size: calc(10px * var(--ui-font-scale, 1)); line-height: 1.5; white-space: nowrap; }
+.agent-confirm-risk[data-level="R2"], .agent-confirm-risk[data-level="L2"] { background: light-dark(#fdf3e1, #3a3020); color: light-dark(#b7791f, #e0b252); }
+.agent-confirm-risk[data-level="R3"], .agent-confirm-risk[data-level="L3"] { background: var(--danger-bg); color: var(--danger); }
+.agent-confirm-origin { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: calc(11px * var(--ui-font-scale, 1)); }
+.agent-confirm-queue { margin: 0; color: var(--muted); font-size: calc(11px * var(--ui-font-scale, 1)); line-height: 1.5; }
 .agent-confirm-message { margin: 0; color: var(--text); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 1.6; overflow-wrap: anywhere; }
+.agent-confirm-categories { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 0; padding: 0; list-style: none; }
+.agent-confirm-categories li { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; background: var(--subtle); color: var(--text); font-size: calc(11px * var(--ui-font-scale, 1)); line-height: 1.6; }
+.agent-confirm-count { color: var(--muted); font-variant-numeric: tabular-nums; }
 .agent-confirm-detail { margin: 0; padding: 7px 9px; max-height: 140px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--input); color: var(--text); font-family: Consolas, "Courier New", monospace; font-size: calc(11px * var(--ui-font-scale, 1)); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-confirm-args { display: block; padding: 4px 7px; border-radius: 6px; background: var(--input); color: var(--muted); font-family: Consolas, "Courier New", monospace; font-size: calc(11px * var(--ui-font-scale, 1)); line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agent-confirm-hint { margin: 0; color: light-dark(#b7791f, #e0b252); font-size: calc(11px * var(--ui-font-scale, 1)); line-height: 1.5; }
 .agent-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .agent-confirm-btn { display: grid; place-items: center; width: 34px; height: 30px; border: 1px solid var(--line); border-radius: 8px; }
 .agent-confirm-btn .lucide-icon { width: 16px; height: 16px; }
 .agent-confirm-btn.is-deny { background: var(--surface); color: var(--muted); }
 .agent-confirm-btn.is-deny:hover { background: var(--hover); color: var(--text); }
+.agent-confirm-btn.is-grant { background: var(--surface); color: var(--muted); }
+.agent-confirm-btn.is-grant:hover { background: var(--hover); color: var(--text); }
+.agent-confirm-btn.is-raw { background: var(--surface); border-color: light-dark(#e0b252, #7a5a1f); color: light-dark(#b7791f, #e0b252); }
+.agent-confirm-btn.is-raw:hover { background: var(--hover); }
 .agent-confirm-btn.is-allow { background: var(--primary); border-color: transparent; color: #fff; }
 .agent-confirm-btn.is-allow:hover { background: var(--primary-hover); }
 .agent-composer { display: flex; align-items: flex-end; gap: 6px; flex: none; padding: 10px 12px 12px; border-top: 1px solid var(--line); background: var(--canvas); }
