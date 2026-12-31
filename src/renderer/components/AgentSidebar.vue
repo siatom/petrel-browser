@@ -792,11 +792,32 @@ onBeforeUnmount(() => {
   <aside id="agent-sidebar" :class="{ 'is-left': props.position === 'left' }" :style="{ width: props.width + 'px' }" :aria-label="t('agent.title')">
     <div class="agent-resize" role="separator" aria-orientation="vertical" :title="t('agent.resize')" @mousedown="startResize"></div>
     <header class="agent-head">
-      <div class="agent-heading">
-        <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>
-        </svg>
-        <span>{{ t('agent.title') }}</span>
+      <div class="agent-head-main">
+        <div class="agent-heading">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>
+          </svg>
+          <span>{{ t('agent.title') }}</span>
+        </div>
+        <div class="agent-mode-switch" role="group" :aria-label="t('agent.mode.switch')">
+          <button
+            v-for="mode in runtimeModes"
+            :key="mode"
+            type="button"
+            class="agent-mode-btn"
+            :class="{ 'is-active': runtimeMode === mode }"
+            :data-mode="mode"
+            :title="t('agent.policy.mode.' + mode)"
+            :aria-label="t('agent.policy.mode.' + mode)"
+            :aria-pressed="runtimeMode === mode"
+            :disabled="modeBusy"
+            @click="setRuntimeMode(mode)"
+          >
+            <svg v-if="mode === 'readonly'" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg v-else-if="mode === 'standard'" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>
+            <svg v-else class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></svg>
+          </button>
+        </div>
       </div>
       <div class="agent-head-actions">
         <span
@@ -834,27 +855,8 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </header>
-    <div class="agent-modebar">
-      <div class="agent-mode-switch" role="group" :aria-label="t('agent.mode.switch')">
-        <button
-          v-for="mode in runtimeModes"
-          :key="mode"
-          type="button"
-          class="agent-mode-btn"
-          :class="{ 'is-active': runtimeMode === mode }"
-          :data-mode="mode"
-          :title="t('agent.policy.mode.' + mode)"
-          :aria-label="t('agent.policy.mode.' + mode)"
-          :aria-pressed="runtimeMode === mode"
-          :disabled="modeBusy"
-          @click="setRuntimeMode(mode)"
-        >
-          <svg v-if="mode === 'readonly'" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>
-          <svg v-else-if="mode === 'standard'" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>
-          <svg v-else class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></svg>
-        </button>
-      </div>
-      <span v-if="degradeActive" class="agent-degrade" role="status" :title="degradeTip" :aria-label="degradeTip">
+    <div v-if="degradeActive" class="agent-degradebar">
+      <span class="agent-degrade" role="status" :title="degradeTip" :aria-label="degradeTip">
         <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
         <span class="agent-degrade-text">{{ t('agent.degrade.badge') }}</span>
       </span>
@@ -1208,6 +1210,7 @@ onBeforeUnmount(() => {
 :global(body.agent-resizing) { cursor: col-resize; user-select: none; }
 :global(body.agent-resizing) .agent-resize { background: var(--focus); opacity: .35; }
 .agent-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; height: 46px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--line); }
+.agent-head-main { display: flex; align-items: center; gap: 10px; flex: none; min-width: 0; }
 .agent-heading { display: flex; align-items: center; gap: 7px; flex: none; color: var(--text); font-size: calc(13px * var(--ui-font-scale, 1)); font-weight: 600; }
 .agent-heading .lucide-icon { width: 17px; height: 17px; color: var(--green); }
 .agent-head-actions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; flex: 1; min-width: 0; }
@@ -1216,16 +1219,23 @@ onBeforeUnmount(() => {
 .icon:disabled { opacity: .45; cursor: default; }
 .icon[aria-expanded="true"] { background: var(--hover); color: var(--green); }
 .icon .lucide-icon { width: 16px; height: 16px; stroke-width: 1.8; }
+@container (max-width: 380px) {
+  .agent-ring-text { display: none; }
+}
 @container (max-width: 330px) {
   .agent-heading span { display: none; }
-  .agent-head { padding-left: 8px; }
+  .agent-head { padding-left: 8px; gap: 6px; }
+  .agent-head-main { gap: 6px; }
+  .agent-head-actions { gap: 1px; }
+  .agent-mode-btn { width: 24px; }
+  .agent-head .icon { width: 26px; }
 }
 .agent-context { display: flex; align-items: center; gap: 6px; flex: none; padding: 7px 14px; border-bottom: 1px solid var(--line); background: var(--surface); color: var(--muted); font-size: calc(11px * var(--ui-font-scale, 1)); line-height: 1.5; }
 .agent-context .lucide-icon { flex: none; width: 13px; height: 13px; }
 .agent-context-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .agent-context-host { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-context-empty { color: var(--muted); }
-.agent-modebar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; padding: 6px 10px 6px 12px; border-bottom: 1px solid var(--line); background: var(--canvas); }
+.agent-degradebar { display: flex; align-items: center; flex: none; padding: 5px 12px; border-bottom: 1px solid var(--line); background: var(--canvas); }
 .agent-mode-switch { display: inline-flex; align-items: center; gap: 2px; flex: none; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .agent-mode-btn { display: grid; place-items: center; width: 26px; height: 22px; padding: 0; border-radius: 6px; color: var(--muted); transition: background .15s ease, color .15s ease; }
 .agent-mode-btn .lucide-icon { width: 14px; height: 14px; stroke-width: 1.8; }
