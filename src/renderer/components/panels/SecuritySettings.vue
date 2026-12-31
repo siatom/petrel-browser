@@ -4,7 +4,7 @@ import { act, state } from '../../store/browser';
 import { t } from '../../i18n';
 import type { SecurityDnsMode, SecurityDnsProvider } from '../../api/bridge';
 
-const props = defineProps<{ active: boolean }>();
+const props = withDefaults(defineProps<{ active: boolean; resetToken?: number }>(), { resetToken: 0 });
 const sec = computed(() => state.security);
 
 // 进入安全分类时刷新加密存储可用性与已保存密码数量。
@@ -12,6 +12,10 @@ watch([() => state.panel === 'settings', () => props.active], ([open, active]) =
   if (!open || !active) return;
   act('security-refresh');
 }, { immediate: true });
+// 页面右上角「恢复默认」按钮触发（仅在本分类激活时响应）。
+watch(() => props.resetToken, () => {
+  if (props.active) resetSecurity();
+});
 
 type SwitchKey = 'httpsFirst' | 'sendDnt' | 'blockThirdPartyCookies' | 'clearOnExit' | 'passwordAutofill' | 'passwordSavePrompt';
 type ClearItemKey = 'clearCacheOnExit' | 'clearCookiesOnExit' | 'clearHistoryOnExit';
@@ -110,21 +114,7 @@ function clearNow(): void {
 <template>
   <div id="settings-section-security" class="settings-section" role="tabpanel" :aria-label="t('settings.category.security')">
     <div class="settings-card">
-      <div class="security-card-head">
-        <h2>{{ t('security.overview.section') }}</h2>
-        <button
-          type="button"
-          class="icon security-reset"
-          :title="t('security.overview.reset')"
-          :aria-label="t('security.overview.reset')"
-          @click="resetSecurity"
-        >
-          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
-            <path d="M3 3v5h5"/>
-          </svg>
-        </button>
-      </div>
+      <h2>{{ t('security.overview.section') }}</h2>
       <p>{{ t('security.overview.description') }}</p>
       <div class="security-overview" role="list" :aria-label="t('security.overview.section')">
         <div

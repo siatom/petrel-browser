@@ -1,19 +1,21 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { act, state } from '../../store/browser';
+import { computed, nextTick, ref, watch } from 'vue';
+import { state } from '../../store/browser';
 import {
   bridge,
   type AIModelSelection,
   type AIProtocol,
   type AIProvider,
   type AISettings,
-  type AgentState,
 } from '../../api/bridge';
 import providerPresets from '../../../shared/ai-providers.json';
 import ConfirmDialog from '../ConfirmDialog.vue';
 import { t } from '../../i18n';
 
-const props = withDefaults(defineProps<{ active: boolean; idPrefix?: string }>(), { idPrefix: 'ai-' });
+const props = withDefaults(defineProps<{ active: boolean; idPrefix?: string; resetToken?: number }>(), {
+  idPrefix: 'ai-',
+  resetToken: 0,
+});
 
 // 同一窗口可能同时挂载 petrel://ai 与设置页的 AI 分类，用前缀区分元素 ID 避免冲突。
 const ids = computed(() => {
@@ -35,12 +37,6 @@ const ids = computed(() => {
     test: prefix + 'test',
     save: prefix + 'save',
     cancel: prefix + 'cancel',
-    agentModel: prefix + 'agent-model',
-    agentPositionLabel: prefix + 'agent-position-label',
-    agentMaxSteps: prefix + 'agent-max-steps',
-    agentMaxStepsHint: prefix + 'agent-max-steps-hint',
-    agentContextWindow: prefix + 'agent-context-window',
-    agentContextWindowHint: prefix + 'agent-context-window-hint',
   };
 });
 
@@ -74,12 +70,18 @@ const busy = ref('');
 const ready = ref(false);
 const status = ref('');
 const statusKind = ref('');
-const stepsError = ref('');
-const stepsBusy = ref(false);
-const contextError = ref('');
-const contextBusy = ref(false);
 const pendingRemove = ref<AIProvider | null>(null);
-const agent = ref<AgentState | null>(null);
+const pendingReset = ref(false);
+
+const resetDialog = computed(() => {
+  if (!pendingReset.value) return null;
+  return {
+    title: t('aiPanel.resetTitle'),
+    message: t('aiPanel.resetConfirm'),
+    confirmLabel: t('settings.agentSecurity.reset.confirm'),
+    cancelLabel: t('common.cancel'),
+  };
+});
 
 const removeDialog = computed(() => {
   const provider = pendingRemove.value;
@@ -95,30 +97,10 @@ const removeDialog = computed(() => {
 });
 let originalEndpoint = '';
 let revision = 0;
-let unsubscribeAgent: (() => void) | undefined;
 
 const endpointHint = computed(() => editor.value?.protocol === 'gemini'
   ? t('aiPanel.endpointHint.gemini')
   : t('aiPanel.endpointHint.default'));
-
-const agentModelValue = computed(() => agent.value?.selection
-  ? `${agent.value.selection.providerId}::${agent.value.selection.model}`
-  : '');
-
-const agentModelGroups = computed(() => {
-  const groups: { providerId: string; providerName: string; models: string[] }[] = [];
-  for (const item of agent.value?.models ?? []) {
-    let group = groups.find(entry => entry.providerId === item.providerId);
-    if (!group) {
-      group = { providerId: item.providerId, providerName: item.providerName, models: [] };
-      groups.push(group);
-    }
-    group.models.push(item.model);
-  }
-  return groups;
-});
-
-const agentPosition = computed<'left' | 'right'>(() => state.agent?.position === 'left' ? 'left' : 'right');
 
 const translationNotice = computed(() => {
   const selection = translation.value;
@@ -131,91 +113,6 @@ const translationNotice = computed(() => {
   }
   return '';
 });
-
-async function loadAgent(): Promise<void> {
-  try {
-    const result = await bridge.manageAgent('state');
-    if (result.state) agent.value = result.state;
-  } catch {
-    // 读取海燕状态失败时保持当前展示。
-  }
-}
-
-async function changeAgentModel(event: Event): Promise<void> {
-  const value = (event.target as HTMLSelectElement).value;
-  const index = value.indexOf('::');
-  if (index < 0) return;
-  try {
-    const result = await bridge.manageAgent('select-model', {
-      providerId: value.slice(0, index),
-      model: value.slice(index + 2),
-    });
-    if (result.state) agent.value = result.state;
-  } catch {
-    // 切换失败时保持原选择。
-  }
-}
-
-async function changeMaxSteps(event: Event): Promise<void> {
-  const input = event.target as HTMLInputElement;
-  const restore = () => { input.value = String(agent.value?.maxSteps ?? 50); };
-  const value = Number(input.value);
-  if (stepsBusy.value) return;
-  stepsError.value = '';
-  if (!Number.isInteger(value)) {
-    stepsError.value = t('agent.error.invalidMaxSteps', { min: 1, max: 100 });
-    restore();
-    return;
-  }
-  stepsBusy.value = true;
-  try {
-    const result = await bridge.manageAgent('set-max-steps', value);
-    if (result.error) {
-      stepsError.value = result.error;
-      restore();
-      return;
-    }
-    if (result.state) agent.value = result.state;
-  } catch {
-    stepsError.value = t('common.actionFailed');
-    restore();
-  } finally {
-    stepsBusy.value = false;
-  }
-}
-
-async function changeContextWindow(event: Event): Promise<void> {
-  const input = event.target as HTMLInputElement;
-  const restore = () => { input.value = agent.value?.contextWindow ? String(agent.value.contextWindow) : ''; };
-  if (contextBusy.value) return;
-  contextError.value = '';
-  const raw = input.value.trim();
-  const value = raw === '' ? 0 : Number(raw);
-  if (!Number.isInteger(value) || (value !== 0 && (value < 1024 || value > 10000000))) {
-    contextError.value = t('agent.error.invalidContextWindow', { min: 1024, max: 10000000 });
-    restore();
-    return;
-  }
-  contextBusy.value = true;
-  try {
-    const result = await bridge.manageAgent('set-context-window', value);
-    if (result.error) {
-      contextError.value = result.error;
-      restore();
-      return;
-    }
-    if (result.state) agent.value = result.state;
-  } catch {
-    contextError.value = t('common.actionFailed');
-    restore();
-  } finally {
-    contextBusy.value = false;
-  }
-}
-
-function setAgentPosition(position: 'left' | 'right'): void {
-  if (agentPosition.value !== position) act('agent-position', position);
-}
 
 function presetName(preset: { id: string; name: string }): string {
   const key = 'ai.preset.' + preset.id;
@@ -347,14 +244,12 @@ watch(() => [props.active, state.translationStatus] as const, async () => {
   keyVisible.value = false;
   status.value = '';
   statusKind.value = '';
-  stepsError.value = '';
-  stepsBusy.value = false;
+  pendingReset.value = false;
   ready.value = false;
   busy.value = '';
   providersList.value = [];
   translation.value = null;
   if (!props.active) return;
-  void loadAgent();
   busy.value = 'read';
   try {
     const result = await bridge.manageAI('read');
@@ -375,6 +270,50 @@ watch(() => [props.active, state.translationStatus] as const, async () => {
     if (request === revision) busy.value = '';
   }
 }, { immediate: true });
+
+// 设置页右上角「恢复默认」按钮触发（仅在本页签激活时响应）：清空全部模型提供商与翻译模型选择。
+function requestReset(): void {
+  if (busy.value || !ready.value) return;
+  status.value = '';
+  statusKind.value = '';
+  if (!providersList.value.length && !translation.value) {
+    editor.value = null;
+    status.value = t('aiPanel.status.reset');
+    statusKind.value = 'success';
+    return;
+  }
+  pendingReset.value = true;
+}
+
+async function confirmReset(): Promise<void> {
+  if (busy.value || !ready.value) return;
+  busy.value = 'reset';
+  status.value = '';
+  statusKind.value = '';
+  try {
+    const result = await bridge.manageAI('save', { providers: [], translation: null });
+    pendingReset.value = false;
+    if (result.error) {
+      status.value = result.error;
+      statusKind.value = 'error';
+      return;
+    }
+    applySettings(result.settings ?? { providers: [], translation: null });
+    editor.value = null;
+    status.value = t('aiPanel.status.reset');
+    statusKind.value = 'success';
+  } catch {
+    pendingReset.value = false;
+    status.value = t('common.actionFailed');
+    statusKind.value = 'error';
+  } finally {
+    busy.value = '';
+  }
+}
+
+watch(() => props.resetToken, () => {
+  if (props.active) requestReset();
+});
 
 async function perform(action: 'save' | 'test'): Promise<void> {
   const value = editor.value;
@@ -472,16 +411,6 @@ async function confirmRemoveProvider(): Promise<void> {
     if (pendingRemove.value?.id === provider.id) pendingRemove.value = null;
   }
 }
-
-onMounted(() => {
-  unsubscribeAgent = bridge.onAgentState(next => {
-    agent.value = next;
-  });
-});
-
-onBeforeUnmount(() => {
-  unsubscribeAgent?.();
-});
 </script>
 
 <template>
@@ -623,87 +552,16 @@ onBeforeUnmount(() => {
       </fieldset>
       <p v-if="status" :id="ids.status" class="ai-status" role="status" :data-state="statusKind">{{ status }}</p>
     </form>
-    <div class="settings-card ai-agent">
-      <div class="ai-list-heading">
-        <div>
-          <h2>{{ t('aiPanel.agent.title') }}</h2>
-          <p>{{ t('aiPanel.agent.description') }}</p>
-        </div>
-      </div>
-      <div class="model-select-field ai-agent-model">
-        <label :for="ids.agentModel">{{ t('aiPanel.agent.model') }}</label>
-        <select v-if="agentModelGroups.length" :id="ids.agentModel" :value="agentModelValue" @change="changeAgentModel">
-          <optgroup v-for="group in agentModelGroups" :key="group.providerId" :label="group.providerName">
-            <option v-for="model in group.models" :key="group.providerId + '::' + model" :value="group.providerId + '::' + model">{{ model }}</option>
-          </optgroup>
-        </select>
-        <p v-else class="ai-agent-hint">{{ t('aiPanel.agent.noModel') }}</p>
-      </div>
-      <div class="ai-agent-row">
-        <span :id="ids.agentPositionLabel">{{ t('aiPanel.agent.position') }}</span>
-        <div class="ai-position" role="group" :aria-labelledby="ids.agentPositionLabel">
-          <button
-            type="button"
-            class="icon"
-            :class="{ 'is-active': agentPosition === 'left' }"
-            :title="t('agent.positionLeft')"
-            :aria-label="t('agent.positionLeft')"
-            :aria-pressed="agentPosition === 'left'"
-            @click="setAgentPosition('left')"
-          >
-            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
-          </button>
-          <button
-            type="button"
-            class="icon"
-            :class="{ 'is-active': agentPosition === 'right' }"
-            :title="t('agent.positionRight')"
-            :aria-label="t('agent.positionRight')"
-            :aria-pressed="agentPosition === 'right'"
-            @click="setAgentPosition('right')"
-          >
-            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
-          </button>
-        </div>
-      </div>
-      <div class="ai-agent-row">
-        <label :for="ids.agentMaxSteps">{{ t('aiPanel.agent.maxSteps') }}</label>
-        <input
-          :id="ids.agentMaxSteps"
-          class="ai-steps-input"
-          type="number"
-          min="1"
-          max="100"
-          step="1"
-          inputmode="numeric"
-          :value="agent?.maxSteps ?? 50"
-          :disabled="stepsBusy"
-          :aria-describedby="ids.agentMaxStepsHint"
-          @change="changeMaxSteps"
-        >
-      </div>
-      <p :id="ids.agentMaxStepsHint" class="ai-agent-steps-hint">{{ t('aiPanel.agent.maxStepsHint') }}</p>
-      <p v-if="stepsError" class="ai-agent-error" role="alert">{{ stepsError }}</p>
-      <div class="ai-agent-row">
-        <label :for="ids.agentContextWindow">{{ t('aiPanel.agent.contextWindow') }}</label>
-        <input
-          :id="ids.agentContextWindow"
-          class="ai-steps-input"
-          type="number"
-          min="1024"
-          max="10000000"
-          step="1024"
-          inputmode="numeric"
-          :value="agent?.contextWindow || ''"
-          :placeholder="t('aiPanel.agent.contextWindowPlaceholder')"
-          :disabled="contextBusy"
-          :aria-describedby="ids.agentContextWindowHint"
-          @change="changeContextWindow"
-        >
-      </div>
-      <p :id="ids.agentContextWindowHint" class="ai-agent-steps-hint">{{ t('aiPanel.agent.contextWindowHint') }}</p>
-      <p v-if="contextError" class="ai-agent-error" role="alert">{{ contextError }}</p>
-    </div>
+    <ConfirmDialog
+      v-if="resetDialog"
+      :title="resetDialog.title"
+      :message="resetDialog.message"
+      :confirm-label="resetDialog.confirmLabel"
+      :cancel-label="resetDialog.cancelLabel"
+      :busy="busy === 'reset'"
+      @confirm="confirmReset"
+      @cancel="pendingReset = false"
+    />
     <ConfirmDialog
       v-if="removeDialog"
       :title="removeDialog.title"
@@ -720,7 +578,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.ai-form { display: grid; gap: 18px; padding-bottom: 24px; }
+.ai-form { display: grid; gap: 18px; }
 .ai-list-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .ai-list-heading h2 { margin: 0; }
 .ai-list-heading p { margin: 6px 0 0; color: var(--muted); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 1.7; }
@@ -763,28 +621,11 @@ onBeforeUnmount(() => {
 .ai-settings :deep(.translation-key-input input) { padding-inline-end: 60px; }
 .ai-key-visibility { position: absolute; inset-inline-end: 5px; top: 50%; transform: translateY(-50%); padding: 6px 8px; border-radius: 4px; color: var(--muted); font-size: calc(12px * var(--ui-font-scale, 1)); }
 .ai-key-visibility:hover { background: var(--surface); color: var(--green); }
-.ai-agent { display: grid; gap: 12px; }
-.ai-agent .ai-list-heading { margin-bottom: 0; }
-.ai-agent-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.ai-agent-row + .ai-agent-row { padding-top: 12px; border-top: 1px solid var(--line); }
-.ai-agent-model + .ai-agent-row { padding-top: 12px; border-top: 1px solid var(--line); }
-.ai-agent-row > label, .ai-agent-row > span { flex: none; font-size: calc(13px * var(--ui-font-scale, 1)); font-weight: 500; }
-.ai-steps-input { width: 88px; height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--input); color: inherit; font: inherit; font-size: calc(13px * var(--ui-font-scale, 1)); text-align: right; }
-.ai-agent-steps-hint { margin: -4px 0 0; color: var(--muted); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 1.7; }
-.ai-agent-error { margin: 0; color: var(--danger); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 1.7; }
-.ai-agent-hint { margin: 0; color: var(--muted); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 1.7; }
-.ai-position { display: flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--input); }
-.ai-position .icon { width: 28px; height: 28px; border-radius: 6px; }
-.ai-position .icon.is-active { background: color-mix(in srgb, var(--green) 20%, var(--input)); color: var(--green); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 55%, transparent); }
-.ai-position .icon.is-active:hover { background: color-mix(in srgb, var(--green) 28%, var(--input)); color: var(--green); }
-.ai-position .icon.is-active .lucide-icon { stroke-width: 2.2; }
 @media (max-width: 640px) {
   .translation-fields { grid-template-columns: 1fr; gap: 0; }
   .translation-actions, .ai-editor-actions .translation-actions { justify-content: flex-end; }
-  .ai-agent-row { flex-direction: column; align-items: stretch; gap: 8px; }
   .ai-provider-row, .ai-editor-actions { flex-direction: column; align-items: stretch; gap: 10px; }
   .ai-provider-actions { justify-content: flex-end; }
 }
 @media (prefers-reduced-motion: reduce) { .icon { transition: none; } }
-
 </style>

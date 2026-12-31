@@ -4,7 +4,7 @@
 
 1. **确认条交互**：动作确认条（`kind: 'action'`）的风险徽标、来源、参数摘要、按钮集合与点击后的真实结果（允许 / 拒绝）；
 2. **外发预览**：敏感数据外发确认（`kind: 'egress'`）的标题、类别与数量、「只发送脱敏版 / 原样发送 / 拒绝」按钮，以及最终发送给模型的 payload 与审计；
-3. **权限中心设置生效**：设置「AI」分类中的「AI 权限与隐私」区域可见（与模型配置同页）、切换策略模式、关闭敏感类别开关、恢复默认（二次确认）后真实 Agent 行为的变化。
+3. **权限中心设置生效**：设置「AI」分类与 `petrel://ai` 页面分为四个页签（模型 / 智能体 / 隐私与权限 / 审计日志，无翻译设置卡片），切换策略模式、关闭敏感类别开关、恢复默认（设置页右上角图标按钮 + 二次确认）后真实 Agent 行为的变化，以及独立「审计日志」页签从真实审计日志加载条目。
 
 > 本目录刻意不使用 `*.test.cjs` 命名，**不会**被 `pnpm test`（`scripts/run-tests.mjs` 自动发现 `tests/*.test.cjs`）执行；纯 Node 的安全矩阵见 `tests/security-matrix.test.cjs`。
 
@@ -40,7 +40,7 @@ env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron tests/e2e/run-e2e.cjs
 
 **真实实现（非 mock）**
 
-- 渲染层：`dist/renderer/index.html` 及其异步 chunk（`AgentSidebar`、`SettingsPanel`、`AgentSecuritySettings`、`ConfirmDialog`），由 `pnpm build` 生成；
+- 渲染层：`dist/renderer/index.html` 及其异步 chunk（`AgentSidebar`、`SettingsPanel`、`AISettingsTabs`、`AISettings`、`AIAgentSettings`、`AgentSecuritySettings`、`AgentAuditLog`、`ConfirmDialog`），由 `pnpm build` 生成；
 - 预加载：`src/preload/shell.js`（`window.browser` 桥）；
 - 主进程 Agent 与安全链路：`src/main/agent.js` 的 `createAgent`（确认队列、`confirmTool`、动作闸门、外发闸门 `agent-egress.js`、脱敏 `redact.js`、审计 `agent-audit.js`、工具路由、预算）、`src/main/agent-policy-actions.js` 的 `handleAgentPolicyAction`（S13 权限中心全部动作）、`src/main/agent-policy-store.js`（策略文件读写）、`src/shared/i18n` 文案。
 
@@ -56,7 +56,7 @@ env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron tests/e2e/run-e2e.cjs
 
 打开设置页的方式：真实应用中由主进程 `togglePanel('settings')` 后 `publish({ panel: 'settings' })`；E2E 桩直接向渲染层推送 `browser:state { panel: 'settings' }`（发送消息、确认按钮、设置页所有交互均通过真实 DOM 事件完成）。
 
-## 用例清单（8 项）
+## 用例清单（10 项）
 
 | # | 用例 | 关键断言 |
 | --- | --- | --- |
@@ -64,10 +64,12 @@ env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron tests/e2e/run-e2e.cjs
 | 2 | 确认条交互：R3 高危操作（`clear_history`） | 徽标 R3「高危」、提示「此操作每次执行前都需要确认」、仅「拒绝/允许本次」两个按钮（无 `.is-grant`）；点击拒绝后 `clear_history` 未执行、仅回传一次拒绝结果（payload +2）、审计 `decision=deny / outcome=denied / risk=R3` |
 | 3 | 外发预览：L2 书签（`kind: 'egress'`，只发送脱敏版） | 确认条标题「外发确认」、`egressLevel=L2`「敏感」、来源 `example.com`、文案「将向模型发送以下敏感内容（https://example.com）…」、类别含「书签/历史/技能 ×n」；按钮依次为 拒绝/本会话允许/始终允许该站点/原样发送/只发送脱敏版；确认载荷与确认条 DOM 零 L3/L2 原文；点击后最终 payload 不含 Token/Authorization/Cookie/邮箱原文，工具结果含 `<已脱敏:token#…>` 等占位符；审计 `kind=egress / egressLevel=L2 / decision=confirm / outcome=redacted`，全量审计无原文；未写站点规则 |
 | 4 | 外发预览：L2 书签（原样发送） | 点击「原样发送」后最终 payload 保留 L2 邮箱原文，但 L3（Token/Authorization/Cookie）仍为占位符；审计 `decision=confirm`（`allow-raw` 不在审计 decision 白名单，落盘回退为 `plan.action`）、`outcome=redacted`、`grantScope=once`；未写站点规则 |
-| 5 | 权限中心：并入 AI 分类与数据加载 | 导航中不再有独立的「AI 权限与隐私」项；「AI」分类内分为「模型与助手」「AI 权限与隐私」两个页签，默认显示模型配置（且不再有翻译设置卡片/入口），切到权限页签后显示权限中心并隐藏模型配置；8 个卡片标题依次为 策略模式/运行模式/敏感数据类别/站点规则/审计日志/任务 Token 预算/性能开关/恢复默认；策略模式选项「严格模式/标准模式」且初始激活标准模式；运行模式选项「只读模式/标准模式/代理模式」且初始激活标准模式；敏感类别开关 10 个（契约全部 L2 类别）；审计列表从真实审计日志加载出条目并显示「共 N 条」 |
+| 5 | 权限中心：并入 AI 分类与数据加载 | 导航中不再有独立的「AI 权限与隐私」项；「AI」分类内分为「模型」「智能体」「隐私与权限」「审计日志」四个页签，默认显示「模型」页签（仅模型提供商，且不再有翻译设置卡片/入口）；切到「智能体」页签显示三张卡片「智能体 / 任务 Token 预算 / 性能与降级」（智能体卡片含「模型与位置」「运行限制」两个分组，预算输入框加载策略默认值且可编辑，性能开关默认关闭，两个降级阈值输入框，保留「打开性能设置」入口）并隐藏模型配置；切到「隐私与权限」页签显示权限中心（4 个卡片：策略模式/运行模式/敏感数据类别/站点规则，不再含「恢复默认」卡片、任务 Token 预算/性能开关/审计日志）并隐藏模型、智能体与审计日志；策略模式选项「严格模式/标准模式」且初始激活标准模式；运行模式选项「只读模式/标准模式/代理模式」且初始激活标准模式；敏感类别开关 10 个（契约全部 L2 类别）；切到「审计日志」页签后显示独立审计卡片（标题仅「审计日志」）并隐藏其余页签，审计列表从真实审计日志加载出条目并显示「共 N 条」；切回隐私与权限页签后权限分区恢复可见 |
 | 6 | 权限中心：切换严格模式并生效 | 点击「严格模式」→ `set-policy-mode {mode:'strict'}`；策略文件 `mode=strict`、`agent.snapshot().policy.mode=strict`、状态「已保存并生效」；严格模式下发送 `set_theme`（R1）出现确认条：徽标 R1「本地」、参数 `{"mode":"dark"}`、仅「拒绝/允许本次」两个按钮、`scopes=['once']`；拒绝后未执行且审计 `reason=strict-mode / outcome=denied` |
 | 7 | 权限中心：关闭「表单值」类别开关并生效 | 关闭开关 → `policy-set-switches {switches:{formValues:false}}`，策略文件 `switches.formValues=false`，UI 同步；随后 `read_page` 含普通表单值的结果触发外发闸门直接拒绝：不弹确认、只发出 1 次请求、侧栏 `.agent-error` 显示「敏感数据外发已被策略拒绝」、模型未再被调用、审计 `kind=egress / decision=deny / outcome=blocked / categories=['formValues']` |
-| 8 | 权限中心：恢复默认（二次确认） | 点击「恢复默认设置」弹出 ConfirmDialog「恢复默认策略」，按钮为 取消/确认恢复；取消后策略不变且未调用 `policy-reset`；确认后 `policy-reset` 将策略恢复为 `defaultPolicySettings()`（strict、全部类别允许、无站点规则、默认预算与性能开关），运行实例同步、UI 开关与模式同步；系统审计含 `kind=system / tool=policy / reason=policy-set-switches` 与 `reason=policy-reset`，全量审计无原文 |
+| 8 | 权限中心：恢复默认（二次确认） | 点击设置页右上角「恢复默认」图标按钮（位于关闭按钮左侧）弹出 ConfirmDialog「恢复默认策略」，按钮为 取消/确认恢复；取消后策略不变且未调用 `policy-reset`；确认后 `policy-reset` 将策略恢复为 `defaultPolicySettings()`（strict、全部类别允许、无站点规则、默认预算与性能开关），并追加 `set-runtime-mode('standard')`，运行实例同步、UI 开关与模式同步；系统审计含 `kind=system / tool=policy / reason=policy-set-switches` 与 `reason=policy-reset`，全量审计无原文 |
+| 9 | petrel://ai 四页签布局 | `#ai-panel` 与设置 AI 分类一致：四个页签「模型 / 智能体 / 隐私与权限 / 审计日志」，默认显示「模型」页签（仅模型提供商，无任务 Token 预算/性能开关/智能体卡片）且无翻译设置卡片/入口；切到「智能体」页签显示「智能体 / 任务 Token 预算 / 性能与降级」三张卡片并隐藏模型配置；切到「隐私与权限」页签显示 4 张卡片并隐藏模型与智能体配置；切到「审计日志」页签显示独立审计卡片（仅「审计日志」标题）并隐藏其余页签，从真实审计日志加载条目并显示「共 N 条」；与设置面板同时挂载时 `agent-security` / 预算 / 降级阈值相关元素 ID 全部唯一（`ai-agent-token-budget` 与 `settings-ai-agent-token-budget`、`ai-agent-degrade-delay` 与 `settings-ai-agent-degrade-delay` 等），label 指向带前缀 ID |
+| 10 | 设置页：右上角「恢复默认」图标按钮 | 按钮位于标题栏、关闭按钮左侧且右对齐，`aria-label=恢复默认`；遍历 11 个分类均可见并位于关闭按钮左侧，仅「默认浏览器」禁用；在「外观」点击后动作日志含 `theme-set:'system'`、`language-set:'system'`、`bookmark-bar-mode:'home'`；「AI」分类在「智能体」页签可用、切到「审计日志」页签禁用，切回「隐私与权限」后恢复 |
 
 ## 新增用例
 

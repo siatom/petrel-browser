@@ -9,7 +9,7 @@ import {
 } from '../../api/bridge';
 import { t } from '../../i18n';
 
-const props = withDefaults(defineProps<{ active: boolean; idPrefix?: string }>(), { idPrefix: 'translation-' });
+const props = withDefaults(defineProps<{ active: boolean; idPrefix?: string; resetToken?: number }>(), { idPrefix: 'translation-', resetToken: 0 });
 
 // 同一窗口可能同时挂载 petrel://translation 与设置页的翻译分类，用前缀区分元素 ID 避免冲突。
 const ids = computed(() => {
@@ -144,6 +144,31 @@ watch(
   },
   { immediate: true },
 );
+
+// 页面右上角「恢复默认」按钮触发：恢复默认目标语言、配色与未选择翻译模型。
+watch(() => props.resetToken, () => {
+  if (props.active) void resetDefaults();
+});
+
+async function resetDefaults(): Promise<void> {
+  const request = ++revision;
+  saveDisabled.value = true;
+  try {
+    const result = await bridge.manageTranslation('save', { language: '简体中文', palette: 0, model: null });
+    if (request !== revision) return;
+    saveDisabled.value = false;
+    if (result.error) {
+      statusText.value = result.error;
+      return;
+    }
+    fill(result.settings, result.providers ?? providers.value);
+    statusText.value = t('translation.saved.withoutModel');
+  } catch {
+    if (request !== revision) return;
+    saveDisabled.value = false;
+    statusText.value = t('common.actionFailed');
+  }
+}
 
 async function submit(): Promise<void> {
   const form = formRef.value;

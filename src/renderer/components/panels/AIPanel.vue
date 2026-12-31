@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import { act, state } from '../../store/browser';
 import { shortcutLabel } from '../../utils/platform';
 import { t } from '../../i18n';
-import AISettings from './AISettings.vue';
+import AISettingsTabs from './AISettingsTabs.vue';
 import PageWidthToggle from '../PageWidthToggle.vue';
 
 const panelOpen = computed(() => state.panel === 'ai');
@@ -21,7 +21,7 @@ const panelOpen = computed(() => state.panel === 'ai');
           </button>
         </div>
       </div>
-      <AISettings :active="panelOpen" />
+      <AISettingsTabs :active="panelOpen" id-prefix="ai-" />
     </div>
   </section>
 </template>

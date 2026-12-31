@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import {
   addEngine,
   engineDisplayName,
@@ -21,7 +21,11 @@ interface EditorState {
   template: string;
 }
 
-const props = withDefaults(defineProps<{ idPrefix?: string }>(), { idPrefix: 'engine-' });
+const props = withDefaults(defineProps<{ idPrefix?: string; resetToken?: number; showReset?: boolean }>(), {
+  idPrefix: 'engine-',
+  resetToken: 0,
+  showReset: true,
+});
 
 // 同一窗口可能同时挂载 petrel://engines 与设置页的引擎分类，用前缀区分元素 ID 避免冲突。
 const ids = computed(() => ({
@@ -109,6 +113,9 @@ function reset(): void {
   editor.value = null;
   resetEngines();
 }
+
+// 设置页统一使用右上角「恢复默认」图标按钮（关闭按钮左侧），卡片头部不再重复显示重置按钮。
+watch(() => props.resetToken, () => reset());
 </script>
 
 <template>
@@ -119,7 +126,7 @@ function reset(): void {
         <button :id="ids.add" type="button" class="icon" :title="t('engineSettings.add')" :aria-label="t('engineSettings.add')" @click="openAdd">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         </button>
-        <button :id="ids.reset" type="button" class="icon" :title="t('engineSettings.reset')" :aria-label="t('engineSettings.reset')" @click="reset">
+        <button v-if="props.showReset" :id="ids.reset" type="button" class="icon" :title="t('engineSettings.reset')" :aria-label="t('engineSettings.reset')" @click="reset">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
         </button>
       </div>

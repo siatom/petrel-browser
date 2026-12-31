@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { state } from '../../store/browser';
 import { t } from '../../i18n';
 import { bridge } from '../../api/bridge';
 import petrelIcon from '../../../../assets/branding/petrel-icon-160.png';
 
+const props = withDefaults(defineProps<{ resetToken?: number }>(), { resetToken: 0 });
 const busy = computed(() => ['checking', 'downloading', 'installing'].includes(state.about.status));
 const checkDisabled = computed(() => busy.value || state.about.status === 'ready');
 const statusText = computed(() => state.about.message || (state.about.status === 'idle' ? t('about.statusIdle') : ''));
@@ -23,6 +24,12 @@ async function manage(action: string, value?: unknown): Promise<void> {
 function onAutoCheck(event: Event): void {
   void manage('auto-check', (event.target as HTMLInputElement).checked);
 }
+
+// 页面右上角「恢复默认」按钮触发：恢复默认开启“自动检查更新”。
+watch(() => props.resetToken, () => {
+  if (state.about.autoCheck) return;
+  void manage('auto-check', true);
+});
 </script>
 
 <template>

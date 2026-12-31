@@ -273,6 +273,9 @@ async function manageAgent(action, value) {
   if (action === 'cancel') return agent.cancel();
   if (action === 'confirm-tool') return agent.confirmTool(value);
   if (action === 'reset') return agent.reset();
+  if (action === 'select-model') return agent.selectModel(value);
+  if (action === 'set-max-steps') return agent.setMaxSteps(value);
+  if (action === 'set-context-window') return agent.setContextWindow(value);
   if (isPolicyAction(action)) {
     return handleAgentPolicyAction(agent, action, value, { policyFile });
   }
@@ -439,7 +442,7 @@ async function resetConversation() {
 // 权限中心（SettingsPanel → AgentSecuritySettings）交互辅助
 // ---------------------------------------------------------------------------
 
-// 「AI 权限与隐私」已并入设置「AI」分类（不再有独立导航项），AI 分类内分为「模型与助手」「AI 权限与隐私」两个页签；
+// 「AI 权限与隐私」已并入设置「AI」分类（不再有独立导航项），AI 分类内分为「模型」「智能体」「隐私与权限」「审计日志」四个页签；
 // 权限中心区域定位到 AI 分区内的 AgentSecuritySettings 根节点。
 const SECTION = '#settings-section-ai .agent-security';
 
@@ -551,13 +554,14 @@ function readCategorySwitch(label) {
 }
 
 async function clickResetButton() {
+  // 设置页每个分类右上角（关闭按钮左侧）均有统一的恢复默认图标按钮。
   const clicked = await pageEval(`(() => {
-    const btn = Array.from(document.querySelectorAll('${SECTION} button')).find(el => el.textContent.trim() === '恢复默认设置');
+    const btn = document.querySelector('#settings-reset');
     if (!btn || btn.disabled) return false;
     btn.click();
     return true;
   })()`);
-  assert.equal(clicked, true, '应找到“恢复默认设置”按钮');
+  assert.equal(clicked, true, '应找到可用的“恢复默认”按钮');
 }
 
 function readDialog() {
@@ -852,9 +856,9 @@ async function runTests() {
   // 三、权限中心设置生效
   // -------------------------------------------------------------------------
 
-  await test('权限中心：并入设置“AI”分类的两个页签（模型与助手 / AI 权限与隐私），页签内展示策略模式/运行模式/敏感数据类别/站点规则/审计日志/任务 Token 预算/性能开关/恢复默认', async () => {
+  await test('权限中心：并入设置“AI”分类的四个页签（模型 / 智能体 / 隐私与权限 / 审计日志）：模型展示模型提供商，智能体展示智能体/任务 Token 预算/性能与降级，隐私与权限展示策略模式/运行模式/敏感数据类别/站点规则，审计页签展示审计日志', async () => {
     await openAiCategory();
-    // 合并后不再有独立的“AI 权限与隐私”导航项；AI 分类默认展示「模型与助手」页签（模型提供商 + 海燕 Agent），翻译设置卡片已移除。
+    // 合并后不再有独立的“AI 权限与隐私”导航项；AI 分类默认展示「模型」页签（模型提供商），翻译设置卡片已移除。
     const nav = await pageEval(`Array.from(document.querySelectorAll('.settings-nav-item')).map(el => ({ category: el.getAttribute('data-category'), text: el.textContent.trim() }))`);
     assert.equal(nav.some(item => item.category === 'agentSecurity' || item.text === 'AI 权限与隐私'), false, '不应再有独立的“AI 权限与隐私”导航项');
     assert.equal(nav.some(item => item.category === 'ai'), true, '应保留 AI 导航项');
@@ -863,46 +867,154 @@ async function runTests() {
       const section = document.querySelector('#settings-section-ai');
       if (!section) return null;
       const paneModel = section.querySelector('#settings-ai-pane-model');
+      const paneAgent = section.querySelector('#settings-ai-pane-agent');
       const paneSecurity = section.querySelector('#settings-ai-pane-security');
+      const paneAudit = section.querySelector('#settings-ai-pane-audit');
       return {
         tabs: Array.from(section.querySelectorAll('.settings-subtab')).map(el => ({ id: el.getAttribute('data-ai-tab'), text: el.textContent.trim(), active: el.classList.contains('active'), selected: el.getAttribute('aria-selected') === 'true' })),
         modelVisible: Boolean(paneModel) && getComputedStyle(paneModel).display !== 'none',
+        agentVisible: Boolean(paneAgent) && getComputedStyle(paneAgent).display !== 'none',
         securityVisible: Boolean(paneSecurity) && getComputedStyle(paneSecurity).display !== 'none',
+        auditVisible: Boolean(paneAudit) && getComputedStyle(paneAudit).display !== 'none',
         hasFeatures: Boolean(section.querySelector('.ai-features')),
         hasTranslationLink: Array.from(section.querySelectorAll('#settings-section-ai .ai-settings button')).some(el => el.textContent.includes('翻译')),
       };
     })()`);
     assert.ok(initial, '应找到 AI 分类分区');
-    assert.deepEqual(initial.tabs.map(tab => tab.text), ['模型与助手', 'AI 权限与隐私'], 'AI 分类应有两个分组页签');
-    assert.deepEqual(initial.tabs.map(tab => tab.id), ['model', 'security']);
-    assert.equal(initial.tabs[0].active, true, '默认激活「模型与助手」页签');
+    assert.deepEqual(initial.tabs.map(tab => tab.text), ['模型', '智能体', '隐私与权限', '审计日志'], 'AI 分类应有四个分组页签');
+    assert.deepEqual(initial.tabs.map(tab => tab.id), ['model', 'agent', 'security', 'audit']);
+    assert.equal(initial.tabs[0].active, true, '默认激活「模型」页签');
     assert.equal(initial.tabs[0].selected, true);
-    assert.equal(initial.modelVisible, true, '「模型与助手」页签应展示模型配置');
+    assert.equal(initial.modelVisible, true, '「模型」页签应展示模型提供商配置');
+    assert.equal(initial.agentVisible, false, '未切换页签时智能体配置应隐藏');
     assert.equal(initial.securityVisible, false, '未切换页签时权限中心应隐藏');
+    assert.equal(initial.auditVisible, false, '未切换页签时审计日志应隐藏');
     assert.equal(initial.hasFeatures, false, 'AI 分类不应再有翻译设置卡片');
     assert.equal(initial.hasTranslationLink, false, 'AI 分类内不应再有翻译设置入口');
 
-    // 切换到「AI 权限与隐私」页签：显示权限中心，隐藏模型配置。
+    // 「模型」页签只保留模型提供商配置（智能体、任务 Token 预算与性能与降级已拆到「智能体」页签）。
+    const modelPane = await pageEval(`(() => {
+      const pane = document.querySelector('#settings-section-ai #settings-ai-pane-model');
+      return {
+        hasProviders: Boolean(pane && pane.querySelector('.ai-providers')),
+        hasBudget: Boolean(pane && pane.querySelector('.ai-budget')),
+        hasPerf: Boolean(pane && pane.querySelector('.ai-performance')),
+        hasAgentCard: Boolean(pane && pane.querySelector('.ai-agent')),
+      };
+    })()`);
+    assert.equal(modelPane.hasProviders, true, '「模型」页签应展示模型提供商配置');
+    assert.equal(modelPane.hasBudget, false, '「模型」页签不应包含任务 Token 预算');
+    assert.equal(modelPane.hasPerf, false, '「模型」页签不应包含性能开关');
+    assert.equal(modelPane.hasAgentCard, false, '「模型」页签不应包含智能体配置');
+
+    // 切到「智能体」页签：展示智能体、任务 Token 预算与性能与降级，加载策略状态后展示默认值。
+    await clickAiTab('agent');
+    await waitFor('智能体页签加载完成', async () => (await pageEval(`(() => {
+      const root = document.querySelector('#settings-section-ai #settings-ai-pane-agent .ai-agent-settings');
+      if (!root) return false;
+      const budgetInput = root.querySelector('.ai-budget input');
+      return Boolean(budgetInput) && !budgetInput.disabled && Boolean(root.querySelector('.ai-agent'));
+    })()`)) === true, 10000);
+    const agentTab = await pageEval(`(() => {
+      const section = document.querySelector('#settings-section-ai');
+      const root = section.querySelector('#settings-ai-pane-agent .ai-agent-settings');
+      const paneModel = section.querySelector('#settings-ai-pane-model');
+      const paneAgent = section.querySelector('#settings-ai-pane-agent');
+      const paneSecurity = section.querySelector('#settings-ai-pane-security');
+      const paneAudit = section.querySelector('#settings-ai-pane-audit');
+      const activeTab = section.querySelector('.settings-subtab.active');
+      const budget = root ? root.querySelector('.ai-budget') : null;
+      const perf = root ? root.querySelector('.ai-performance') : null;
+      const budgetInput = budget ? budget.querySelector('input[type="number"]') : null;
+      return {
+        activeTab: activeTab ? activeTab.getAttribute('data-ai-tab') : '',
+        modelVisible: Boolean(paneModel) && getComputedStyle(paneModel).display !== 'none',
+        agentVisible: Boolean(paneAgent) && getComputedStyle(paneAgent).display !== 'none',
+        securityVisible: Boolean(paneSecurity) && getComputedStyle(paneSecurity).display !== 'none',
+        auditVisible: Boolean(paneAudit) && getComputedStyle(paneAudit).display !== 'none',
+        headings: root ? Array.from(root.querySelectorAll('.settings-card h2')).map(el => el.textContent.trim()) : [],
+        budgetValue: budgetInput ? budgetInput.value : '',
+        budgetDisabled: budgetInput ? budgetInput.disabled : true,
+        perfSwitches: perf ? Array.from(perf.querySelectorAll('input[type="checkbox"]')).map(el => el.checked) : [],
+        degradeInputs: perf ? Array.from(perf.querySelectorAll('input[type="number"]')).map(el => el.value) : [],
+        openPerfLink: perf ? Array.from(perf.querySelectorAll('button')).some(el => el.textContent.includes('性能')) : false,
+      };
+    })()`);
+    assert.equal(agentTab.activeTab, 'agent');
+    assert.equal(agentTab.modelVisible, false, '切到智能体页签时模型配置应隐藏');
+    assert.equal(agentTab.agentVisible, true, '智能体页签应显示');
+    assert.equal(agentTab.securityVisible, false, '切到智能体页签时权限中心应隐藏');
+    assert.equal(agentTab.auditVisible, false, '切到智能体页签时审计日志应隐藏');
+    assert.deepEqual(agentTab.headings, ['智能体', '任务 Token 预算', '性能与降级'], '智能体页签应包含智能体、任务 Token 预算与性能与降级三张卡片');
+    assert.ok(Number(agentTab.budgetValue) > 0, '任务 Token 预算输入框应加载策略当前值，实际 ' + agentTab.budgetValue);
+    assert.equal(agentTab.budgetDisabled, false, '策略加载完成后预算输入框应可编辑');
+    assert.deepEqual(agentTab.perfSwitches, [false, false], '性能开关默认均关闭');
+    assert.equal(agentTab.degradeInputs.length, 2, '应展示降级延迟与连续采样两个阈值输入框');
+    assert.equal(agentTab.openPerfLink, true, '性能与降级卡片应保留“打开性能设置”入口');
+
+    // 切换到「隐私与权限」页签：显示权限中心，隐藏模型配置与智能体配置。
     await clickAiTab('security');
     await waitSecurityReady();
     assert.ok((await pageEval(`(() => { const el = document.querySelector('${SECTION}'); return Boolean(el) && getComputedStyle(el).display !== 'none'; })()`)) === true, '权限分区应可见');
     const switched = await pageEval(`(() => {
       const section = document.querySelector('#settings-section-ai');
       const paneModel = section.querySelector('#settings-ai-pane-model');
+      const paneAgent = section.querySelector('#settings-ai-pane-agent');
       const paneSecurity = section.querySelector('#settings-ai-pane-security');
+      const paneAudit = section.querySelector('#settings-ai-pane-audit');
       const activeTab = section.querySelector('.settings-subtab.active');
       return {
         activeTab: activeTab ? activeTab.getAttribute('data-ai-tab') : '',
         modelVisible: Boolean(paneModel) && getComputedStyle(paneModel).display !== 'none',
+        agentVisible: Boolean(paneAgent) && getComputedStyle(paneAgent).display !== 'none',
         securityVisible: Boolean(paneSecurity) && getComputedStyle(paneSecurity).display !== 'none',
+        auditVisible: Boolean(paneAudit) && getComputedStyle(paneAudit).display !== 'none',
       };
     })()`);
     assert.equal(switched.activeTab, 'security');
-    assert.equal(switched.modelVisible, false, '切到权限页签时模型配置应隐藏');
-    assert.equal(switched.securityVisible, true, '权限页签应显示权限中心');
+    assert.equal(switched.modelVisible, false, '切到隐私与权限页签时模型配置应隐藏');
+    assert.equal(switched.agentVisible, false, '切到隐私与权限页签时智能体配置应隐藏');
+    assert.equal(switched.securityVisible, true, '隐私与权限页签应显示权限中心');
+    assert.equal(switched.auditVisible, false, '切到隐私与权限页签时审计日志应隐藏');
 
     const headings = await pageEval(`Array.from(document.querySelectorAll('${SECTION} .settings-card h2')).map(el => el.textContent.trim())`);
-    assert.deepEqual(headings, ['策略模式', '运行模式', '敏感数据类别', '站点规则', '审计日志', '任务 Token 预算', '性能开关', '恢复默认']);
+    assert.deepEqual(headings, ['策略模式', '运行模式', '敏感数据类别', '站点规则'], '任务 Token 预算与性能开关已迁到智能体页签；“恢复默认”卡片已移除，改由设置页右上角图标按钮提供');
+
+    // 切到「审计日志」页签：显示独立审计日志（从真实审计日志加载条目并显示「共 N 条」），隐藏权限中心。
+    await clickAiTab('audit');
+    await waitFor('审计日志加载完成', async () => (await pageEval(`document.querySelectorAll('#settings-section-ai .agent-audit .as-audit-row').length`)) >= 1, 10000);
+    const auditTab = await pageEval(`(() => {
+      const section = document.querySelector('#settings-section-ai');
+      const root = section.querySelector('.agent-audit');
+      const paneModel = section.querySelector('#settings-ai-pane-model');
+      const paneAgent = section.querySelector('#settings-ai-pane-agent');
+      const paneSecurity = section.querySelector('#settings-ai-pane-security');
+      const paneAudit = section.querySelector('#settings-ai-pane-audit');
+      const activeTab = section.querySelector('.settings-subtab.active');
+      return {
+        activeTab: activeTab ? activeTab.getAttribute('data-ai-tab') : '',
+        modelVisible: Boolean(paneModel) && getComputedStyle(paneModel).display !== 'none',
+        agentVisible: Boolean(paneAgent) && getComputedStyle(paneAgent).display !== 'none',
+        securityVisible: Boolean(paneSecurity) && getComputedStyle(paneSecurity).display !== 'none',
+        auditVisible: Boolean(paneAudit) && getComputedStyle(paneAudit).display !== 'none',
+        headings: root ? Array.from(root.querySelectorAll('.settings-card h2')).map(el => el.textContent.trim()) : [],
+        rows: root ? root.querySelectorAll('.as-audit-row').length : 0,
+        summary: root && root.querySelector('.as-audit-summary') ? root.querySelector('.as-audit-summary').textContent : '',
+      };
+    })()`);
+    assert.equal(auditTab.activeTab, 'audit');
+    assert.equal(auditTab.modelVisible, false, '切到审计页签时模型配置应隐藏');
+    assert.equal(auditTab.agentVisible, false, '切到审计页签时智能体配置应隐藏');
+    assert.equal(auditTab.securityVisible, false, '切到审计页签时权限中心应隐藏');
+    assert.equal(auditTab.auditVisible, true, '审计页签应显示审计日志');
+    assert.deepEqual(auditTab.headings, ['审计日志']);
+    assert.ok(auditTab.rows >= 1, '审计页签应能从真实审计日志加载到条目，实际 ' + auditTab.rows);
+    assert.match(auditTab.summary, /共 \d+ 条/, '应显示审计总条数');
+
+    // 切回「隐私与权限」页签，后续用例继续操作权限中心。
+    await clickAiTab('security');
+    await waitSecurityReady();
+    assert.ok((await pageEval(`(() => { const el = document.querySelector('${SECTION}'); return Boolean(el) && getComputedStyle(el).display !== 'none'; })()`)) === true, '切回隐私与权限页签后权限分区应可见');
 
     // 初始（策略文件预置为 standard）：两个模式选项，当前激活“标准模式”。
     const modes = await readModes();
@@ -926,11 +1038,9 @@ async function runTests() {
     // 站点规则为空（初始提示文案）。
     const siteRulesEmpty = await pageEval(`(() => { const root = document.querySelector('${SECTION}'); return root.textContent.includes('站点规则') && !root.querySelector('.as-rule-row'); })()`);
     assert.equal(siteRulesEmpty, true, '初始不应存在站点规则');
-    // 渲染层通过真实 policy-state 加载：审计列表区域存在（此时已有前面用例产生的审计条目）。
-    const auditRows = await pageEval(`document.querySelectorAll('${SECTION} .as-audit-row').length`);
-    assert.ok(auditRows >= 1, '权限中心应能从真实审计日志加载到条目，实际 ' + auditRows);
-    const auditSummary = await pageEval(`(() => { const el = document.querySelector('${SECTION} .as-audit-summary'); return el ? el.textContent : ''; })()`);
-    assert.match(auditSummary, /共 \d+ 条/, '应显示审计总条数');
+    // 审计日志已拆为独立页签：权限页签内不应再出现审计列表/摘要区域。
+    const auditInSecurity = await pageEval(`(() => { const root = document.querySelector('${SECTION}'); return Boolean(root.querySelector('.as-audit-row, .as-audit-summary')); })()`);
+    assert.equal(auditInSecurity, false, '权限中心页签内不应再包含审计日志');
   });
 
   await test('权限中心：切换“严格模式”立即生效并落盘，严格模式下 R1 本地操作（set_theme）也需确认且仅“拒绝/允许本次”', async () => {
@@ -1086,6 +1196,253 @@ async function runTests() {
     assert.ok(systemAudits.some(item => item.reason === 'policy-set-switches'), '应记录类别开关变更的系统审计');
     assert.ok(systemAudits.some(item => item.reason === 'policy-reset'), '应记录恢复默认的系统审计');
     assertNoLeak(auditItems(), AUDIT_RAWS, '权限中心场景审计');
+  });
+
+  await test('petrel://ai：与设置“AI”分类一致的四页签（模型 / 智能体 / 隐私与权限 / 审计日志），模型只含模型提供商、智能体含智能体/任务 Token 预算/性能与降级，无翻译设置卡片，且与设置页同时挂载时元素 ID 不冲突', async () => {
+    // 切换到 petrel://ai 页面（App.vue 中已打开过的设置面板仍保留在 DOM 中，仅隐藏）。
+    pushBrowserState({ panel: 'ai' });
+    await waitFor('petrel://ai 面板挂载并显示', async () => (await pageEval(`(() => {
+      const panel = document.querySelector('#ai-panel');
+      return Boolean(panel) && !panel.hidden && Boolean(panel.querySelector('.ai-settings-tabs'));
+    })()`)) === true, 10000);
+    await waitFor('petrel://ai 模型配置渲染', async () => (await pageEval(`Boolean(document.querySelector('#ai-panel .ai-settings .ai-providers'))`)) === true, 10000);
+
+    const initial = await pageEval(`(() => {
+      const panel = document.querySelector('#ai-panel');
+      const paneModel = panel.querySelector('#ai-pane-model');
+      const paneAgent = panel.querySelector('#ai-pane-agent');
+      const paneSecurity = panel.querySelector('#ai-pane-security');
+      const paneAudit = panel.querySelector('#ai-pane-audit');
+      return {
+        tabs: Array.from(panel.querySelectorAll('.settings-subtab')).map(el => ({ id: el.getAttribute('data-ai-tab'), text: el.textContent.trim(), active: el.classList.contains('active'), selected: el.getAttribute('aria-selected') === 'true' })),
+        modelVisible: Boolean(paneModel) && getComputedStyle(paneModel).display !== 'none',
+        agentVisible: Boolean(paneAgent) && getComputedStyle(paneAgent).display !== 'none',
+        securityVisible: Boolean(paneSecurity) && getComputedStyle(paneSecurity).display !== 'none',
+        auditVisible: Boolean(paneAudit) && getComputedStyle(paneAudit).display !== 'none',
+        hasFeatures: Boolean(panel.querySelector('.ai-features')),
+        hasTranslationLink: Array.from(panel.querySelectorAll('.ai-settings button')).some(el => el.textContent.includes('翻译')),
+        modelHasBudget: Boolean(panel.querySelector('#ai-pane-model .ai-budget')),
+        modelHasPerf: Boolean(panel.querySelector('#ai-pane-model .ai-performance')),
+        modelHasAgentCard: Boolean(panel.querySelector('#ai-pane-model .ai-agent')),
+        agentCardInAgentPane: Boolean(panel.querySelector('#ai-pane-agent .ai-agent')),
+      };
+    })()`);
+    assert.deepEqual(initial.tabs.map(tab => tab.text), ['模型', '智能体', '隐私与权限', '审计日志'], 'petrel://ai 应有与设置一致的四分组页签');
+    assert.deepEqual(initial.tabs.map(tab => tab.id), ['model', 'agent', 'security', 'audit']);
+    assert.equal(initial.tabs[0].active, true, 'petrel://ai 默认激活「模型」页签');
+    assert.equal(initial.tabs[0].selected, true);
+    assert.equal(initial.modelVisible, true, '「模型」页签应展示模型配置');
+    assert.equal(initial.agentVisible, false, '未切换页签时智能体配置应隐藏');
+    assert.equal(initial.securityVisible, false, '未切换页签时权限中心应隐藏');
+    assert.equal(initial.auditVisible, false, '未切换页签时审计日志应隐藏');
+    assert.equal(initial.hasFeatures, false, 'petrel://ai 不应再有翻译设置卡片');
+    assert.equal(initial.hasTranslationLink, false, 'petrel://ai 不应再有翻译设置入口');
+    assert.equal(initial.modelHasBudget, false, 'petrel://ai 的「模型」页签不应包含任务 Token 预算');
+    assert.equal(initial.modelHasPerf, false, 'petrel://ai 的「模型」页签不应包含性能开关');
+    assert.equal(initial.modelHasAgentCard, false, 'petrel://ai 的「模型」页签不应包含智能体配置');
+    assert.equal(initial.agentCardInAgentPane, true, 'petrel://ai 的「智能体」页签应保留智能体配置');
+
+    // 切到「智能体」页签：显示智能体 + 任务 Token 预算 + 性能与降级，并加载策略值。
+    const clickedAgent = await pageEval(`(() => {
+      const btn = document.querySelector('#ai-panel .settings-subtab[data-ai-tab="agent"]');
+      if (!btn) return false;
+      btn.click();
+      return true;
+    })()`);
+    assert.equal(clickedAgent, true, '应能点击 petrel://ai 的「智能体」页签');
+    await waitFor('petrel://ai 智能体页签加载完成', async () => (await pageEval(`(() => {
+      const root = document.querySelector('#ai-panel #ai-pane-agent .ai-agent-settings');
+      if (!root) return false;
+      const budgetInput = root.querySelector('.ai-budget input');
+      return Boolean(budgetInput) && !budgetInput.disabled && Boolean(root.querySelector('.ai-agent'));
+    })()`)) === true, 10000);
+    const agentTab = await pageEval(`(() => {
+      const panel = document.querySelector('#ai-panel');
+      const root = panel.querySelector('#ai-pane-agent .ai-agent-settings');
+      const paneModel = panel.querySelector('#ai-pane-model');
+      const paneAgent = panel.querySelector('#ai-pane-agent');
+      const paneSecurity = panel.querySelector('#ai-pane-security');
+      const paneAudit = panel.querySelector('#ai-pane-audit');
+      const activeTab = panel.querySelector('.settings-subtab.active');
+      return {
+        activeTab: activeTab ? activeTab.getAttribute('data-ai-tab') : '',
+        modelVisible: Boolean(paneModel) && getComputedStyle(paneModel).display !== 'none',
+        agentVisible: Boolean(paneAgent) && getComputedStyle(paneAgent).display !== 'none',
+        securityVisible: Boolean(paneSecurity) && getComputedStyle(paneSecurity).display !== 'none',
+        auditVisible: Boolean(paneAudit) && getComputedStyle(paneAudit).display !== 'none',
+        headings: root ? Array.from(root.querySelectorAll('.settings-card h2')).map(el => el.textContent.trim()) : [],
+      };
+    })()`);
+    assert.equal(agentTab.activeTab, 'agent');
+    assert.equal(agentTab.modelVisible, false, '切到智能体页签时模型配置应隐藏');
+    assert.equal(agentTab.agentVisible, true, '智能体页签应显示');
+    assert.equal(agentTab.securityVisible, false, '切到智能体页签时权限中心应隐藏');
+    assert.equal(agentTab.auditVisible, false, '切到智能体页签时审计日志应隐藏');
+    assert.deepEqual(agentTab.headings, ['智能体', '任务 Token 预算', '性能与降级'], 'petrel://ai 的智能体页签应包含智能体、任务 Token 预算与性能与降级三张卡片');
+
+    // 切到「隐私与权限」页签：显示权限中心并隐藏模型与智能体配置。
+    const clicked = await pageEval(`(() => {
+      const btn = document.querySelector('#ai-panel .settings-subtab[data-ai-tab="security"]');
+      if (!btn) return false;
+      btn.click();
+      return true;
+    })()`);
+    assert.equal(clicked, true, '应能点击 petrel://ai 的「隐私与权限」页签');
+    await waitFor('petrel://ai 权限页签加载完成', async () => (await pageEval(`(() => {
+      const root = document.querySelector('#ai-panel .agent-security');
+      if (!root) return false;
+      if (root.querySelector('.as-retry')) return false;
+      return root.querySelectorAll('.as-mode-option').length >= 2;
+    })()`)) === true, 10000);
+    const security = await pageEval(`(() => {
+      const panel = document.querySelector('#ai-panel');
+      const root = panel.querySelector('.agent-security');
+      const paneModel = panel.querySelector('#ai-pane-model');
+      const paneAgent = panel.querySelector('#ai-pane-agent');
+      const paneSecurity = panel.querySelector('#ai-pane-security');
+      const paneAudit = panel.querySelector('#ai-pane-audit');
+      const activeTab = panel.querySelector('.settings-subtab.active');
+      return {
+        headings: Array.from(root.querySelectorAll('.settings-card h2')).map(el => el.textContent.trim()),
+        modelVisible: Boolean(paneModel) && getComputedStyle(paneModel).display !== 'none',
+        agentVisible: Boolean(paneAgent) && getComputedStyle(paneAgent).display !== 'none',
+        securityVisible: Boolean(paneSecurity) && getComputedStyle(paneSecurity).display !== 'none',
+        auditVisible: Boolean(paneAudit) && getComputedStyle(paneAudit).display !== 'none',
+        activeTab: activeTab ? activeTab.getAttribute('data-ai-tab') : '',
+      };
+    })()`);
+    assert.deepEqual(security.headings, ['策略模式', '运行模式', '敏感数据类别', '站点规则']);
+    assert.equal(security.activeTab, 'security');
+    assert.equal(security.modelVisible, false, '切到隐私与权限页签时模型配置应隐藏');
+    assert.equal(security.agentVisible, false, '切到隐私与权限页签时智能体配置应隐藏');
+    assert.equal(security.securityVisible, true, '隐私与权限页签应显示权限中心');
+    assert.equal(security.auditVisible, false, '切到隐私与权限页签时审计日志应隐藏');
+
+    // 切到「审计日志」页签：显示审计日志（加载真实条目并显示「共 N 条」），隐藏权限中心。
+    const clickedAudit = await pageEval(`(() => {
+      const btn = document.querySelector('#ai-panel .settings-subtab[data-ai-tab="audit"]');
+      if (!btn) return false;
+      btn.click();
+      return true;
+    })()`);
+    assert.equal(clickedAudit, true, '应能点击 petrel://ai 的「审计日志」页签');
+    await waitFor('petrel://ai 审计日志加载完成', async () => (await pageEval(`document.querySelectorAll('#ai-panel .agent-audit .as-audit-row').length`)) >= 1, 10000);
+    const auditTab = await pageEval(`(() => {
+      const panel = document.querySelector('#ai-panel');
+      const root = panel.querySelector('.agent-audit');
+      const paneModel = panel.querySelector('#ai-pane-model');
+      const paneAgent = panel.querySelector('#ai-pane-agent');
+      const paneSecurity = panel.querySelector('#ai-pane-security');
+      const paneAudit = panel.querySelector('#ai-pane-audit');
+      const activeTab = panel.querySelector('.settings-subtab.active');
+      return {
+        activeTab: activeTab ? activeTab.getAttribute('data-ai-tab') : '',
+        modelVisible: Boolean(paneModel) && getComputedStyle(paneModel).display !== 'none',
+        agentVisible: Boolean(paneAgent) && getComputedStyle(paneAgent).display !== 'none',
+        securityVisible: Boolean(paneSecurity) && getComputedStyle(paneSecurity).display !== 'none',
+        auditVisible: Boolean(paneAudit) && getComputedStyle(paneAudit).display !== 'none',
+        headings: root ? Array.from(root.querySelectorAll('.settings-card h2')).map(el => el.textContent.trim()) : [],
+        rows: root ? root.querySelectorAll('.as-audit-row').length : 0,
+        summary: root && root.querySelector('.as-audit-summary') ? root.querySelector('.as-audit-summary').textContent : '',
+      };
+    })()`);
+    assert.equal(auditTab.activeTab, 'audit');
+    assert.equal(auditTab.modelVisible, false, '切到审计页签时模型配置应隐藏');
+    assert.equal(auditTab.agentVisible, false, '切到审计页签时智能体配置应隐藏');
+    assert.equal(auditTab.securityVisible, false, '切到审计页签时权限中心应隐藏');
+    assert.equal(auditTab.auditVisible, true, '审计页签应显示审计日志');
+    assert.deepEqual(auditTab.headings, ['审计日志']);
+    assert.ok(auditTab.rows >= 1, 'petrel://ai 审计页签应能加载到真实审计条目，实际 ' + auditTab.rows);
+    assert.match(auditTab.summary, /共 \d+ 条/, 'petrel://ai 审计页签应显示审计总条数');
+
+    // 设置面板与 petrel://ai 同时挂载时，智能体页签里的预算/降级阈值输入 ID 必须各自带前缀，避免 label/for 指向隐藏面板。
+    const ids = await pageEval(`(() => {
+      const all = Array.from(document.querySelectorAll('[id]')).map(el => el.id);
+      const scopedIds = all.filter(id => id.includes('agent-security') || id.includes('agent-token-budget') || id.includes('agent-degrade'));
+      const budgetInputs = Array.from(document.querySelectorAll('[id$="agent-token-budget"]')).map(el => el.id);
+      const degradeIds = Array.from(document.querySelectorAll('[id*="agent-degrade"]')).map(el => el.id);
+      const labelFor = (() => { const l = document.querySelector('#ai-panel label[for$="agent-token-budget"]'); return l ? l.getAttribute('for') : ''; })();
+      return { duplicates: scopedIds.filter((id, i) => scopedIds.indexOf(id) !== i), budgetInputs, degradeIds, labelFor };
+    })()`);
+    assert.deepEqual(ids.duplicates, [], '页面内 agent-security / 预算 / 降级阈值相关元素 ID 不应重复');
+    assert.deepEqual(ids.budgetInputs.slice().sort(), ['ai-agent-token-budget', 'settings-ai-agent-token-budget'], '两处预算输入框应使用各自前缀的 ID');
+    assert.deepEqual(ids.degradeIds.slice().sort(), ['ai-agent-degrade-delay', 'ai-agent-degrade-samples', 'settings-ai-agent-degrade-delay', 'settings-ai-agent-degrade-samples'], '两处降级阈值输入框应使用各自前缀的 ID');
+    assert.equal(ids.labelFor, 'ai-agent-token-budget', 'petrel://ai 预算输入框的 label 应指向带前缀的 ID');
+  });
+
+  await test('设置页：右上角「恢复默认」图标按钮位于关闭按钮左侧，按当前分类恢复默认（外观恢复跟随系统/首页书签栏），无默认项页面与审计页签禁用', async () => {
+    pushBrowserState({ panel: 'settings' });
+    await waitFor('设置面板可见', async () => (await pageEval(`(() => { const panel = document.querySelector('#settings-panel'); return Boolean(panel) && !panel.hidden; })()`)) === true, 10000);
+
+    // 按钮位于关闭按钮左侧，且同一行右对齐。
+    const heading = await pageEval(`(() => {
+      const reset = document.querySelector('#settings-reset');
+      const close = document.querySelector('#dismiss-settings');
+      if (!reset || !close) return null;
+      const resetRect = reset.getBoundingClientRect();
+      const closeRect = close.getBoundingClientRect();
+      return {
+        nextIsClose: reset.nextElementSibling === close,
+        leftOfClose: resetRect.right <= closeRect.left + 1 && Math.abs(resetRect.top - closeRect.top) <= 2,
+        visible: resetRect.width > 0 && resetRect.height > 0,
+        label: reset.getAttribute('aria-label'),
+      };
+    })()`);
+    assert.ok(heading, '应找到恢复默认按钮与关闭按钮');
+    assert.equal(heading.visible, true, '恢复默认按钮应可见');
+    assert.equal(heading.nextIsClose, true, '恢复默认按钮应紧邻关闭按钮左侧');
+    assert.equal(heading.leftOfClose, true, '恢复默认按钮应与关闭按钮同一行且位于其左侧');
+    assert.equal(heading.label, '恢复默认');
+
+    // 每个分类页面都有同一个右上角恢复默认按钮；默认浏览器页无默认项、禁用。
+    const categories = await pageEval(`Array.from(document.querySelectorAll('.settings-nav-item')).map(el => el.getAttribute('data-category'))`);
+    assert.deepEqual(categories, ['appearance', 'font', 'security', 'performance', 'ai', 'translation', 'engines', 'adblock', 'downloads', 'defaultBrowser', 'about']);
+    for (const category of categories) {
+      await pageEval(`document.querySelector('.settings-nav-item[data-category=' + ${JSON.stringify(JSON.stringify(category))} + ']').click()`);
+      await waitFor('切换到设置分类：' + category, async () => (await pageEval(`(() => {
+        const section = document.querySelector('#settings-section-' + ${JSON.stringify(category)});
+        return Boolean(section) && getComputedStyle(section).display !== 'none';
+      })()`)) === true, 4000);
+      const state = await pageEval(`(() => {
+        const reset = document.querySelector('#settings-reset');
+        const close = document.querySelector('#dismiss-settings');
+        if (!reset || !close) return null;
+        const resetRect = reset.getBoundingClientRect();
+        const closeRect = close.getBoundingClientRect();
+        return {
+          disabled: reset.disabled,
+          visible: resetRect.width > 0 && resetRect.height > 0,
+          leftOfClose: resetRect.right <= closeRect.left + 1 && Math.abs(resetRect.top - closeRect.top) <= 2,
+        };
+      })()`);
+      assert.ok(state, category + '：应保留恢复默认按钮');
+      assert.equal(state.visible, true, category + '：恢复默认按钮应可见');
+      assert.equal(state.leftOfClose, true, category + '：恢复默认按钮应位于关闭按钮左侧同一行');
+      assert.equal(state.disabled, category === 'defaultBrowser', category + '：恢复默认按钮启用状态不符');
+    }
+
+    // 「外观」点击恢复默认：主题跟随系统、语言跟随系统、书签栏仅首页显示。
+    await pageEval(`document.querySelector('.settings-nav-item[data-category="appearance"]').click()`);
+    await waitFor('回到外观分类', async () => (await pageEval(`getComputedStyle(document.querySelector('#settings-section-appearance')).display !== 'none'`)) === true, 3000);
+    const before = actionLog.length;
+    await clickResetButton();
+    await waitFor('外观恢复默认动作已发出', () => {
+      const actions = actionLog.slice(before).map(item => item.action);
+      return actions.includes('theme-set') && actions.includes('language-set') && actions.includes('bookmark-bar-mode');
+    }, 3000);
+    const resetActions = actionLog.slice(before);
+    assert.equal(resetActions.find(item => item.action === 'theme-set').value, 'system', '主题应恢复跟随系统');
+    assert.equal(resetActions.find(item => item.action === 'language-set').value, 'system', '语言应恢复跟随系统');
+    assert.equal(resetActions.find(item => item.action === 'bookmark-bar-mode').value, 'home', '书签栏应恢复仅首页显示');
+
+    // AI 分类：模型 / 智能体 / 隐私与权限页签按钮可用；审计日志页签无默认项、禁用。
+    await openAiCategory();
+    await clickAiTab('agent');
+    await waitFor('智能体页签恢复默认按钮可用', async () => (await pageEval(`(() => { const btn = document.querySelector('#settings-reset'); return Boolean(btn) && !btn.disabled; })()`)) === true, 4000);
+    await clickAiTab('audit');
+    await waitFor('审计日志页签恢复默认按钮禁用', async () => (await pageEval(`(() => { const btn = document.querySelector('#settings-reset'); return Boolean(btn) && btn.disabled; })()`)) === true, 4000);
+    await clickAiTab('security');
+    await waitSecurityReady();
   });
 }
 

@@ -20,7 +20,7 @@
 | 8 | C4 Token 门禁 | `node tests/evals/c4-gate.cjs` | **PASS** | `verdict = PASS（失败 0 项）`，avgInput 34295.8（+7.5%）、peak 141252（+6.6%）、成功率 5/5、命中率 56.9% |
 | 9 | C4 门禁自测 | `node tests/evals/c4-selftest.cjs` | **通过** | `[c4-selftest] 全部通过（7/7 个场景）` |
 | 10 | S14 安全矩阵 | `node tests/security-matrix.test.cjs` | **通过** | `tests 24 / pass 24 / fail 0`（出站零泄漏、L2 外发确认、策略优先级、拒绝即止、占位符一致性、设置生效、审计完整性 7 组） |
-| 11 | S14 Electron E2E | `pnpm test:e2e`（或 `node tests/e2e/run-e2e.cjs`，需先 `pnpm build`） | **通过** | `8/8 项测试通过，总耗时 1.4s`（真实 Electron + 真实 dist + 真实 preload：确认条 R2/R3、L2 外发预览脱敏版/原样发送、权限中心（并入 AI 分类双页签，移除翻译设置卡片）/严格模式/关闭表单值类别/恢复默认） |
+| 11 | S14 Electron E2E | `pnpm test:e2e`（或 `node tests/e2e/run-e2e.cjs`，需先 `pnpm build`） | **通过** | `10/10 项测试通过，总耗时 1.8s`（真实 Electron + 真实 dist + 真实 preload：确认条 R2/R3、L2 外发预览脱敏版/原样发送、权限中心（设置 AI 分类四页签：模型 / 智能体 / 隐私与权限 / 审计日志，任务 Token 预算与性能开关在智能体页签，移除翻译设置卡片）/严格模式/关闭表单值类别/恢复默认（二次确认）、`petrel://ai` 同款四页签与元素 ID 去重、设置页右上角「恢复默认」图标按钮位于关闭按钮左侧并按分类恢复/无默认项禁用） |
 
 ### 1.1 P4 性能门禁关键指标（main `c6c9fb0` 实测）
 
@@ -72,7 +72,7 @@ node tests/evals/run-evals.cjs              # 4) A9 评测（要求结论：通�
 node tests/evals/c4-gate.cjs                # 5) C4 Token 门禁（要求 verdict = PASS）
 node tests/evals/c4-selftest.cjs
 pnpm test:security                          # 6) S14 安全矩阵（24 项）
-pnpm test:e2e                               # 7) S14 Electron E2E（8 项，需真实桌面会话）
+pnpm test:e2e                               # 7) S14 Electron E2E（9 项，需真实桌面会话）
 # 其它可用脚本：pnpm test:perf / pnpm test:evals / pnpm test:c4 / pnpm test:verify（--with-e2e 用 node 直接传参）
 ```
 
@@ -86,7 +86,7 @@ pnpm test:e2e                               # 7) S14 Electron E2E（8 项，需�
 | 线 | 任务 | 状态 | 位置 |
 | --- | --- | --- | --- |
 | S | S1–S12 安全基座（分级/脱敏/元数据/策略/闸门/确认/审计/出站） | 已完成 | `src/shared/agent-*.js`、`src/main/agent*.js`、`AgentSidebar.vue` |
-| S | S13 权限中心（含运行模式分组；已并入设置「AI」分类，与模型配置分「模型与助手」「AI 权限与隐私」两个页签） | 已完成 | `AgentSecuritySettings.vue`、`agent-policy-actions.js`、`tests/agent-security-settings.test.cjs`、`tests/agent-runtime-mode-action.test.cjs` |
+| S | S13 权限中心（含运行模式分组；设置「AI」分类与 `petrel://ai` 共用 `AISettingsTabs.vue` 四页签：模型 / 智能体（分组展示：模型与位置、运行限制、任务 Token 预算、性能与降级）/ 隐私与权限（策略模式、运行模式、敏感数据类别、站点规则 4 张卡片，「恢复默认」改由设置页右上角图标按钮触发）/ 审计日志，已移除翻译设置卡片；设置页统一称「智能体」，不再出现「海燕 Agent」） | 已完成 | `AgentSecuritySettings.vue`、`AISettings.vue`、`AIAgentSettings.vue`、`AgentAuditLog.vue`、`AISettingsTabs.vue`、`agent-policy-actions.js`、`tests/agent-security-settings.test.cjs`、`tests/agent-runtime-mode-action.test.cjs` |
 | S | S14 安全矩阵 + Electron E2E + 文档 | 已完成 | `tests/security-matrix.test.cjs`、`tests/e2e/run-e2e.cjs`、`tests/e2e/README.md`、`README.md` |
 | A | A1 事件总线 / A2 快照 / A3 上下文装配 | 已完成 | `context/events.js`、`page-snapshot.js`、`agent-context-assembly.js` |
 | A | A4 常驻数据源（控制台/存储/网络/标签/下载） | 已完成 | `context/providers/*`、`agent-host.js`、`index.js`、`preload/shell.js`、`agent.js`（`get_console_logs`/`get_storage_summary`/`list_downloads`）、`tests/agent-host-wiring.test.cjs`、`tests/agent-core-wiring.test.cjs` |

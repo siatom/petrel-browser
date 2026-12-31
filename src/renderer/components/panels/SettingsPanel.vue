@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { act, settingsView, state } from '../../store/browser';
 import type { SettingsSection } from '../../store/browser';
 import DownloadSettings from './DownloadSettings.vue';
@@ -11,8 +11,7 @@ import { bridge } from '../../api/bridge';
 import type { BookmarkBarMode, ThemeMode, UiFontSize } from '../../api/bridge';
 import { LANGUAGES, language, t } from '../../i18n';
 
-const AISettings = defineAsyncComponent(() => import('./AISettings.vue'));
-const AgentSecuritySettings = defineAsyncComponent(() => import('./AgentSecuritySettings.vue'));
+import AISettingsTabs from './AISettingsTabs.vue';
 const AboutSettings = defineAsyncComponent(() => import('./AboutSettings.vue'));
 const TranslationSettings = defineAsyncComponent(() => import('./TranslationSettings.vue'));
 
@@ -35,17 +34,54 @@ const activeCategory = computed<CategoryId>({
   get: () => settingsView.section,
   set: value => { settingsView.section = value; },
 });
-// 设置页的 AI 分类与 petrel://ai 共用组件，仅在首次进入该分类后挂载，避免不必要的读取；
-// AI 权限与隐私随 AI 分类一起挂载（不再占用独立分类）。
+// 设置页的 AI 分类与 petrel://ai 共用 AISettingsTabs（模型 / 智能体 / 隐私与权限 / 审计日志 四个页签），
+// 仅在首次进入该分类后挂载，避免不必要的读取。
 const aiVisited = ref(false);
 const translationVisited = ref(false);
-// AI 分类内容较多，分为「模型与助手」「AI 权限与隐私」两个分组页签，避免单页过长。
-type AiTab = 'model' | 'security';
+// 每个分类页右上角共享同一个「恢复默认」图标按钮（位于关闭按钮左侧）：直接处理内置分类，
+// 其余分类通过递增重置令牌通知对应子组件执行默认值恢复（子组件仅在自身激活时响应）。
+const resetTokens = reactive<Record<CategoryId, number>>({
+  appearance: 0, font: 0, security: 0, performance: 0, ai: 0, translation: 0,
+  engines: 0, adblock: 0, downloads: 0, defaultBrowser: 0, about: 0,
+});
+// AI 分类内四个页签共用同一分区，恢复默认按当前页签生效；审计日志页没有默认项可恢复。
+type AiTab = 'model' | 'agent' | 'security' | 'audit';
 const aiTab = ref<AiTab>('model');
-const aiTabs = computed<{ id: AiTab; label: string }[]>(() => [
-  { id: 'model', label: t('settings.ai.tab.model') },
-  { id: 'security', label: t('settings.category.agentSecurity') },
-]);
+const canReset = computed(() => activeCategory.value !== 'defaultBrowser'
+  && !(activeCategory.value === 'ai' && aiTab.value === 'audit'));
+function bumpReset(category: CategoryId): void {
+  resetTokens[category] += 1;
+}
+function resetAppearance(): void {
+  act('theme-set', 'system');
+  act('language-set', 'system');
+  act('bookmark-bar-mode', 'home');
+}
+function resetFont(): void {
+  closeFontDropdown();
+  fontDraft.value = { standard: '', serif: '', sansSerif: '', monospace: '', math: '', ui: '' };
+  act('font-set', { size: 16, standard: '', serif: '', sansSerif: '', monospace: '', math: '' });
+  act('ui-set', { font: '', size: 'standard' });
+}
+function resetAdblock(): void {
+  customDraft.value = '';
+  act('adblock-toggle', true);
+  for (const rule of state.adblock.rules) {
+    if (!rule.enabled) act('adblock-rule-toggle', { id: rule.id, enabled: true });
+  }
+  if (state.adblock.customUrls.length) act('adblock-custom-urls', '');
+}
+function resetActiveCategory(): void {
+  if (!canReset.value) return;
+  const category = activeCategory.value;
+  if (category === 'appearance') resetAppearance();
+  else if (category === 'font') resetFont();
+  else if (category === 'adblock') resetAdblock();
+  else if (category !== 'defaultBrowser') bumpReset(category);
+}
+function onAiTabChange(tab: AiTab): void {
+  aiTab.value = tab;
+}
 watch(() => [panelOpen.value, activeCategory.value] as const, ([open, category]) => {
   if (!open) return;
   if (category === 'ai') aiVisited.value = true;
@@ -365,6 +401,20 @@ function applyCustomUrls(): void {
         <h1>{{ t('settings.title') }}</h1>
         <div class="page-heading-actions">
           <PageWidthToggle />
+          <button
+            id="settings-reset"
+            type="button"
+            class="icon settings-reset"
+            :title="canReset ? t('settings.resetDefault') : t('settings.resetUnavailable')"
+            :aria-label="canReset ? t('settings.resetDefault') : t('settings.resetUnavailable')"
+            :disabled="!canReset"
+            @click="resetActiveCategory"
+          >
+            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+              <path d="M3 3v5h5"/>
+            </svg>
+          </button>
           <button id="dismiss-settings" class="icon" :aria-label="t('settings.close')" @click="act('settings')">
             <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
           </button>
@@ -614,37 +664,16 @@ function applyCustomUrls(): void {
               <p v-if="state.ui.message" class="settings-meta" role="status">{{ state.ui.message }}</p>
             </div>
           </div>
-          <SecuritySettings v-show="activeCategory === 'security'" :active="panelOpen && activeCategory === 'security'" />
-          <PerformanceSettings v-show="activeCategory === 'performance'" :active="panelOpen && activeCategory === 'performance'" />
+          <SecuritySettings v-show="activeCategory === 'security'" :active="panelOpen && activeCategory === 'security'" :reset-token="resetTokens.security" />
+          <PerformanceSettings v-show="activeCategory === 'performance'" :active="panelOpen && activeCategory === 'performance'" :reset-token="resetTokens.performance" />
           <div v-show="activeCategory === 'ai'" id="settings-section-ai" class="settings-section" role="tabpanel" :aria-label="t('settings.category.ai')">
-            <div class="settings-subtabs" role="tablist" :aria-label="t('settings.ai.tabsLabel')">
-              <button
-                v-for="tab in aiTabs"
-                :key="tab.id"
-                type="button"
-                role="tab"
-                class="settings-subtab"
-                :class="{ active: aiTab === tab.id }"
-                :data-ai-tab="tab.id"
-                :aria-selected="aiTab === tab.id"
-                :aria-controls="'settings-ai-pane-' + tab.id"
-                @click="aiTab = tab.id"
-              >{{ tab.label }}</button>
-            </div>
-            <template v-if="aiVisited">
-              <div v-show="aiTab === 'model'" id="settings-ai-pane-model" role="tabpanel" :aria-label="t('settings.ai.tab.model')">
-                <AISettings :active="panelOpen && activeCategory === 'ai' && aiTab === 'model'" id-prefix="settings-ai-" />
-              </div>
-              <div v-show="aiTab === 'security'" id="settings-ai-pane-security" role="tabpanel" :aria-label="t('settings.category.agentSecurity')">
-                <AgentSecuritySettings :active="panelOpen && activeCategory === 'ai' && aiTab === 'security'" />
-              </div>
-            </template>
+            <AISettingsTabs v-if="aiVisited" :active="panelOpen && activeCategory === 'ai'" id-prefix="settings-ai-" :reset-token="resetTokens.ai" @tab-change="onAiTabChange" />
           </div>
           <div v-show="activeCategory === 'translation'" id="settings-section-translation" class="settings-section" role="tabpanel" :aria-label="t('settings.category.translation')">
-            <TranslationSettings v-if="translationVisited" :active="panelOpen && activeCategory === 'translation'" id-prefix="settings-translation-" />
+            <TranslationSettings v-if="translationVisited" :active="panelOpen && activeCategory === 'translation'" id-prefix="settings-translation-" :reset-token="resetTokens.translation" />
           </div>
           <div v-show="activeCategory === 'engines'" id="settings-section-engines" class="settings-section" role="tabpanel" :aria-label="t('settings.category.engines')">
-            <EngineSettings id-prefix="settings-engine-" />
+            <EngineSettings id-prefix="settings-engine-" :show-reset="false" :reset-token="resetTokens.engines" />
           </div>
           <div v-show="activeCategory === 'adblock'" id="settings-section-adblock" class="settings-section" role="tabpanel" :aria-label="t('settings.category.adblock')">
             <div class="settings-card">
@@ -722,7 +751,7 @@ function applyCustomUrls(): void {
               <p v-if="state.adblock.message" class="settings-meta adblock-message" role="status">{{ state.adblock.message }}</p>
             </div>
           </div>
-          <DownloadSettings v-show="activeCategory === 'downloads'" :active="activeCategory === 'downloads'" />
+          <DownloadSettings v-show="activeCategory === 'downloads'" :active="activeCategory === 'downloads'" :reset-token="resetTokens.downloads" />
           <div v-show="activeCategory === 'defaultBrowser'" id="settings-section-defaultBrowser" class="settings-section" role="tabpanel" :aria-label="t('settings.category.defaultBrowser')">
             <div class="settings-card">
               <h2>{{ t('settings.defaultBrowser.section') }}</h2>
@@ -762,7 +791,7 @@ function applyCustomUrls(): void {
             </div>
           </div>
           <div v-show="activeCategory === 'about'" id="settings-section-about" class="settings-section" role="tabpanel" :aria-label="t('settings.category.about')">
-            <AboutSettings />
+            <AboutSettings :reset-token="resetTokens.about" />
           </div>
         </div>
       </div>

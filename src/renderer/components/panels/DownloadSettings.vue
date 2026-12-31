@@ -5,7 +5,7 @@ import type { Aria2State, DownloadSettingsState } from '../../api/bridge';
 import { state } from '../../store/browser';
 import { t } from '../../i18n';
 
-const props = defineProps<{ active: boolean }>();
+const props = withDefaults(defineProps<{ active: boolean; resetToken?: number }>(), { resetToken: 0 });
 const settings = ref<DownloadSettingsState | null>(null);
 const message = ref('');
 const busy = ref(false);
@@ -103,6 +103,20 @@ function resetAria2(): void {
   aria2Path.value = '';
   void refreshAria2('save', '');
 }
+
+// 页面右上角「恢复默认」按钮触发：恢复默认下载目录与“下载前询问保存位置”，并清除自定义 aria2c 路径。
+async function resetDefaults(): Promise<void> {
+  if (busy.value || aria2Busy.value) return;
+  aria2Path.value = '';
+  message.value = '';
+  aria2Message.value = '';
+  await saveSettings({ directory: '', ask: true });
+  await refreshAria2('save', '');
+}
+
+watch(() => props.resetToken, () => {
+  if (props.active) void resetDefaults();
+});
 
 watch([() => state.panel === 'settings', () => props.active], ([open, active]) => {
   if (!open || !active) return;

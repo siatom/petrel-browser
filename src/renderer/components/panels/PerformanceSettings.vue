@@ -3,7 +3,7 @@ import { computed, watch } from 'vue';
 import { act, state } from '../../store/browser';
 import { t } from '../../i18n';
 
-const props = defineProps<{ active: boolean }>();
+const props = withDefaults(defineProps<{ active: boolean; resetToken?: number }>(), { resetToken: 0 });
 const perf = computed(() => state.performance);
 // 与主进程 performance-settings.js 中的可选等待时间保持一致。
 const sleepDelays = [5, 15, 30, 60];
@@ -12,6 +12,14 @@ watch([() => state.panel === 'settings', () => props.active], ([open, active]) =
   if (!open || !active) return;
   act('performance-refresh');
 }, { immediate: true });
+// 页面右上角「恢复默认」按钮触发（仅在本分类激活时响应）。
+watch(() => props.resetToken, () => {
+  if (props.active) resetPerformance();
+});
+
+function resetPerformance(): void {
+  act('performance-set', { hardwareAcceleration: true, backgroundThrottling: true, tabSleep: true, tabSleepMinutes: 15 });
+}
 
 function formatMemory(megabytes: number): string {
   if (!Number.isFinite(megabytes) || megabytes <= 0) return '0 MB';
