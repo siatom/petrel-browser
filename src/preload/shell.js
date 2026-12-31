@@ -28,6 +28,12 @@ contextBridge.exposeInMainWorld('browser', {
     ipcRenderer.on('agent:delta', listener);
     return () => ipcRenderer.removeListener('agent:delta', listener);
   },
+  // A7 入口事件：{ action: 'ask'|'summarize'|'explain'|'translate', text: string }。
+  onAgentEntry: callback => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('agent:entry', listener);
+    return () => ipcRenderer.removeListener('agent:entry', listener);
+  },
   manageAbout: (action, value) => ipcRenderer.invoke('about:manage', action, value),
   manageAria2: (action, value) => ipcRenderer.invoke('aria2:settings', action, value),
   manageDownloadSettings: (action, value) => ipcRenderer.invoke('download:settings', action, value),

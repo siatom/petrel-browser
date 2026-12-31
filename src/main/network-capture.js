@@ -3,6 +3,8 @@
 // 脱敏逻辑统一由 ./redact 提供（S3 抽取），本模块只保留采集与列表/响应体读取。
 
 const { redactBody, redactHeaders, redactUrl } = require('./redact');
+const { agentEvents, AGENT_EVENTS } = require('./context/events');
+const { networkEventPayload, resolveActiveTabId } = require('./agent-host');
 
 const MAX_RECORDS = 100;
 const MAX_POST_DATA = 4000;
@@ -16,6 +18,21 @@ function headerValue(headers, name) {
     if (key.toLowerCase() === target) return String(value ?? '');
   }
   return '';
+}
+
+// A4 事件上游：请求完成（loadingFinished / loadingFailed）时发布轻量摘要事件；无订阅者时
+// subscriberCount()===0 直接返回，不分配 payload、不触发事件总线惰性激活。payload 只含
+// method/url(已脱敏)/status/type/duration/ts，不含 headers/body。活动标签 id 由 index.js 经
+// agent-host.setActiveTabIdResolver 注入（避免本模块依赖标签表；未注入回退 null）。
+function publishRequestSummary(record) {
+  if (!record) return;
+  try {
+    if (!agentEvents.subscriberCount()) return;
+    const payload = networkEventPayload(record, resolveActiveTabId());
+    if (payload) agentEvents.publish(AGENT_EVENTS.NETWORK_REQUEST, payload);
+  } catch {
+    // 事件发布异常不得影响网络监听主流程。
+  }
 }
 
 function createNetworkCapture() {
@@ -94,6 +111,7 @@ function createNetworkCapture() {
       if (typeof params.timestamp === 'number' && typeof record.startedTs === 'number') {
         record.durationMs = Math.max(0, Math.round((params.timestamp - record.startedTs) * 1000));
       }
+      publishRequestSummary(record);
       return;
     }
     if (method === 'Network.loadingFailed') {
@@ -102,6 +120,7 @@ function createNetworkCapture() {
       record.failed = true;
       record.errorText = params.errorText || '';
       if (params.canceled) record.errorText = record.errorText || '已取消';
+      publishRequestSummary(record);
     }
   }
 
