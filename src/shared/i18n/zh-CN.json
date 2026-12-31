@@ -1162,5 +1162,6 @@
   "agent.error.toolNotAvailable": "该工具在当前请求中未启用，请根据已有工具调整操作",
   "agent.error.taskBudgetExceeded": "本次任务输入 token 已超出预算（{used}/{max}），已停止运行",
   "agent.tool.get_tool_output": "读取工具输出",
-  "agent.tool.egress": "外发确认"
+  "agent.tool.egress": "外发确认",
+  "agent.compact.fallbackNotice": "更早的 {rounds} 轮对话因会话摘要暂不可用已被省略，请以下面的原始用户目标与最近对话为准。"
 }

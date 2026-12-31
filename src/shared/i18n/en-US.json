@@ -1162,5 +1162,6 @@
   "agent.error.toolNotAvailable": "This tool is not enabled for the current request. Adjust your actions using the available tools.",
   "agent.error.taskBudgetExceeded": "This task exceeded its input token budget ({used}/{max}); the run was stopped.",
   "agent.tool.get_tool_output": "Read tool output",
-  "agent.tool.egress": "Egress confirmation"
+  "agent.tool.egress": "Egress confirmation",
+  "agent.compact.fallbackNotice": "The earlier {rounds} turns were omitted because conversation summarization is temporarily unavailable. Rely on the original user goal and the most recent turns below."
 }
