@@ -8,7 +8,25 @@ const {
   loadAgentSettings, parseMaxSteps, parseContextWindow, saveAgentSettings,
 } = require('./agent-settings');
 const { createNetworkCapture } = require('./network-capture');
-const { redactToolOutput } = require('./redact');
+const { redactData, redactToolOutput } = require('./redact');
+const {
+  resolveActionDecision,
+  actionGrantKey,
+  egressGrantKey,
+  normalizeOrigin,
+  normalizeRuntimeMode,
+  POLICY_REASONS,
+  POLICY_MODE_LIST,
+  CONFIRM_SCOPES,
+} = require('./agent-policy');
+const {
+  defaultPolicySettings,
+  loadPolicySettings,
+  savePolicySettings,
+  matchSiteRule,
+  setSiteRule,
+  createSessionGrantStore,
+} = require('./agent-policy-store');
 const { t } = require('./i18n');
 
 const MAX_OUTPUT = 14000;
@@ -492,9 +510,11 @@ const TOOLS = [
   },
 ];
 
-// 需要通过用户确认才能执行的敏感工具（fill_saved_login 在选定凭据后再确认，见 fillSavedLogin）。
-const CONFIRM_TOOLS = new Set(['run_page_script', 'clear_history', 'navigate']);
+// 工具确认由策略引擎（agent-policy.js）统一判定，见 createAgent 内的 resolveActionGate / confirmAction。
 const CONFIRM_TIMEOUT = 120 * 1000;
+const ARGS_SUMMARY_LIMIT = 200;
+const CONFIRM_ACTIONS = Object.freeze(['allow', 'allow-session', 'allow-site', 'deny']);
+const CONFIRM_EGRESS_ACTIONS = Object.freeze(['allow-redacted', 'allow-raw', 'allow-session', 'allow-site', 'deny']);
 
 function truncate(text, limit) {
   const value = typeof text === 'string' ? text : String(text ?? '');
@@ -520,6 +540,18 @@ function sleep(ms) {
 
 function errorResult(message) {
   return json({ error: message });
+}
+
+// 稳定序列化工具参数：键排序，保证相同参数（键顺序不同）得到同一 deniedKey。
+function stableStringify(value) {
+  try {
+    if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+    if (Array.isArray(value)) return '[' + value.map(stableStringify).join(',') + ']';
+    const keys = Object.keys(value).sort();
+    return '{' + keys.map(key => JSON.stringify(key) + ':' + stableStringify(value[key])).join(',') + '}';
+  } catch {
+    return String(value);
+  }
 }
 
 // 以下脚本会通过 executeJavaScript 注入页面，必须完全自包含。
@@ -896,7 +928,7 @@ function serializeConversation(item) {
   };
 }
 
-function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onChange, onDelta, onConfirm }) {
+function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, policyFile, runtimeMode, onChange, onDelta, onConfirm }) {
   const store = dataDir ? createAgentStore(dataDir) : null;
   const network = createNetworkCapture();
   let messages = [];
@@ -906,6 +938,12 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
   const initialSettings = settingsFile ? loadAgentSettings(settingsFile) : null;
   let maxSteps = initialSettings ? initialSettings.maxSteps : DEFAULT_MAX_STEPS;
   let contextWindow = initialSettings ? initialSettings.contextWindow : DEFAULT_CONTEXT_WINDOW;
+  // 策略设置：提供 policyFile 时从文件读取（缺失/损坏回退 strict），否则使用默认最严（strict）。
+  const initialPolicy = policyFile ? loadPolicySettings(policyFile) : { settings: defaultPolicySettings(), message: '' };
+  let policySettings = initialPolicy.settings;
+  let policyWarning = initialPolicy.message || '';
+  const agentRuntimeMode = normalizeRuntimeMode(runtimeMode);
+  const sessionGrants = createSessionGrantStore();
   let ready = !store;
   let running = false;
   let streaming = false;
@@ -914,8 +952,10 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
   let cancelled = false;
   let runId = 0;
   let activeController = null;
-  let pendingConfirm = null;
-  let confirmTimer;
+  // 先进先出的确认队列：同一时间只展示队首，S11 外发确认复用同一队列。
+  const pendingConfirms = [];
+  // 本次运行（runId）内被用户拒绝/超时的工具参数键，模型再次请求同一键时直接拒绝，不重复弹窗。
+  let deniedKeys = new Set();
   let saveTimer;
   let savedLastId = '';
   const dirtyIds = new Set();
@@ -1127,24 +1167,59 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
     if (typeof onChange === 'function') onChange(snapshot());
   }
 
-  function currentOrigin() {
-    const info = browser.pageInfo ? browser.pageInfo() : null;
-    if (!info?.url) return '';
-    try {
-      return new URL(info.url).origin;
-    } catch {
-      return String(info.url).slice(0, 120);
-    }
+  function currentPageInfo() {
+    return browser.pageInfo ? browser.pageInfo() : null;
   }
 
-  function confirmMessage(name, args) {
+  // 当前页面的站点归属：只接受合法 http/https origin，无页面或非网页地址返回 ''。
+  function currentOrigin() {
+    const info = currentPageInfo();
+    if (!info?.url) return '';
+    return normalizeOrigin(String(info.url)) || '';
+  }
+
+  function currentIncognito() {
+    return Boolean(currentPageInfo()?.incognito);
+  }
+
+  // 操作闸门判定：只依赖工具元数据、站点归属与策略规则，不读取页面文本。
+  function resolveActionGate(name, args) {
+    const origin = currentOrigin();
+    const incognito = currentIncognito();
+    const siteRule = matchSiteRule(policySettings, origin);
+    const grantKey = actionGrantKey(name, origin);
+    const sessionGrant = sessionGrants.get(grantKey) ?? null;
+    const decision = resolveActionDecision({
+      tool: name,
+      args: args && typeof args === 'object' ? args : {},
+      mode: policySettings.mode,
+      runtimeMode: agentRuntimeMode,
+      incognito,
+      origin,
+      siteRule,
+      sessionGrant,
+    });
+    return { decision, origin, incognito, grantKey };
+  }
+
+  function deniedKeyFor(name, args) {
+    return name + ':' + stableStringify(args && typeof args === 'object' ? args : {});
+  }
+
+  function denyMessage(name, decision) {
+    if (decision.reason === POLICY_REASONS.RUNTIME_MODE) return t('agent.error.runtimeDenied');
+    if (decision.reason === POLICY_REASONS.UNKNOWN_TOOL) return t('agent.error.unknownTool', { tool: name });
+    return t('agent.error.policyDenied');
+  }
+
+  function confirmMessage(name, args, templateKey, origin) {
     const input = args && typeof args === 'object' ? args : {};
     if (name === 'fill_saved_login') {
       const username = typeof input.username === 'string' && input.username.trim()
         ? input.username.trim()
         : t('agent.confirm.anyAccount');
-      const origin = currentOrigin() || t('agent.confirm.unknownOrigin');
-      return t(input.submit === true ? 'agent.confirm.fillSavedLoginSubmit' : 'agent.confirm.fillSavedLogin', { username, origin });
+      const site = origin || currentOrigin() || t('agent.confirm.unknownOrigin');
+      return t(input.submit === true ? 'agent.confirm.fillSavedLoginSubmit' : 'agent.confirm.fillSavedLogin', { username, origin: site });
     }
     if (name === 'run_page_script') return t('agent.confirm.runPageScript');
     if (name === 'navigate') return t('agent.confirm.navigate', { url: String(input.url ?? '') });
@@ -1158,7 +1233,11 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
         ? t('agent.confirm.clearHistory', { scope: parts.join(', ') })
         : t('agent.confirm.clearHistoryAll');
     }
-    return t('agent.confirm.title');
+    if (templateKey) return t(templateKey);
+    return t('agent.confirm.actionMessage', {
+      tool: t('agent.tool.' + name),
+      origin: origin || t('agent.confirm.unknownOrigin'),
+    });
   }
 
   function confirmDetail(name, args) {
@@ -1168,48 +1247,210 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
     return '';
   }
 
-  // 敏感工具执行前请求用户确认：交互模式下暂停等待侧栏回答；测试或嵌入场景可注入 onConfirm。
-  function requestConfirm(name, args) {
-    const payload = {
+  // 确认条展示的参数摘要：先脱敏再序列化，避免敏感原文出现在确认界面与状态快照里。
+  function summarizeArgs(args) {
+    let text = '';
+    try {
+      text = JSON.stringify(redactData(args && typeof args === 'object' ? args : {}));
+    } catch {
+      text = '';
+    }
+    if (typeof text !== 'string') text = '';
+    return text.length > ARGS_SUMMARY_LIMIT ? text.slice(0, ARGS_SUMMARY_LIMIT) : text;
+  }
+
+  // 动作确认载荷（冻结契约，S11 外发确认复用同一结构，仅 kind/风险字段不同）。
+  function buildActionConfirm(name, args, decision, options) {
+    const requires = decision?.requires?.confirm ?? {};
+    const origin = options?.origin ?? currentOrigin();
+    const templateKey = requires.templateKey || null;
+    return {
+      kind: 'action',
       title: t('agent.confirm.title'),
       name,
-      message: confirmMessage(name, args),
+      message: confirmMessage(name, args, templateKey, origin),
       detail: confirmDetail(name, args),
       allowLabel: t('agent.confirm.allow'),
       denyLabel: t('agent.confirm.deny'),
+      risk: decision?.risk ?? null,
+      egressLevel: decision?.dataLevel ?? null,
+      tool: name,
+      templateKey,
+      origin,
+      argsSummary: summarizeArgs(args),
+      alwaysConfirm: requires.alwaysConfirm === true,
+      persistable: requires.persistable === true,
+      scopes: Array.isArray(requires.scopes) ? requires.scopes.slice() : [],
+      allowRaw: false,
+      categories: [],
     };
-    if (typeof onConfirm === 'function') {
-      return Promise.resolve(onConfirm(payload)).then(result => (result === true ? { allowed: true } : { allowed: false }), () => ({ allowed: false }));
-    }
-    return new Promise(resolve => {
-      const id = randomUUID();
-      pendingConfirm = { id, payload, resolve };
-      confirmTimer = setTimeout(() => {
-        if (pendingConfirm?.id === id) finishConfirm(false, 'timeout');
-      }, CONFIRM_TIMEOUT);
-      confirmTimer.unref?.();
-      emit();
-    });
   }
 
-  function finishConfirm(allow, reason) {
-    const pending = pendingConfirm;
-    if (!pending) return false;
-    pendingConfirm = null;
-    if (confirmTimer) {
-      clearTimeout(confirmTimer);
-      confirmTimer = undefined;
+  // 统一确认入口：交互模式入队等待侧栏回答（每个确认独立 120s 超时，超时按拒绝处理）；
+  // 测试或嵌入场景注入 onConfirm 时仍通过它 resolve（策略判定依然生效）。
+  function requestConfirm(payload, meta) {
+    const base = { ...payload };
+    if (typeof onConfirm === 'function') {
+      const probe = {
+        id: randomUUID(),
+        ...base,
+        queueLength: 1,
+        createdAt: Date.now(),
+        expiresAt: Date.now() + CONFIRM_TIMEOUT,
+      };
+      let result;
+      try {
+        result = onConfirm(probe);
+      } catch {
+        return Promise.resolve({ allowed: false });
+      }
+      return Promise.resolve(result).then(
+        value => (value === true ? { allowed: true, decision: 'allow' } : { allowed: false }),
+        () => ({ allowed: false }),
+      );
     }
-    pending.resolve(allow === true ? { allowed: true } : { allowed: false, timedOut: reason === 'timeout' });
+    let resolveConfirm;
+    const promise = new Promise(resolve => {
+      resolveConfirm = resolve;
+    });
+    const id = randomUUID();
+    const createdAt = Date.now();
+    const entry = {
+      id,
+      confirm: { id, ...base, queueLength: 1, createdAt, expiresAt: createdAt + CONFIRM_TIMEOUT },
+      meta: meta && typeof meta === 'object' ? meta : {},
+      promise,
+      resolve: resolveConfirm,
+      timer: null,
+    };
+    entry.timer = setTimeout(() => {
+      entry.timer = null;
+      settleConfirm(entry, { allowed: false, timedOut: true });
+    }, CONFIRM_TIMEOUT);
+    entry.timer.unref?.();
+    pendingConfirms.push(entry);
+    emit();
+    return promise;
+  }
+
+  // 移除某个已入队但不再需要的确认（如本轮内同参数的首次请求刚被用户拒绝），以取消处理且不计入拒绝。
+  function cancelPendingConfirm(promise) {
+    if (!promise) return false;
+    const entry = pendingConfirms.find(item => item.promise === promise);
+    if (!entry) return false;
+    return settleConfirm(entry, { allowed: false, cancelled: true });
+  }
+
+  function settleConfirm(entry, result) {
+    const index = pendingConfirms.indexOf(entry);
+    if (index < 0) return false;
+    pendingConfirms.splice(index, 1);
+    if (entry.timer) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+    entry.resolve(result);
     emit();
     return true;
   }
 
+  // 停止/取消运行时清空队列：所有挂起确认以 cancelled 拒绝并清理定时器，不留残留。
+  function cancelAllConfirms() {
+    if (!pendingConfirms.length) return;
+    const entries = pendingConfirms.splice(0, pendingConfirms.length);
+    for (const entry of entries) {
+      if (entry.timer) {
+        clearTimeout(entry.timer);
+        entry.timer = null;
+      }
+      entry.resolve({ allowed: false, cancelled: true });
+    }
+  }
+
+  // 动作确认：策略判定为 confirm 时构造载荷并入队，返回 { allowed, timedOut, cancelled }。
+  function confirmAction(name, args, decision, options) {
+    const origin = options?.origin ?? currentOrigin();
+    const payload = buildActionConfirm(name, args, decision, { origin });
+    return requestConfirm(payload, { incognito: options?.incognito ?? currentIncognito() });
+  }
+
+  // 授权记忆：仅本次/本会话该站点/持久站点规则；alwaysConfirm、无痕、不可持久时一律不写授权（仍本次允许）。
+  function grantFromConfirm(confirm, meta, decision) {
+    const origin = normalizeOrigin(confirm.origin);
+    const persistable = confirm.persistable === true && confirm.alwaysConfirm !== true;
+    const scopes = Array.isArray(confirm.scopes) ? confirm.scopes : [];
+    const incognito = meta?.incognito === true;
+    if (!persistable || incognito || !origin) return;
+    const kind = confirm.kind === 'egress' ? 'egress' : 'action';
+    if (decision === 'allow-session') {
+      if (!scopes.includes(CONFIRM_SCOPES.SESSION_SITE)) return;
+      if (kind === 'egress') {
+        sessionGrants.grant(egressGrantKey(confirm.egressLevel, origin), {
+          origin, scope: CONFIRM_SCOPES.SESSION_SITE, kind: 'egress', level: confirm.egressLevel || null,
+        });
+      } else {
+        const tool = confirm.tool || confirm.name;
+        sessionGrants.grant(actionGrantKey(tool, origin), {
+          tool, origin, scope: CONFIRM_SCOPES.SESSION_SITE, kind: 'action',
+        });
+      }
+      return;
+    }
+    if (decision === 'allow-site') {
+      if (!scopes.includes(CONFIRM_SCOPES.SITE_RULE)) return;
+      const tool = confirm.tool || confirm.name;
+      const patch = kind === 'egress' ? { egress: 'allow' } : { tools: { [tool]: 'allow' } };
+      const next = setSiteRule(policySettings, origin, patch);
+      policySettings = policyFile ? savePolicySettings(policyFile, next) : next;
+    }
+  }
+
   function confirmTool(value) {
-    const pending = pendingConfirm;
-    if (!pending) return { error: t('agent.error.noConfirm') };
-    if (typeof value?.id === 'string' && value.id !== pending.id) return { error: t('agent.error.noConfirm') };
-    finishConfirm(value?.allow === true);
+    const entry = pendingConfirms[0];
+    if (!entry) return { error: t('agent.error.noConfirm') };
+    const input = value && typeof value === 'object' ? value : {};
+    if (typeof input.id === 'string' && input.id && input.id !== entry.confirm.id) {
+      return { error: t('agent.error.noConfirm') };
+    }
+    const confirm = entry.confirm;
+    const allowedDecisions = confirm.kind === 'egress' ? CONFIRM_EGRESS_ACTIONS : CONFIRM_ACTIONS;
+    let decision;
+    if (typeof input.decision === 'string' && input.decision) decision = input.decision;
+    else if (input.allow === true) decision = confirm.kind === 'egress' ? 'allow-redacted' : 'allow';
+    else if (input.allow === false) decision = 'deny';
+    if (!allowedDecisions.includes(decision)) return { error: t('agent.error.invalidDecision') };
+    const allowed = decision !== 'deny';
+    if (allowed && (decision === 'allow-session' || decision === 'allow-site')) {
+      try {
+        grantFromConfirm(confirm, entry.meta, decision);
+      } catch {
+        // 授权持久化失败时仍按“仅本次”允许，不中断当前操作。
+      }
+    }
+    settleConfirm(entry, { allowed, decision, timedOut: false });
+    return { state: snapshot() };
+  }
+
+  function getPolicyState() {
+    return {
+      mode: policySettings.mode,
+      runtimeMode: agentRuntimeMode,
+      siteRules: Object.keys(policySettings.siteRules ?? {}).length,
+      warning: policyWarning,
+    };
+  }
+
+  function setPolicyMode(value) {
+    const mode = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    if (!POLICY_MODE_LIST.includes(mode)) return { error: t('agent.error.invalidPolicyMode') };
+    if (mode === policySettings.mode) return { state: snapshot() };
+    const next = { ...policySettings, mode };
+    try {
+      policySettings = policyFile ? savePolicySettings(policyFile, next) : next;
+    } catch {
+      return { error: t('agent.error.saveSettingsFailed') };
+    }
+    emit();
     return { state: snapshot() };
   }
 
@@ -1224,7 +1465,11 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
       streaming,
       error,
       storageWarning,
-      confirm: pendingConfirm ? { id: pendingConfirm.id, ...pendingConfirm.payload } : null,
+      policyWarning,
+      policy: { mode: policySettings.mode, runtimeMode: agentRuntimeMode },
+      confirm: pendingConfirms.length
+        ? { ...pendingConfirms[0].confirm, queueLength: pendingConfirms.length }
+        : null,
       selection: selectedModel(),
       models: availableModels(),
       maxSteps,
@@ -1399,18 +1644,25 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
     }
     const credential = browser.savedLoginCredential(target.id);
     if (!credential) return errorResult(t('agent.error.savedPasswordUnavailable'));
-    const decision = await requestConfirm('fill_saved_login', {
-      username: credential.username,
-      submit: args?.submit === true,
+    const submit = args?.submit === true;
+    const denyKey = deniedKeyFor('fill_saved_login', args ?? {});
+    if (deniedKeys.has(denyKey)) return errorResult(t('agent.error.deniedBefore'));
+    // 凭据确定后再确认（只确认一次，文案包含账号与站点），按当前策略重新判定。
+    const gate = resolveActionGate('fill_saved_login', { username: credential.username, submit });
+    const origin = currentOrigin() || normalizeOrigin(credential.origin) || '';
+    const decision = await confirmAction('fill_saved_login', { username: credential.username, submit }, gate.decision, {
+      origin,
+      incognito: gate.incognito,
     });
     if (!decision.allowed) {
+      if (!decision.cancelled) deniedKeys.add(denyKey);
       return errorResult(t(decision.timedOut ? 'agent.error.confirmTimeout' : 'agent.error.toolDenied'));
     }
     try {
       const result = await pageExec(page, fillSavedLoginScript, {
         username: credential.username,
         password: credential.password,
-        submit: args?.submit === true,
+        submit,
       });
       if (result?.error) return errorResult(result.error);
       return json({ ...result, username: credential.username, origin: credential.origin });
@@ -1534,15 +1786,7 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
     streaming = false;
     runId++;
     network.stop();
-    if (pendingConfirm) {
-      const pending = pendingConfirm;
-      pendingConfirm = null;
-      if (confirmTimer) {
-        clearTimeout(confirmTimer);
-        confirmTimer = undefined;
-      }
-      pending.resolve({ allowed: false, cancelled: true });
-    }
+    cancelAllConfirms();
     const last = [...messages].reverse().find(message => message.role === 'assistant' && message.toolCalls?.some(call => call.status === 'running'));
     for (const call of last?.toolCalls ?? []) {
       if (call.status === 'running') call.status = 'cancelled';
@@ -1647,29 +1891,69 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
         touchConversation();
         emit();
         if (!toolCalls.length) break;
-        for (const call of toolCalls) {
+        // 先为本轮所有需要确认的工具按调用顺序入队（fill_saved_login 在选定凭据后自行确认；
+        // onConfirm 注入模式保持逐个惰性询问），确认条据此展示队列长度并逐个推进。
+        const planned = toolCalls.map(call => {
+          const args = call.arguments ?? {};
+          const gate = resolveActionGate(call.name, args);
+          const denyKey = deniedKeyFor(call.name, args);
+          let pending = null;
+          if (typeof onConfirm !== 'function' && gate.decision.action === 'confirm' &&
+            call.name !== 'fill_saved_login' && !deniedKeys.has(denyKey)) {
+            const payload = buildActionConfirm(call.name, args, gate.decision, { origin: gate.origin });
+            pending = requestConfirm(payload, { incognito: gate.incognito });
+          }
+          return { call, gate, denyKey, pending };
+        });
+        for (const plan of planned) {
+          const { call, gate, denyKey } = plan;
           if (cancelled || id !== runId) {
             call.status = 'cancelled';
             break;
           }
           let output;
           let denied = false;
-          if (CONFIRM_TOOLS.has(call.name)) {
-            const decision = await requestConfirm(call.name, call.arguments);
-            if (cancelled || id !== runId) {
-              call.status = 'cancelled';
-              break;
-            }
-            if (!decision.allowed) {
+          const args = call.arguments ?? {};
+          const action = gate.decision.action;
+          if (action === 'deny') {
+            denied = true;
+            output = errorResult(denyMessage(call.name, gate.decision));
+          } else if (action === 'confirm') {
+            if (call.name === 'fill_saved_login') {
+              // fill_saved_login 在选定凭据后再确认（见 fillSavedLogin），外层不重复弹窗。
+              if (deniedKeys.has(denyKey)) {
+                denied = true;
+                output = errorResult(t('agent.error.deniedBefore'));
+              } else {
+                await followPage();
+                output = await runTool(call.name, args);
+              }
+            } else if (deniedKeys.has(denyKey)) {
+              // 本次运行内用户已拒绝/超时过的同一工具同一参数：不重复弹窗、不重试（移除本轮已排队的重复确认）。
+              cancelPendingConfirm(plan.pending);
               denied = true;
-              output = errorResult(t(decision.timedOut ? 'agent.error.confirmTimeout' : 'agent.error.toolDenied'));
+              output = errorResult(t('agent.error.deniedBefore'));
             } else {
-              await followPage();
-              output = await runTool(call.name, call.arguments);
+              const decision = plan.pending
+                ? await plan.pending
+                : await confirmAction(call.name, args, gate.decision);
+              if (cancelled || id !== runId) {
+                call.status = 'cancelled';
+                break;
+              }
+              if (!decision.allowed) {
+                denied = true;
+                if (!decision.cancelled) deniedKeys.add(denyKey);
+                output = errorResult(t(decision.timedOut ? 'agent.error.confirmTimeout' : 'agent.error.toolDenied'));
+              } else {
+                await followPage();
+                output = await runTool(call.name, args);
+              }
             }
           } else {
+            // allow / redact：工具动作不做脱敏语义，直接执行。
             await followPage();
-            output = await runTool(call.name, call.arguments);
+            output = await runTool(call.name, args);
           }
           if (cancelled || id !== runId) {
             call.status = 'cancelled';
@@ -1709,6 +1993,7 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
       stopDelta();
       if (activeController === controller) activeController = null;
       if (id === runId) {
+        cancelAllConfirms();
         network.stop();
         running = false;
         streaming = false;
@@ -1742,6 +2027,7 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
       error = '';
       running = true;
       cancelled = false;
+      deniedKeys = new Set();
       const id = ++runId;
       emit();
       void runLoop(service, model, id);
@@ -1755,6 +2041,8 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, onC
       return {};
     },
     confirmTool,
+    getPolicyState,
+    setPolicyMode,
     reset() {
       if (!ready) return { error: t('agent.error.notReady') };
       stopRun();

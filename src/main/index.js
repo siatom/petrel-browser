@@ -2176,7 +2176,13 @@ function agentPage() {
 function agentPageInfo() {
   const page = agentPage();
   if (!page) return null;
-  return { url: httpUrl(page.getURL()), title: page.getTitle(), loading: page.isLoading() };
+  const tab = [...tabs.values()].find(item => item.view?.webContents === page);
+  return {
+    url: httpUrl(page.getURL()),
+    title: page.getTitle(),
+    loading: page.isLoading(),
+    incognito: Boolean(tab?.incognito),
+  };
 }
 
 function saveAgentWidth() {
@@ -3673,6 +3679,8 @@ app.whenReady().then(() => {
     browser: agentBrowser,
     selectionFile: path.join(app.getPath('userData'), 'agent-model.json'),
     settingsFile: path.join(app.getPath('userData'), 'agent-settings.json'),
+    policyFile: path.join(app.getPath('userData'), 'agent-policy.json'),
+    runtimeMode: 'standard',
     dataDir: path.join(app.getPath('userData'), 'agent'),
     onChange: state => send('agent:state', state),
     onDelta: delta => send('agent:delta', delta),

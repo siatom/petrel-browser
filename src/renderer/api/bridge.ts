@@ -194,14 +194,43 @@ export interface AgentSkill {
   updatedAt: number;
 }
 
+export interface AgentConfirmCategory {
+  id: string;
+  labelKey?: string;
+  count: number;
+}
+
 export interface AgentConfirmRequest {
   id: string;
+  kind?: 'action' | 'egress';
   title: string;
   name: string;
   message: string;
   detail: string;
   allowLabel: string;
   denyLabel: string;
+  risk?: 'R0' | 'R1' | 'R2' | 'R3' | null;
+  egressLevel?: 'L0' | 'L1' | 'L2' | 'L3' | null;
+  tool?: string | null;
+  templateKey?: string | null;
+  origin?: string;
+  argsSummary?: string;
+  alwaysConfirm?: boolean;
+  persistable?: boolean;
+  scopes?: string[];
+  allowRaw?: boolean;
+  categories?: AgentConfirmCategory[];
+  queueLength?: number;
+  createdAt?: number;
+  expiresAt?: number | null;
+}
+
+export type AgentPolicyMode = 'strict' | 'standard';
+export type AgentRuntimeMode = 'readonly' | 'standard' | 'agent';
+
+export interface AgentPolicyState {
+  mode: AgentPolicyMode;
+  runtimeMode: AgentRuntimeMode;
 }
 
 export interface AgentDelta {
@@ -214,6 +243,8 @@ export interface AgentState {
   streaming: boolean;
   error: string;
   storageWarning: string;
+  policyWarning?: string;
+  policy?: AgentPolicyState;
   confirm: AgentConfirmRequest | null;
   selection: { providerId: string; model: string } | null;
   models: AgentModelOption[];
