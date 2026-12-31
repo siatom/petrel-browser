@@ -7,6 +7,7 @@
 // action 与返回结构：
 //   policy-state            -> { policy, settings }
 //   set-policy-mode         -> 透传 agent.setPolicyMode（{ state } / { error }，保持既有行为）
+//   set-runtime-mode        -> 透传 agent.setRuntimeMode（A8 运行模式 readonly/standard/agent，{ runtimeMode, state } / { error }）
 //   policy-set-switches     -> { settings, policy }
 //   policy-set-budgets      -> { settings, policy }
 //   policy-set-performance  -> { settings, policy }
@@ -15,7 +16,7 @@
 //   policy-reset            -> { settings, policy }
 // 任何非法入参或写盘失败统一返回 { error: t('agent.error.*') }，不抛未捕获异常；审计日志不受策略写操作影响。
 
-const { L2_CATEGORIES, POLICY_MODE_LIST } = require('../shared/agent-policy');
+const { L2_CATEGORIES, POLICY_MODE_LIST, RUNTIME_MODE_LIST } = require('../shared/agent-policy');
 const { TOKEN_BUDGET, TOKEN_BUDGET_BOUNDS } = require('../shared/agent-budget');
 const { normalizeOrigin } = require('./agent-policy');
 const {
@@ -32,6 +33,7 @@ const { t } = require('./i18n');
 const POLICY_ACTIONS = Object.freeze([
   'policy-state',
   'set-policy-mode',
+  'set-runtime-mode',
   'policy-set-switches',
   'policy-set-budgets',
   'policy-set-performance',
@@ -188,6 +190,7 @@ function handleAgentPolicyAction(agent, action, value, options) {
       contract: {
         categories: L2_CATEGORIES.slice(),
         modes: POLICY_MODE_LIST.slice(),
+        runtimeModes: RUNTIME_MODE_LIST.slice(),
         tokenBounds: TOKEN_BUDGET_BOUNDS.maxTaskInputTokens,
         defaultTaskMaxInputTokens: TOKEN_BUDGET.task.defaultMaxInputTokens,
         degradeBounds: DEGRADE_BOUNDS,
@@ -199,6 +202,22 @@ function handleAgentPolicyAction(agent, action, value, options) {
     if (!agent || typeof agent.setPolicyMode !== 'function') return invalidAction();
     const mode = isPlainObject(value) ? value.mode : value;
     return agent.setPolicyMode(mode);
+  }
+  if (action === 'set-runtime-mode') {
+    // A8 运行模式：只接受 readonly / standard / agent（大小写与空白归一），非法值明确报错且不改动任何状态。
+    // 运行模式持久化在 agent-settings.json（由 agent.setRuntimeMode 负责），不改写策略文件。
+    const raw = isPlainObject(value) ? value.mode : value;
+    const mode = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    if (!RUNTIME_MODE_LIST.includes(mode)) return { error: t('agent.error.invalidRuntimeMode', { modes: RUNTIME_MODE_LIST.join(' / ') }) };
+    if (!agent || typeof agent.setRuntimeMode !== 'function') return invalidAction();
+    try {
+      const result = agent.setRuntimeMode(mode);
+      if (result && typeof result === 'object') return result;
+      return { runtimeMode: mode };
+    } catch {
+      // 持久化失败等异常统一回退为保存失败，避免把未捕获异常抛给 IPC 调用方。
+      return { error: t('agent.error.saveSettingsFailed') };
+    }
   }
 
   const current = readSettings(policyFile);
