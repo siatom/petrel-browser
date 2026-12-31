@@ -481,6 +481,8 @@ async function chatAI(settings, request, signal, onDelta) {
   let system = typeof request?.system === 'string' ? request.system : '';
   let messages = Array.isArray(request?.messages) ? request.messages : [];
   let tools = Array.isArray(request?.tools) ? request.tools : [];
+  // C3：调用方可选传入稳定前缀标记（仅 Anthropic 使用，不进入 beforeSend 视图与任何请求体）。
+  const systemCachePrefix = typeof request?.systemCachePrefix === 'string' ? request.systemCachePrefix : '';
   if (typeof request?.beforeSend === 'function') {
     const hook = await runBeforeSend(request.beforeSend, { system, messages, tools }, signal);
     if (hook.error !== undefined) return { error: hook.error };
@@ -538,7 +540,19 @@ async function chatAI(settings, request, signal, onDelta) {
     body = { model, max_tokens: 4096, messages: list };
     // C3 Prompt 缓存：Anthropic 显式缓存标记（最多 4 个断点）——system 作为文本块数组，
     // 工具列表最后一个工具打标，二者共同覆盖稳定前缀（工具 schema → system）。
-    if (system) body.system = [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }];
+    // 若调用方给出 systemCachePrefix 且 system 以它开头并还有动态尾部，
+    // 只在稳定前缀块上打断点，动态尾部单独成块不标记，避免每轮动态内容使前缀缓存失效。
+    if (system) {
+      const prefix = systemCachePrefix && system.startsWith(systemCachePrefix) && systemCachePrefix.length < system.length
+        ? systemCachePrefix
+        : '';
+      body.system = prefix
+        ? [
+          { type: 'text', text: prefix, cache_control: { type: 'ephemeral' } },
+          { type: 'text', text: system.slice(prefix.length) },
+        ]
+        : [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }];
+    }
     if (streaming) body.stream = true;
     if (tools.length) {
       const anthropicTools = tools.map(tool => ({ name: tool.name, description: tool.description, input_schema: tool.parameters }));
