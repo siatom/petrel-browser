@@ -1,11 +1,30 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { act, state } from '../store/browser';
-import { bridge, type AgentState, type AgentToolCall, type AgentConversation, type AgentSkill, type AgentUsage, type AgentMessage } from '../api/bridge';
+import {
+  bridge,
+  onAgentEntry,
+  type AgentEntryPayload,
+  type AgentRuntimeMode,
+  type AgentState,
+  type AgentToolCall,
+  type AgentConversation,
+  type AgentSkill,
+  type AgentUsage,
+  type AgentMessage,
+} from '../api/bridge';
 import { shortcutLabel } from '../utils/platform';
 import { renderMarkdown } from '../utils/markdown';
+import {
+  composeEntryPrompt,
+  composeOutgoingText,
+  isEntryAction,
+  normalizeSelection,
+  selectionPreview,
+} from '../agent/agentEntry';
+import { RUNTIME_MODES, degradeReasonList, isDegradeActive, normalizeRuntimeMode } from '../agent/runtimeMode';
 import ConfirmDialog from './ConfirmDialog.vue';
-import { t } from '../i18n';
+import { language, t } from '../i18n';
 
 const props = defineProps<{ width: number; position: 'left' | 'right' }>();
 
@@ -45,11 +64,35 @@ const skillError = ref('');
 type PendingDelete = { kind: 'chat'; conv: AgentConversation } | { kind: 'skill'; skill: AgentSkill };
 const pendingDelete = ref<PendingDelete | null>(null);
 const deleting = ref(false);
+// A8 运行模式切换状态（失败沿用 localError 展示）。
+const runtimeModes = RUNTIME_MODES;
+const modeBusy = ref(false);
+// 上下文 chips：当前页与选区默认固定；未固定时不随消息发送。
+const pagePinned = ref(true);
+const selectionPinned = ref(true);
+const selectionChip = ref<{ text: string; preview: string } | null>(null);
+// C4 预算超限横幅：continue 成功后收起；stop 仅本地收起（按当时的 used 标记），不回传主进程。
+const budgetBusy = ref(false);
+const budgetDismissedFor = ref<number | null>(null);
 let unsubscribe: (() => void) | undefined;
 let unsubscribeDelta: (() => void) | undefined;
+let unsubscribeEntry: (() => void) | undefined;
 let stopResize: (() => void) | undefined;
 
 const errorText = computed(() => localError.value || session.value.error || session.value.storageWarning);
+
+const runtimeMode = computed<AgentRuntimeMode>(() => normalizeRuntimeMode(session.value.policy?.runtimeMode));
+
+const degradeActive = computed(() => isDegradeActive(session.value.degrade));
+const degradeTip = computed(() => {
+  const badge = t('agent.degrade.badge');
+  const reasons = degradeReasonList(session.value.degrade).map(reason => {
+    const key = 'agent.degrade.reason.' + reason;
+    const text = t(key);
+    return text === key ? t('agent.degrade.reason.unknown') : text;
+  });
+  return reasons.length ? badge + ': ' + reasons.join(t('common.listSeparator')) : badge;
+});
 
 const deleteDialog = computed(() => {
   const pending = pendingDelete.value;
@@ -97,6 +140,79 @@ const pageHost = computed(() => {
   } catch {
     return '';
   }
+});
+
+const pageChipLabel = computed(() => {
+  const page = session.value.page;
+  if (!page) return '';
+  const title = (page.title || '').trim();
+  return selectionPreview(title || pageHost.value || page.url || '', 40);
+});
+
+function formatNumber(value: number): string {
+  const count = Math.max(0, Math.round(Number(value) || 0));
+  try {
+    return new Intl.NumberFormat(language.value === 'en-US' ? 'en-US' : 'zh-CN').format(count);
+  } catch {
+    return String(count);
+  }
+}
+
+// C4 成本与预算展示：缺失字段不显示对应项；未产生任何用量时整条信息栏隐藏。
+const inputTokens = computed(() => Math.max(0, Number(session.value.usage?.inputTokens) || 0));
+const cachedTokensValue = computed<number | null>(() => {
+  const usage = session.value.usage;
+  if (!usage) return null;
+  if (typeof usage.cachedInputTokens === 'number' && Number.isFinite(usage.cachedInputTokens)) {
+    return Math.max(0, usage.cachedInputTokens);
+  }
+  if (typeof usage.cachedTokens === 'number' && Number.isFinite(usage.cachedTokens)) {
+    return Math.max(0, usage.cachedTokens);
+  }
+  return null;
+});
+const cacheHitText = computed(() => {
+  const rate = session.value.usage?.cacheHitRate;
+  if (typeof rate !== 'number' || !Number.isFinite(rate)) return '';
+  return (Math.max(0, Math.min(1, rate)) * 100).toFixed(1) + '%';
+});
+const showCached = computed(() => inputTokens.value > 0 && cachedTokensValue.value !== null);
+const showCacheHit = computed(() => inputTokens.value > 0 && cacheHitText.value !== '');
+
+const taskBudget = computed(() => {
+  const task = session.value.budget?.task;
+  return task && typeof task === 'object' ? task : null;
+});
+const budgetRatio = computed(() => {
+  const task = taskBudget.value;
+  if (!task) return 0;
+  const max = Number(task.maxInputTokens) || 0;
+  const used = Number(task.used) || 0;
+  const ratio = typeof task.ratio === 'number' && Number.isFinite(task.ratio) ? task.ratio : max > 0 ? used / max : 0;
+  return Math.max(0, Math.min(1, ratio));
+});
+const budgetWidth = computed(() => (budgetRatio.value * 100).toFixed(1) + '%');
+const budgetAriaNow = computed(() => Math.round(budgetRatio.value * 100));
+const budgetProgressText = computed(() => {
+  const task = taskBudget.value;
+  if (!task) return '';
+  return t('agent.budget.progress', { used: formatNumber(task.used), max: formatNumber(task.maxInputTokens) });
+});
+const showMetrics = computed(() => {
+  if (inputTokens.value > 0 || (cachedTokensValue.value ?? 0) > 0) return true;
+  const task = taskBudget.value;
+  if (!task) return false;
+  const used = Number(task.used) || 0;
+  return used > 0 || task.status === 'warn' || task.status === 'exceeded';
+});
+const budgetBannerVisible = computed(() => {
+  const task = taskBudget.value;
+  if (!task || task.status !== 'exceeded') return false;
+  return budgetDismissedFor.value !== (Number(task.used) || 0);
+});
+
+watch(() => taskBudget.value?.status, status => {
+  if (status !== 'exceeded') budgetDismissedFor.value = null;
 });
 
 const suggestions = computed(() => [
@@ -201,16 +317,122 @@ async function call(action: string, value?: unknown): Promise<boolean> {
   return true;
 }
 
+async function setRuntimeMode(mode: AgentRuntimeMode): Promise<void> {
+  if (modeBusy.value || runtimeMode.value === mode) return;
+  modeBusy.value = true;
+  localError.value = '';
+  try {
+    const result = await bridge.manageAgent('set-runtime-mode', mode);
+    if (result.error) {
+      localError.value = result.error;
+      return;
+    }
+    if (result.state) session.value = result.state;
+    const next = normalizeRuntimeMode(result.runtimeMode ?? session.value.policy?.runtimeMode ?? mode);
+    // 以主进程返回的运行模式为准同步本地状态；不清空会话、不影响确认条。
+    if (session.value.policy?.runtimeMode !== next) {
+      session.value.policy = {
+        ...(session.value.policy ?? { mode: 'strict' as const }),
+        runtimeMode: next,
+      };
+    }
+  } catch {
+    localError.value = t('agent.error.failed');
+  } finally {
+    modeBusy.value = false;
+  }
+}
+
+async function continueTask(): Promise<void> {
+  const task = taskBudget.value;
+  if (!task || budgetBusy.value) return;
+  budgetBusy.value = true;
+  localError.value = '';
+  try {
+    const result = await bridge.manageAgent('task-continue', { extraTokens: Math.max(0, Number(task.maxInputTokens) || 0) });
+    if (result.error) {
+      localError.value = result.error;
+      return;
+    }
+    if (result.state) session.value = result.state;
+    budgetDismissedFor.value = Number(task.used) || 0;
+  } catch {
+    localError.value = t('agent.error.failed');
+  } finally {
+    budgetBusy.value = false;
+  }
+}
+
+function stopTask(): void {
+  const task = taskBudget.value;
+  // 仅本地收起横幅并标记已停止（按当前 used 记录），不回传主进程。
+  budgetDismissedFor.value = task ? Number(task.used) || 0 : 0;
+}
+
+function clearSelection(): void {
+  selectionChip.value = null;
+  selectionPinned.value = true;
+}
+
+async function handleEntry(payload: AgentEntryPayload): Promise<void> {
+  if (!payload || typeof payload !== 'object') return;
+  const action = isEntryAction(payload.action) ? payload.action : 'ask';
+  const text = normalizeSelection(payload.text);
+  if (!text) return;
+  // 新选区替换旧 chip 并恢复默认固定。
+  selectionChip.value = { text, preview: selectionPreview(text) };
+  selectionPinned.value = true;
+  if (action === 'ask') {
+    // 问海燕：保留 chip、聚焦输入框，不自动发送。
+    void nextTick(() => {
+      resizeInput();
+      inputRef.value?.focus();
+    });
+    return;
+  }
+  const prompt = composeEntryPrompt(action, text, t);
+  if (!prompt) return;
+  if (session.value.running) {
+    // 运行中无法自动发送：退化为草稿并清空选区 chip，避免下次发送重复附加。
+    if (!draft.value.trim()) draft.value = prompt;
+    clearSelection();
+    void nextTick(() => {
+      resizeInput();
+      inputRef.value?.focus();
+    });
+    return;
+  }
+  localError.value = '';
+  const result = await bridge.manageAgent('send', prompt);
+  clearSelection();
+  if (result.error) {
+    localError.value = result.error;
+    if (!draft.value.trim()) draft.value = prompt;
+    void nextTick(resizeInput);
+    return;
+  }
+  if (result.state) session.value = result.state;
+  scrollToBottom();
+}
+
 async function submit(): Promise<void> {
-  const text = draft.value.trim();
-  if (!text || session.value.running) return;
+  const raw = draft.value.trim();
+  if (!raw || session.value.running) return;
+  const text = composeOutgoingText({
+    text: raw,
+    selection: selectionChip.value?.text ?? '',
+    selectionPinned: selectionPinned.value,
+    page: session.value.page,
+    pagePinned: pagePinned.value,
+  }, t);
+  if (!text) return;
   localError.value = '';
   draft.value = '';
   void nextTick(resizeInput);
   const result = await bridge.manageAgent('send', text);
   if (result.error) {
     localError.value = result.error;
-    if (!draft.value) draft.value = text;
+    if (!draft.value) draft.value = raw;
     return;
   }
   if (result.state) session.value = result.state;
@@ -248,6 +470,7 @@ async function newChat(): Promise<void> {
   renamingId.value = '';
   pendingDelete.value = null;
   skillForm.value = null;
+  clearSelection();
   await call('reset');
   void nextTick(() => {
     resizeInput();
@@ -542,8 +765,17 @@ onMounted(() => {
     target.content += delta;
     if (!session.value.streaming) session.value.streaming = true;
   });
+  unsubscribeEntry = onAgentEntry(payload => {
+    void handleEntry(payload);
+  });
   void bridge.manageAgent('state').then(result => {
     if (result.state) session.value = result.state;
+  });
+  // 初始化降级状态（state 推送已包含 degrade，这里兜底拉取一次；动作不存在时静默忽略）。
+  void bridge.manageAgent('degrade-state').then(result => {
+    if (result.degrade) session.value.degrade = result.degrade;
+  }).catch(() => {
+    // 降级状态读取失败不影响侧栏其它功能。
   });
   void nextTick(() => inputRef.value?.focus());
 });
@@ -551,6 +783,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   unsubscribe?.();
   unsubscribeDelta?.();
+  unsubscribeEntry?.();
   stopResize?.();
 });
 </script>
@@ -601,6 +834,31 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </header>
+    <div class="agent-modebar">
+      <div class="agent-mode-switch" role="group" :aria-label="t('agent.mode.switch')">
+        <button
+          v-for="mode in runtimeModes"
+          :key="mode"
+          type="button"
+          class="agent-mode-btn"
+          :class="{ 'is-active': runtimeMode === mode }"
+          :data-mode="mode"
+          :title="t('agent.policy.mode.' + mode)"
+          :aria-label="t('agent.policy.mode.' + mode)"
+          :aria-pressed="runtimeMode === mode"
+          :disabled="modeBusy"
+          @click="setRuntimeMode(mode)"
+        >
+          <svg v-if="mode === 'readonly'" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>
+          <svg v-else-if="mode === 'standard'" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>
+          <svg v-else class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></svg>
+        </button>
+      </div>
+      <span v-if="degradeActive" class="agent-degrade" role="status" :title="degradeTip" :aria-label="degradeTip">
+        <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+        <span class="agent-degrade-text">{{ t('agent.degrade.badge') }}</span>
+      </span>
+    </div>
     <div v-if="session.page" class="agent-context" :title="session.page.url">
       <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
       <span class="agent-context-title">{{ session.page.title || session.page.url }}</span>
@@ -609,6 +867,68 @@ onBeforeUnmount(() => {
     <div v-else class="agent-context agent-context-empty">
       <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
       <span>{{ t('agent.contextNone') }}</span>
+    </div>
+    <div v-if="showMetrics" class="agent-metrics">
+      <div class="agent-metrics-row">
+        <span class="agent-metric" :title="t('agent.cost.input')">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>
+          <span class="agent-metric-label">{{ t('agent.cost.input') }}</span>
+          <span class="agent-metric-value">{{ formatNumber(inputTokens) }}</span>
+        </span>
+        <span v-if="showCached" class="agent-metric" :title="t('agent.cost.cached')">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
+          <span class="agent-metric-label">{{ t('agent.cost.cached') }}</span>
+          <span class="agent-metric-value">{{ formatNumber(cachedTokensValue ?? 0) }}</span>
+        </span>
+        <span v-if="showCacheHit" class="agent-metric" :title="t('agent.cost.cacheHit')">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="19" x2="5" y1="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></svg>
+          <span class="agent-metric-label">{{ t('agent.cost.cacheHit') }}</span>
+          <span class="agent-metric-value">{{ cacheHitText }}</span>
+        </span>
+      </div>
+      <div v-if="taskBudget" class="agent-budget" :data-status="taskBudget.status">
+        <div class="agent-budget-head">
+          <span class="agent-budget-title">{{ t('agent.budget.title') }}</span>
+          <span class="agent-budget-count">{{ budgetProgressText }}</span>
+        </div>
+        <div
+          class="agent-budget-bar"
+          role="progressbar"
+          :aria-label="t('agent.budget.title')"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          :aria-valuenow="budgetAriaNow"
+          :title="budgetProgressText"
+        >
+          <span class="agent-budget-fill" :style="{ width: budgetWidth }"></span>
+        </div>
+      </div>
+      <div v-if="budgetBannerVisible" class="agent-budget-banner" role="alert">
+        <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>
+        <span class="agent-budget-banner-text">{{ t('agent.budget.exceeded') }}</span>
+        <div class="agent-budget-banner-actions">
+          <button
+            type="button"
+            class="agent-budget-btn is-continue"
+            :disabled="budgetBusy"
+            :title="t('agent.budget.continue')"
+            :aria-label="t('agent.budget.continue')"
+            @click="continueTask"
+          >
+            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+          </button>
+          <button
+            type="button"
+            class="agent-budget-btn is-stop"
+            :disabled="budgetBusy"
+            :title="t('agent.budget.stop')"
+            :aria-label="t('agent.budget.stop')"
+            @click="stopTask"
+          >
+            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="5" y="5" rx="2"/></svg>
+          </button>
+        </div>
+      </div>
     </div>
     <div ref="listRef" class="agent-messages" @scroll="onScroll">
       <div v-if="!session.messages.length" class="agent-empty">
@@ -703,6 +1023,41 @@ onBeforeUnmount(() => {
         </template>
         <button v-else type="button" class="agent-confirm-btn is-allow" :title="t('agent.confirm.allowOnce')" :aria-label="t('agent.confirm.allowOnce')" @click="answerConfirm('allow')">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+        </button>
+      </div>
+    </div>
+    <div v-if="session.page || selectionChip" class="agent-chips">
+      <div v-if="session.page" class="agent-chip" :data-pinned="pagePinned">
+        <button
+          type="button"
+          class="agent-chip-main"
+          :title="pagePinned ? t('agent.chip.pinned') : t('agent.chip.unpinned')"
+          :aria-label="pagePinned ? t('agent.chip.pinned') : t('agent.chip.unpinned')"
+          :aria-pressed="pagePinned"
+          @click="pagePinned = !pagePinned"
+        >
+          <svg v-if="pagePinned" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+          <svg v-else class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5"/><path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89"/><path d="m2 2 20 20"/><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11"/></svg>
+          <span class="agent-chip-kind">{{ t('agent.chip.page') }}</span>
+          <span class="agent-chip-text">{{ pageChipLabel }}</span>
+        </button>
+      </div>
+      <div v-if="selectionChip" class="agent-chip" :data-pinned="selectionPinned">
+        <button
+          type="button"
+          class="agent-chip-main"
+          :title="selectionPinned ? t('agent.chip.pinned') : t('agent.chip.unpinned')"
+          :aria-label="selectionPinned ? t('agent.chip.pinned') : t('agent.chip.unpinned')"
+          :aria-pressed="selectionPinned"
+          @click="selectionPinned = !selectionPinned"
+        >
+          <svg v-if="selectionPinned" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+          <svg v-else class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5"/><path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89"/><path d="m2 2 20 20"/><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11"/></svg>
+          <span class="agent-chip-kind">{{ t('agent.chip.selection') }}</span>
+          <span class="agent-chip-text">{{ selectionChip.preview }}</span>
+        </button>
+        <button type="button" class="agent-chip-remove" :title="t('agent.chip.remove')" :aria-label="t('agent.chip.remove')" @click="clearSelection">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>
       </div>
     </div>
@@ -870,6 +1225,56 @@ onBeforeUnmount(() => {
 .agent-context-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .agent-context-host { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-context-empty { color: var(--muted); }
+.agent-modebar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; padding: 6px 10px 6px 12px; border-bottom: 1px solid var(--line); background: var(--canvas); }
+.agent-mode-switch { display: inline-flex; align-items: center; gap: 2px; flex: none; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.agent-mode-btn { display: grid; place-items: center; width: 26px; height: 22px; padding: 0; border-radius: 6px; color: var(--muted); transition: background .15s ease, color .15s ease; }
+.agent-mode-btn .lucide-icon { width: 14px; height: 14px; stroke-width: 1.8; }
+.agent-mode-btn:not(:disabled):hover { background: var(--hover); color: var(--text); }
+.agent-mode-btn:disabled { cursor: default; opacity: .55; }
+.agent-mode-btn.is-active { background: var(--subtle); color: var(--green); }
+.agent-mode-btn.is-active:disabled { opacity: 1; }
+.agent-degrade { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; padding: 2px 7px; border: 1px solid light-dark(#e0b252, #7a5a1f); border-radius: 999px; background: light-dark(#fdf3e1, #3a3020); color: light-dark(#b7791f, #e0b252); font-size: calc(10px * var(--ui-font-scale, 1)); line-height: 1.5; cursor: default; }
+.agent-degrade .lucide-icon { flex: none; width: 12px; height: 12px; }
+.agent-degrade-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-metrics { display: flex; flex-direction: column; gap: 6px; flex: none; padding: 7px 14px; border-bottom: 1px solid var(--line); background: var(--surface); color: var(--muted); font-size: calc(10px * var(--ui-font-scale, 1)); line-height: 1.5; font-variant-numeric: tabular-nums; }
+.agent-metrics-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+.agent-metric { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.agent-metric .lucide-icon { flex: none; width: 12px; height: 12px; }
+.agent-metric-label { color: var(--muted); }
+.agent-metric-value { color: var(--text); }
+.agent-budget { display: flex; flex-direction: column; gap: 4px; }
+.agent-budget-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.agent-budget-title { flex: none; color: var(--muted); }
+.agent-budget-count { min-width: 0; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-budget-bar { position: relative; height: 4px; border-radius: 999px; background: var(--field); overflow: hidden; }
+.agent-budget-fill { display: block; height: 100%; border-radius: 999px; background: var(--green); transition: width .2s ease; }
+.agent-budget[data-status="warn"] .agent-budget-fill { background: light-dark(#b7791f, #e0b252); }
+.agent-budget[data-status="warn"] .agent-budget-count { color: light-dark(#b7791f, #e0b252); }
+.agent-budget[data-status="exceeded"] .agent-budget-fill { background: var(--danger); }
+.agent-budget[data-status="exceeded"] .agent-budget-count { color: var(--danger); }
+.agent-budget-banner { display: flex; align-items: flex-start; gap: 6px; padding: 7px 8px; border: 1px solid var(--danger); border-radius: 8px; background: var(--danger-bg); color: var(--danger); }
+.agent-budget-banner > .lucide-icon { flex: none; width: 14px; height: 14px; margin-top: 1px; }
+.agent-budget-banner-text { flex: 1; min-width: 0; font-size: calc(11px * var(--ui-font-scale, 1)); line-height: 1.5; overflow-wrap: anywhere; }
+.agent-budget-banner-actions { display: flex; flex: none; gap: 4px; }
+.agent-budget-btn { display: grid; place-items: center; width: 26px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--muted); }
+.agent-budget-btn .lucide-icon { width: 13px; height: 13px; }
+.agent-budget-btn:not(:disabled):hover { background: var(--hover); color: var(--text); }
+.agent-budget-btn:disabled { opacity: .55; cursor: default; }
+.agent-budget-btn.is-continue:not(:disabled):hover { border-color: var(--green); color: var(--green); }
+.agent-budget-btn.is-stop:not(:disabled):hover { border-color: var(--danger); color: var(--danger); }
+.agent-chips { display: flex; flex-wrap: wrap; gap: 6px; flex: none; padding: 8px 12px 2px; border-top: 1px solid var(--line); background: var(--canvas); }
+.agent-chip { display: inline-flex; align-items: center; max-width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); overflow: hidden; }
+.agent-chip[data-pinned="false"] { border-style: dashed; opacity: .72; }
+.agent-chip-main { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; padding: 3px 8px; color: inherit; font-size: calc(10px * var(--ui-font-scale, 1)); line-height: 1.5; text-align: left; }
+.agent-chip-main:hover { background: var(--hover); color: var(--text); }
+.agent-chip-main .lucide-icon { flex: none; width: 12px; height: 12px; }
+.agent-chip[data-pinned="true"] .agent-chip-main .lucide-icon { color: var(--green); }
+.agent-chip-kind { flex: none; color: var(--muted); }
+.agent-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.agent-chip-remove { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-left: 1px solid var(--line); color: var(--muted); }
+.agent-chip-remove:hover { background: var(--danger-bg); color: var(--danger); }
+.agent-chip-remove .lucide-icon { width: 12px; height: 12px; }
+.agent-chips + .agent-composer { border-top: 0; }
 .agent-messages { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 14px 14px 10px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .agent-empty { margin: auto 0; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 20px 6px; text-align: center; }
 .agent-empty-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--subtle); color: var(--green); }
@@ -1030,6 +1435,6 @@ onBeforeUnmount(() => {
 .agent-skill-sites { margin: 0; color: var(--muted); font-size: calc(10px * var(--ui-font-scale, 1)); line-height: 1.5; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) {
   .agent-dot, .agent-tool[data-status="running"] .agent-tool-state .lucide-icon, .agent-text.is-streaming::after { animation: none; }
-  .agent-tool-chevron, .agent-switch, .agent-switch-dot, .agent-ring-value { transition: none; }
+  .agent-tool-chevron, .agent-switch, .agent-switch-dot, .agent-ring-value, .agent-mode-btn, .agent-budget-fill { transition: none; }
 }
 </style>
