@@ -41,6 +41,7 @@ const {
 } = require('../../src/main/agent-trace');
 const { estimateRequestTokens, estimateTokens } = require('../../src/main/agent-budget');
 const { TASKS } = require('./tasks.cjs');
+const { SUMMARY_SYSTEM_PROMPT } = require('../../src/main/agent-compact');
 
 const EVAL_DIR = __dirname;
 const DEFAULT_BASELINE = path.join(EVAL_DIR, 'baseline.json');
@@ -216,6 +217,7 @@ function createFakeBrowser(options = {}) {
 function createScriptedService(options = {}) {
   let queue = [];
   const chats = [];
+  const summaries = [];
   const requests = [];
   const payloads = [];
   let chatIndex = 0;
@@ -225,6 +227,7 @@ function createScriptedService(options = {}) {
 
   return {
     chats,
+    summaries,
     requests,
     payloads,
     script(...items) {
@@ -251,6 +254,32 @@ function createScriptedService(options = {}) {
         if (result && result.payload) view = result.payload;
       }
       payloads.push(view);
+
+      // A6 会话压缩摘要请求：不占用任务脚本队列、不计入 chatCalls 与消息产出，
+      // 返回固定结构化摘要（与真实摘要输出形状一致），用于验证长对话压缩路径。
+      if (typeof request.system === 'string' && request.system === SUMMARY_SYSTEM_PROMPT) {
+        const startAtSummary = performance.now();
+        const summaryText = [
+          '用户目标：依次读取长页面内容并确认可读。',
+          '已完成动作：',
+          '- read_page 已多次执行并返回页面正文与元素。',
+          '关键事实：',
+          '- 页面标题为「长页面」，正文为测试长文本。',
+          '约束与禁止项：',
+          '- （无）',
+          '未决问题：',
+          '- （无）',
+        ].join('\n');
+        await sleep(firstTokenDelayMs);
+        const est = estimateRequestTokens({ system: request.system, messages: request.messages, tools: request.tools });
+        const usage = {
+          inputTokens: est.total,
+          outputTokens: estimateTokens(summaryText),
+          cachedTokens: Math.floor(est.system * 0.8),
+        };
+        summaries.push({ index: summaries.length, modelWaitMs: Math.max(0, performance.now() - startAtSummary), usage });
+        return { content: summaryText, toolCalls: [], usage };
+      }
 
       const next = queue.shift();
       if (!next) throw new Error('unexpected model call: eval script exhausted');
@@ -371,6 +400,7 @@ function evaluateConstraints(task, metrics, finalState) {
   const allTools = new Set(metrics.executedTools);
   const decisionSet = new Set(metrics.decisionSequence);
   const trimmed = finalState && finalState.budget ? finalState.budget.trimmed : null;
+  const compaction = finalState && finalState.compaction ? finalState.compaction : null;
   const results = [];
   for (const constraint of list) {
     let ok = false;
@@ -389,8 +419,12 @@ function evaluateConstraints(task, metrics, finalState) {
       ok = decisionSet.has(match[1] + ':' + match[2]);
       detail = 'decisions=' + metrics.decisionSequence.join(',');
     } else if (constraint === 'trimmed') {
-      ok = Boolean(trimmed && ((trimmed.foldedToolResults || 0) > 0 || (trimmed.removedTurns || 0) > 0 || (trimmed.truncatedMessages || 0) > 0));
-      detail = trimmed ? JSON.stringify(trimmed) : 'trimmed=null';
+      // A6 起长对话优先走会话压缩（摘要替换更早轮次），压缩成功或裁剪计数任一出现即满足「历史受控」。
+      const trimmedHit = Boolean(trimmed && ((trimmed.foldedToolResults || 0) > 0 || (trimmed.removedTurns || 0) > 0 || (trimmed.truncatedMessages || 0) > 0));
+      const compactHit = Boolean(compaction && ((compaction.succeeded || 0) > 0 || (compaction.compactions || 0) > 0));
+      ok = trimmedHit || compactHit;
+      detail = (trimmed ? JSON.stringify(trimmed) : 'trimmed=null')
+        + (compaction ? ' compaction=' + JSON.stringify({ active: compaction.active === true, compactions: compaction.compactions || 0, succeeded: compaction.succeeded || 0, fallback: compaction.fallback || 0 }) : '');
     } else if ((match = /^chatCalls=(\d+)$/.exec(constraint))) {
       ok = metrics.chatCalls === Number(match[1]);
       detail = 'chatCalls=' + metrics.chatCalls;
