@@ -4,6 +4,7 @@ import type { ToolsMenuState } from '../api/bridge';
 import iconsAtlas from '../../../assets/menu/icons.png';
 import bookmarkIconsAtlas from '../../../assets/menu/bookmarks.png';
 import { isMac, shortcutLabel } from '../utils/platform';
+import { setLanguage, t } from '../i18n';
 
 interface MenuEntry {
   id: string;
@@ -15,17 +16,17 @@ interface MenuEntry {
 const iconNames = 'key-round bookmark download history panel-top pin house external-link link image play pause volume-x volume-2 repeat undo-2 redo-2 scissors copy clipboard text-cursor-input search arrow-left arrow-right rotate-cw folder ghost maximize code expand code-xml x copy-x panel-right-close settings-2 sparkles languages send'.split(' ');
 const bookmarkIconNames = 'bookmark-plus folder-plus library pencil folder-input trash-2 toggle-left toggle-right file-pen-line'.split(' ');
 
-const entries: MenuEntry[] = [
-  { id: 'passwords', label: '密码', icon: 'key-round', shortcut: 'Ctrl+Shift+P' },
-  { id: 'bookmarks', label: '书签', icon: 'bookmark', shortcut: 'Ctrl+Shift+O' },
-  { id: 'downloads', label: '下载', icon: 'download', shortcut: 'Ctrl+J' },
-  { id: 'history', label: '历史记录', icon: 'history', shortcut: isMac ? 'Ctrl+Y' : 'Ctrl+H' },
-  { id: 'clear-browsing-data', label: '删除浏览数据…', icon: 'trash-2', shortcut: 'Ctrl+Shift+Delete' },
-  { id: 'ai', label: 'AI', icon: 'sparkles', shortcut: 'Ctrl+Shift+A' },
-  { id: 'translation', label: '翻译', icon: 'languages', shortcut: 'Ctrl+Shift+Y' },
-  { id: 'engines', label: '搜索与AI引擎', icon: 'send', shortcut: 'Ctrl+Shift+E' },
-  { id: 'settings', label: '设置', icon: 'settings-2', shortcut: 'Ctrl+,' },
-];
+const entries = computed<MenuEntry[]>(() => [
+  { id: 'passwords', label: t('toolsmenu.passwords'), icon: 'key-round', shortcut: 'Ctrl+Shift+P' },
+  { id: 'bookmarks', label: t('toolsmenu.bookmarks'), icon: 'bookmark', shortcut: 'Ctrl+Shift+O' },
+  { id: 'downloads', label: t('toolsmenu.downloads'), icon: 'download', shortcut: 'Ctrl+J' },
+  { id: 'history', label: t('toolsmenu.history'), icon: 'history', shortcut: isMac ? 'Ctrl+Y' : 'Ctrl+H' },
+  { id: 'clear-browsing-data', label: t('toolsmenu.clearData'), icon: 'trash-2', shortcut: 'Ctrl+Shift+Delete' },
+  { id: 'ai', label: t('toolsmenu.ai'), icon: 'sparkles', shortcut: 'Ctrl+Shift+A' },
+  { id: 'translation', label: t('toolsmenu.translation'), icon: 'languages', shortcut: 'Ctrl+Shift+Y' },
+  { id: 'engines', label: t('toolsmenu.engines'), icon: 'send', shortcut: 'Ctrl+Shift+E' },
+  { id: 'settings', label: t('toolsmenu.settings'), icon: 'settings-2', shortcut: 'Ctrl+,' },
+]);
 
 const state = reactive<ToolsMenuState>({
   zoomFactor: 1,
@@ -41,7 +42,7 @@ const state = reactive<ToolsMenuState>({
 const menuRef = ref<HTMLElement>();
 
 const percent = computed(() => Math.round(state.zoomFactor * 100) + '%');
-const fullscreenLabel = computed(() => state.fullScreen ? '退出全屏' : '全屏');
+const fullscreenLabel = computed(() => state.fullScreen ? t('toolsmenu.exitFullscreen') : t('toolsmenu.fullscreen'));
 const fullscreenTitle = computed(() => fullscreenLabel.value + ' (' + (isMac ? '⌃⌘F' : 'F11') + ')');
 const devToolsShortcut = isMac ? '⌥⌘I' : 'F12';
 
@@ -88,6 +89,7 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 window.toolsMenu.onState(next => {
+  setLanguage(next.language);
   Object.assign(state, next);
   document.documentElement.dataset.theme = next.dark ? 'dark' : 'light';
   void nextTick(reportSize);
@@ -108,7 +110,7 @@ onBeforeUnmount(() => {
       ref="menuRef"
       class="tools-menu"
       role="menu"
-      aria-label="浏览器菜单"
+      :aria-label="t('toolsmenu.label')"
     >
       <button
         v-for="entry in entries"
@@ -130,13 +132,13 @@ onBeforeUnmount(() => {
             <circle cx="11" cy="11" r="8"/>
             <path d="m21 21-4.3-4.3M11 8v6M8 11h6"/>
           </svg>
-          <span>缩放</span>
+          <span>{{ t('toolsmenu.zoom') }}</span>
         </div>
         <button
           class="zoom-button"
           type="button"
-          :title="'缩小 (' + shortcutLabel('Ctrl+-') + ')'"
-          aria-label="缩小"
+          :title="t('toolsmenu.zoomOutTitle', { shortcut: shortcutLabel('Ctrl+-') })"
+          :aria-label="t('toolsmenu.zoomOut')"
           :disabled="!state.canZoomOut"
           @click="act('zoom-out')"
         >
@@ -145,16 +147,16 @@ onBeforeUnmount(() => {
         <button
           class="zoom-value"
           type="button"
-          :title="'恢复 100% (' + shortcutLabel('Ctrl+0') + ')'"
-          aria-label="恢复 100%"
+          :title="t('toolsmenu.resetZoomTitle', { shortcut: shortcutLabel('Ctrl+0') })"
+          :aria-label="t('toolsmenu.resetZoom')"
           :disabled="!state.canResetZoom"
           @click="act('zoom-reset')"
         >{{ percent }}</button>
         <button
           class="zoom-button"
           type="button"
-          :title="'放大 (' + shortcutLabel('Ctrl++') + ')'"
-          aria-label="放大"
+          :title="t('toolsmenu.zoomInTitle', { shortcut: shortcutLabel('Ctrl++') })"
+          :aria-label="t('toolsmenu.zoomIn')"
           :disabled="!state.canZoomIn"
           @click="act('zoom-in')"
         >
@@ -185,13 +187,13 @@ onBeforeUnmount(() => {
 
       <button class="menu-item" type="button" role="menuitem" @click="run('devtools')">
         <span class="menu-icon" aria-hidden="true" :style="iconStyle('code-xml')"></span>
-        <span class="menu-label">{{ state.devToolsOpen ? '关闭开发者工具' : '开发者工具' }}</span>
+        <span class="menu-label">{{ state.devToolsOpen ? t('toolsmenu.devtoolsClose') : t('toolsmenu.devtools') }}</span>
         <span class="menu-shortcut">{{ devToolsShortcut }}</span>
       </button>
       <div class="menu-separator" role="separator"></div>
       <button class="menu-item" type="button" role="menuitem" :disabled="!state.canFind" @click="run('find')">
         <span class="menu-icon" aria-hidden="true" :style="iconStyle('search')"></span>
-        <span class="menu-label">在网页中查找</span>
+        <span class="menu-label">{{ t('toolsmenu.find') }}</span>
         <span class="menu-shortcut">{{ shortcutLabel('Ctrl+F') }}</span>
       </button>
       <div class="menu-separator" role="separator"></div>
@@ -199,7 +201,7 @@ onBeforeUnmount(() => {
         <span class="menu-icon menu-icon-info" aria-hidden="true">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
         </span>
-        <span class="menu-label">关于</span>
+        <span class="menu-label">{{ t('toolsmenu.about') }}</span>
       </button>
     </div>
   </div>

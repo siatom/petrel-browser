@@ -1,6 +1,7 @@
 const { execFile, execFileSync } = require('node:child_process');
 const { promisify } = require('node:util');
 const { httpUrl } = require('./address');
+const { t } = require('./i18n');
 
 const execFileAsync = promisify(execFile);
 
@@ -90,7 +91,7 @@ async function registerWindowsDefaultBrowser(registry, options) {
   const entries = [
     [CAPABILITIES_KEY, undefined, APP_NAME],
     [CAPABILITIES_KEY, 'ApplicationName', APP_NAME],
-    [CAPABILITIES_KEY, 'ApplicationDescription', 'Petrel 浏览器'],
+    [CAPABILITIES_KEY, 'ApplicationDescription', t('defaultBrowser.description')],
     [CAPABILITIES_KEY, 'ApplicationIcon', icon],
     [CAPABILITIES_KEY + '\\URLAssociations', 'http', PROG_ID],
     [CAPABILITIES_KEY + '\\URLAssociations', 'https', PROG_ID],
@@ -127,7 +128,7 @@ function createDefaultBrowser({
   platform = process.platform, execPath, appPath, development = false, registry, openSettings,
 } = {}) {
   if (platform !== 'win32') {
-    const unsupported = () => { throw Object.assign(new Error('当前系统不支持设置默认浏览器。'), { code: 'UNSUPPORTED' }); };
+    const unsupported = () => { throw Object.assign(new Error(t('defaultBrowser.error.unsupported')), { code: 'UNSUPPORTED' }); };
     return {
       supported: false,
       status: async () => ({ supported: false, isDefault: false, registered: false }),
@@ -143,7 +144,7 @@ function createDefaultBrowser({
     status: () => defaultBrowserStatus(windowsRegistry, command).then(status => ({ supported: true, ...status })),
     register: () => registerWindowsDefaultBrowser(windowsRegistry, options),
     openSettings: async () => {
-      if (!openSettings) throw new Error('缺少打开系统设置的接口。');
+      if (!openSettings) throw new Error(t('defaultBrowser.error.missingOpenSettings'));
       await openSettings(DEFAULT_APPS_URI);
     },
   };

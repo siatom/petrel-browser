@@ -2,9 +2,11 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { act, state } from '../../store/browser';
 import { bridge, type HistoryRow } from '../../api/bridge';
+import { language, t } from '../../i18n';
 
-const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
-const timeFormat = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const locale = computed(() => (language.value === 'zh-CN' ? 'zh-CN' : 'en-US'));
+const dateFormat = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }));
+const timeFormat = computed(() => new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }));
 const panelOpen = computed(() => state.panel === 'history');
 const searchRef = ref<HTMLInputElement>();
 const clearRef = ref<HTMLButtonElement>();
@@ -42,9 +44,9 @@ function dayLabel(timestamp: number): string {
   const target = new Date(date);
   target.setHours(0, 0, 0, 0);
   const days = Math.round((today.getTime() - target.getTime()) / 86400000);
-  if (days === 0) return '今天';
-  if (days === 1) return '昨天';
-  return date.getFullYear() + '年' + (date.getMonth() + 1) + '月' + date.getDate() + '日';
+  if (days === 0) return t('history.today');
+  if (days === 1) return t('history.yesterday');
+  return new Intl.DateTimeFormat(locale.value, { year: 'numeric', month: 'long', day: 'numeric' }).format(date);
 }
 
 const groups = computed<HistoryGroup[]>(() => {
@@ -65,10 +67,10 @@ const selectedRows = computed(() => rows.value.filter(row => selected.value.has(
 const selectedCount = computed(() => selectedRows.value.length);
 const allChecked = computed(() => rows.value.length > 0 && selectedCount.value === rows.value.length);
 const allIndeterminate = computed(() => selectedCount.value > 0 && !allChecked.value);
-const selectionText = computed(() => selectedCount.value ? '已选择 ' + selectedCount.value + ' 条' : '未选择记录');
+const selectionText = computed(() => selectedCount.value ? t('history.selectedCount', { count: selectedCount.value }) : t('history.noneSelected'));
 const emptyHidden = computed(() => rows.value.length > 0 || !showEmpty.value);
 const showEmpty = ref(false);
-const emptyText = computed(() => query.value.trim() ? '没有匹配的历史记录' : '暂无历史记录');
+const emptyText = computed(() => query.value.trim() ? t('history.emptyNoMatch') : t('history.empty'));
 
 function clearSelection(): void {
   selected.value = new Set();
@@ -234,23 +236,23 @@ function openRow(id: number): void {
         <span class="history-title-icon" aria-hidden="true">
           <svg class="lucide-icon" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
         </span>
-        <h1>历史记录</h1>
+        <h1>{{ t('history.title') }}</h1>
       </div>
       <div class="history-actions">
-        <button id="history-clear" ref="clearRef" type="button" class="icon history-delete" title="清空浏览历史" aria-label="清空浏览历史" @click="showClearConfirm">
+        <button id="history-clear" ref="clearRef" type="button" class="icon history-delete" :title="t('history.clear')" :aria-label="t('history.clear')" @click="showClearConfirm">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
         </button>
-        <button id="dismiss-history" type="button" class="icon" title="关闭历史记录面板" aria-label="关闭历史记录面板" @click="act('history')">
+        <button id="dismiss-history" type="button" class="icon" :title="t('history.close')" :aria-label="t('history.close')" @click="act('history')">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>
       </div>
     </header>
     <div id="history-confirm" class="history-confirm" :hidden="!confirmOpen">
-      <span>清空所有浏览历史？</span>
-      <button id="history-confirm-clear" type="button" class="icon history-delete" title="确认清空" aria-label="确认清空" @click="acceptClear">
+      <span>{{ t('history.clearConfirm') }}</span>
+      <button id="history-confirm-clear" type="button" class="icon history-delete" :title="t('history.confirmClear')" :aria-label="t('history.confirmClear')" @click="acceptClear">
         <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
       </button>
-      <button id="history-cancel-clear" ref="cancelClearRef" type="button" class="icon" title="取消清空" aria-label="取消清空" @click="cancelClear">
+      <button id="history-cancel-clear" ref="cancelClearRef" type="button" class="icon" :title="t('history.cancelClear')" :aria-label="t('history.cancelClear')" @click="cancelClear">
         <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
       </button>
     </div>
@@ -260,31 +262,31 @@ function openRow(id: number): void {
         id="history-search"
         ref="searchRef"
         type="search"
-        aria-label="搜索历史记录"
-        placeholder="搜索标题或网址"
+        :aria-label="t('history.search')"
+        :placeholder="t('history.searchPlaceholder')"
         autocomplete="off"
         :value="query"
         @input="onSearch"
       >
     </label>
     <div id="history-selection" class="history-controls" :hidden="!rows.length">
-      <label><input id="history-select-all" type="checkbox" :checked="allChecked" :indeterminate.prop="allIndeterminate" @change="onSelectAll">全选</label>
+      <label><input id="history-select-all" type="checkbox" :checked="allChecked" :indeterminate.prop="allIndeterminate" @change="onSelectAll">{{ t('history.selectAll') }}</label>
       <span id="history-selection-count" role="status">{{ selectionText }}</span>
       <div class="history-selection-actions">
-        <button id="history-bulk-open" type="button" class="icon" title="在新标签页中打开所选记录" aria-label="在新标签页中打开所选记录" :disabled="!selectedCount" @click="openSelected">
+        <button id="history-bulk-open" type="button" class="icon" :title="t('history.openSelected')" :aria-label="t('history.openSelected')" :disabled="!selectedCount" @click="openSelected">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h6"/></svg>
         </button>
-        <button id="history-bulk-delete" ref="bulkDeleteRef" type="button" class="icon history-delete" title="删除所选记录" aria-label="删除所选记录" :disabled="!selectedCount" @click="showBulkDelete">
+        <button id="history-bulk-delete" ref="bulkDeleteRef" type="button" class="icon history-delete" :title="t('history.deleteSelected')" :aria-label="t('history.deleteSelected')" :disabled="!selectedCount" @click="showBulkDelete">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
         </button>
       </div>
     </div>
     <div id="history-bulk-confirm" class="history-confirm" :hidden="!deleteOpen">
-      <span>删除所选的 {{ pendingIds.length }} 条历史记录？</span>
-      <button id="history-bulk-delete-accept" type="button" class="icon history-delete" title="确认删除" aria-label="确认删除" @click="acceptBulkDelete">
+      <span>{{ t('history.deleteConfirm', { count: pendingIds.length }) }}</span>
+      <button id="history-bulk-delete-accept" type="button" class="icon history-delete" :title="t('common.confirmDelete')" :aria-label="t('common.confirmDelete')" @click="acceptBulkDelete">
         <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
       </button>
-      <button id="history-bulk-delete-cancel" ref="deleteCancelRef" type="button" class="icon" title="取消删除" aria-label="取消删除" @click="cancelBulkDelete">
+      <button id="history-bulk-delete-cancel" ref="deleteCancelRef" type="button" class="icon" :title="t('common.cancelDelete')" :aria-label="t('common.cancelDelete')" @click="cancelBulkDelete">
         <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
       </button>
     </div>
@@ -294,7 +296,7 @@ function openRow(id: number): void {
       <section v-for="group in groups" :key="group.key" class="history-group">
         <div class="history-group-heading">
           <h2>{{ group.label }}</h2>
-          <span>{{ group.rows.length }} 条</span>
+          <span>{{ t('history.groupCount', { count: group.rows.length }) }}</span>
         </div>
         <div class="history-group-list">
           <article v-for="row in group.rows" :key="row.id" class="bookmark-row history-row" :class="{ 'is-selected': selected.has(row.id) }">
@@ -302,7 +304,7 @@ function openRow(id: number): void {
               class="bookmark-check history-check"
               type="checkbox"
               :checked="selected.has(row.id)"
-              :aria-label="'选择历史记录：' + row.title"
+              :aria-label="t('history.selectLabel') + row.title"
               @change="onRowCheck($event, row.id)"
             >
             <div class="history-main">
@@ -312,14 +314,14 @@ function openRow(id: number): void {
               <p :title="row.url">{{ row.url }}</p>
             </div>
             <time :datetime="new Date(row.visitedAt).toISOString()" :title="dateFormat.format(new Date(row.visitedAt))">{{ timeFormat.format(new Date(row.visitedAt)) }}</time>
-            <button type="button" class="icon history-delete" :title="'删除历史记录：' + row.title" :aria-label="'删除历史记录：' + row.title" @click="removeRow(row.id)">
+            <button type="button" class="icon history-delete" :title="t('history.deleteLabel') + row.title" :aria-label="t('history.deleteLabel') + row.title" @click="removeRow(row.id)">
               <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
             </button>
           </article>
         </div>
       </section>
     </div>
-    <button id="history-more" type="button" title="加载更多" aria-label="加载更多" :hidden="!hasMore || loading" :disabled="loading" @click="load(false)">
+    <button id="history-more" type="button" :title="t('history.loadMore')" :aria-label="t('history.loadMore')" :hidden="!hasMore || loading" :disabled="loading" @click="load(false)">
       <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
     </button>
     </div>

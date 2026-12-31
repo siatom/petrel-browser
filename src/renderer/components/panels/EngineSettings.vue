@@ -2,6 +2,7 @@
 import { nextTick, ref } from 'vue';
 import {
   addEngine,
+  engineDisplayName,
   engineMessage,
   moveEngine,
   orderedGroups,
@@ -11,6 +12,7 @@ import {
   type EngineDefinition,
   type EngineKind,
 } from '../../store/engine';
+import { t } from '../../i18n';
 
 interface EditorState {
   id?: string;
@@ -102,50 +104,50 @@ function reset(): void {
 <template>
   <div id="engine-settings" class="settings-card">
     <header>
-      <h2>搜索与AI引擎</h2>
+      <h2>{{ t('engines.title') }}</h2>
       <div class="header-actions">
-        <button id="engine-add" type="button" class="icon" title="添加引擎" aria-label="添加引擎" @click="openAdd">
+        <button id="engine-add" type="button" class="icon" :title="t('engineSettings.add')" :aria-label="t('engineSettings.add')" @click="openAdd">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         </button>
-        <button id="engine-reset" type="button" class="icon" title="恢复默认设置" aria-label="恢复默认设置" @click="reset">
+        <button id="engine-reset" type="button" class="icon" :title="t('engineSettings.reset')" :aria-label="t('engineSettings.reset')" @click="reset">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
         </button>
       </div>
     </header>
-    <p>新标签页使用默认引擎。拖动行首图标可在组内调整顺序，隐藏的引擎不会出现在地址栏菜单中。</p>
+    <p>{{ t('engineSettings.description') }}</p>
     <form v-if="editor" id="engine-form" class="engine-editor" @submit.prevent="submitEditor">
       <div class="editor-row">
         <input
           ref="nameInput"
           v-model="editor.name"
-          aria-label="引擎名称"
-          placeholder="引擎名称"
+          :aria-label="t('engineSettings.name')"
+          :placeholder="t('engineSettings.name')"
           maxlength="64"
           autocomplete="off"
           required
         >
-        <select v-model="editor.kind" aria-label="引擎类型">
-          <option value="search">搜索引擎</option>
-          <option value="ai">AI 引擎</option>
+        <select v-model="editor.kind" :aria-label="t('engineSettings.kind')">
+          <option value="search">{{ t('engineSettings.search') }}</option>
+          <option value="ai">{{ t('engineSettings.ai') }}</option>
         </select>
       </div>
       <div class="editor-row">
         <input
           v-model="editor.template"
-          aria-label="搜索地址"
+          :aria-label="t('engineSettings.template')"
           placeholder="https://example.com/search?q={query}"
           autocomplete="off"
           spellcheck="false"
           required
         >
-        <button type="submit" class="icon" title="保存引擎" aria-label="保存引擎">
+        <button type="submit" class="icon" :title="t('engineSettings.save')" :aria-label="t('engineSettings.save')">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
         </button>
-        <button type="button" class="icon" title="取消编辑" aria-label="取消编辑" @click="cancelEdit">
+        <button type="button" class="icon" :title="t('engineSettings.cancel')" :aria-label="t('engineSettings.cancel')" @click="cancelEdit">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>
       </div>
-      <p class="editor-hint">搜索地址须为 http(s) 链接，并使用 {query} 表示搜索词。</p>
+      <p class="editor-hint">{{ t('engineSettings.hint') }}</p>
     </form>
     <section v-for="{ label, items } in orderedGroups" :key="label">
       <h3>{{ label }}</h3>
@@ -161,20 +163,20 @@ function reset(): void {
           type="button"
           class="handle"
           draggable="true"
-          :aria-label="'拖动排序 ' + item.name"
-          :title="'拖动排序 ' + item.name"
+          :aria-label="t('engineSettings.drag', { name: engineDisplayName(item) })"
+          :title="t('engineSettings.drag', { name: engineDisplayName(item) })"
           @dragstart="onDragStart($event, item.id)"
           @dragend="clearDrop"
         >
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></svg>
         </button>
         <img :src="item.icon" width="18" height="18" alt="">
-        <span>{{ item.name }}</span>
+        <span>{{ engineDisplayName(item) }}</span>
         <button
           type="button"
           class="icon option edit"
-          :aria-label="'编辑 ' + item.name"
-          :title="'编辑 ' + item.name"
+          :aria-label="t('engineSettings.edit', { name: engineDisplayName(item) })"
+          :title="t('engineSettings.edit', { name: engineDisplayName(item) })"
           @click="openEdit(item)"
         >
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 3 5 5M4 20l4-1L21 6a2.8 2.8 0 0 0-4-4L4 15l-1 6Z"/></svg>
@@ -183,9 +185,9 @@ function reset(): void {
           type="button"
           class="icon option default"
           :class="{ 'is-active': preferences.primary === item.id }"
-          :aria-label="'默认引擎 ' + item.name"
+          :aria-label="t('engineSettings.defaultEngine', { name: engineDisplayName(item) })"
           :aria-pressed="preferences.primary === item.id"
-          :title="preferences.hidden.includes(item.id) ? '请先取消隐藏' : preferences.primary === item.id ? item.name + ' 已是默认引擎' : '将 ' + item.name + ' 设为默认引擎'"
+          :title="preferences.hidden.includes(item.id) ? t('engineSettings.unhideFirst') : preferences.primary === item.id ? t('engineSettings.isDefault', { name: engineDisplayName(item) }) : t('engineSettings.setDefault', { name: engineDisplayName(item) })"
           :disabled="preferences.hidden.includes(item.id)"
           @click="preferences.primary = item.id"
         >
@@ -195,9 +197,9 @@ function reset(): void {
           type="button"
           class="icon option hide"
           :class="{ 'is-active': preferences.hidden.includes(item.id) }"
-          :aria-label="'隐藏' + item.name"
+          :aria-label="t('engineSettings.hide', { name: engineDisplayName(item) })"
           :aria-pressed="preferences.hidden.includes(item.id)"
-          :title="preferences.primary === item.id ? '请先选择其他默认引擎' : preferences.hidden.includes(item.id) ? '取消隐藏 ' + item.name : '从地址栏菜单隐藏 ' + item.name"
+          :title="preferences.primary === item.id ? t('engineSettings.selectOtherDefault') : preferences.hidden.includes(item.id) ? t('engineSettings.unhide', { name: engineDisplayName(item) }) : t('engineSettings.hideFromMenu', { name: engineDisplayName(item) })"
           :disabled="preferences.primary === item.id"
           @click="toggleHidden(item.id)"
         >

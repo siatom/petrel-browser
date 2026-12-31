@@ -1,4 +1,5 @@
 const fs = require('node:fs');
+const { t } = require('./i18n');
 
 const FONT_SIZES = [9, 12, 16, 20, 24];
 const DEFAULT_CDP_FAMILIES = {
@@ -32,7 +33,7 @@ function loadFontSettings(file) {
   } catch (error) {
     return {
       settings: defaultFontSettings(),
-      message: error.code === 'ENOENT' ? '' : '无法读取字体设置，已使用默认值。',
+      message: error.code === 'ENOENT' ? '' : t('font.error.readSettings'),
     };
   }
 }

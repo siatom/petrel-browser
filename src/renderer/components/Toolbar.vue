@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { act, activeTab, downloads, state, tabUrl } from '../store/browser';
 import AddressBar from './AddressBar.vue';
 import { isMac, shortcutLabel } from '../utils/platform';
+import { t } from '../i18n';
 
 const tab = computed(() => activeTab());
 const url = computed(() => tabUrl(tab.value));
@@ -10,46 +11,46 @@ const backDisabled = computed(() => !tab.value?.back);
 const forwardDisabled = computed(() => !tab.value?.forward);
 const loading = computed(() => Boolean(tab.value?.loading));
 const reloadDisabled = computed(() => Boolean(state.panel) || !(url.value || loading.value));
-const reloadLabel = computed(() => loading.value ? '停止加载' : '刷新');
-const reloadTitle = computed(() => loading.value ? '停止加载 (Esc)' : '刷新 (' + shortcutLabel('Ctrl+R') + ')');
-const backTitle = computed(() => '后退 (' + (isMac ? '⌘[' : 'Alt+←') + ')');
-const forwardTitle = computed(() => '前进 (' + (isMac ? '⌘]' : 'Alt+→') + ')');
-const toolsTitle = computed(() => '浏览器菜单 (' + (isMac ? 'F10' : 'Alt+F') + ')');
+const reloadLabel = computed(() => loading.value ? t('toolbar.stop') : t('toolbar.reload'));
+const reloadTitle = computed(() => loading.value ? t('toolbar.stopTitle') : t('toolbar.reloadTitle', { shortcut: shortcutLabel('Ctrl+R') }));
+const backTitle = computed(() => t('toolbar.backTitle', { shortcut: isMac ? '⌘[' : 'Alt+←' }));
+const forwardTitle = computed(() => t('toolbar.forwardTitle', { shortcut: isMac ? '⌘]' : 'Alt+→' }));
+const toolsTitle = computed(() => t('toolbar.toolsTitle', { shortcut: isMac ? 'F10' : 'Alt+F' }));
 const ongoing = computed(() => downloads.rows.filter(row => row.state === 'active' || row.state === 'paused').length);
-const toolsLabel = computed(() => ongoing.value ? '浏览器菜单，' + ongoing.value + ' 个下载进行中' : '浏览器菜单');
+const toolsLabel = computed(() => ongoing.value ? t('toolbar.toolsLabelOngoing', { count: ongoing.value }) : t('toolbar.toolsLabel'));
 const bookmarked = computed(() => state.bookmarks.some(item => item.url === url.value));
 const bookmarkDisabled = computed(() => Boolean(tab.value?.error) || !/^https?:\/\//i.test(url.value));
 const bookmarkVisible = computed(() => !bookmarkDisabled.value && !tab.value?.home);
-const bookmarkLabel = computed(() => bookmarked.value ? '移除当前网页的书签' : '收藏当前网页');
+const bookmarkLabel = computed(() => bookmarked.value ? t('toolbar.bookmarkRemove') : t('toolbar.bookmarkAdd'));
 const bookmarkTitle = computed(() => bookmarkLabel.value + ' (' + shortcutLabel('Ctrl+D') + ')');
 </script>
 
 <template>
   <div class="toolbar">
-    <div class="navigation-actions" role="group" aria-label="页面导航">
+    <div class="navigation-actions" role="group" :aria-label="t('toolbar.navigation')">
       <button
         id="back"
         class="icon navigation-button"
         :title="backTitle"
-        aria-label="后退"
+        :aria-label="t('toolbar.back')"
         :aria-keyshortcuts="isMac ? 'Meta+BracketLeft' : 'Alt+ArrowLeft'"
         :disabled="backDisabled"
         @click="act('back')"
       >
         <svg class="navigation-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
-        <span class="sr-only">后退</span>
+        <span class="sr-only">{{ t('toolbar.back') }}</span>
       </button>
       <button
         id="forward"
         class="icon navigation-button"
         :title="forwardTitle"
-        aria-label="前进"
+        :aria-label="t('toolbar.forward')"
         :aria-keyshortcuts="isMac ? 'Meta+BracketRight' : 'Alt+ArrowRight'"
         :disabled="forwardDisabled"
         @click="act('forward')"
       >
         <svg class="navigation-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 5 7 7-7 7M5 12h14"/></svg>
-        <span class="sr-only">前进</span>
+        <span class="sr-only">{{ t('toolbar.forward') }}</span>
       </button>
       <button
         id="reload"
@@ -66,7 +67,7 @@ const bookmarkTitle = computed(() => bookmarkLabel.value + ' (' + shortcutLabel(
           <path d="M21 3v5h-5"/>
         </svg>
         <svg class="navigation-glyph stop-glyph" viewBox="0 0 24 24" aria-hidden="true"><rect width="12" height="12" x="6" y="6" rx="1"/></svg>
-        <span class="sr-only">刷新</span>
+        <span class="sr-only">{{ reloadLabel }}</span>
       </button>
     </div>
     <div class="address-area">

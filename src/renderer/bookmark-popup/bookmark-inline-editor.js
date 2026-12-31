@@ -1,4 +1,4 @@
-window.editBookmarkName = (target, title, onSave, onCancel) => {
+window.editBookmarkName = (target, title, onSave, onCancel, label) => {
   const form = document.createElement('form');
   form.className = target.className + ' bookmark-inline-editor';
   form.style.width = Math.max(120, target.getBoundingClientRect().width) + 'px';
@@ -8,7 +8,7 @@ window.editBookmarkName = (target, title, onSave, onCancel) => {
   input.type = 'text';
   input.value = title;
   input.maxLength = 256;
-  input.setAttribute('aria-label', '书签名称');
+  input.setAttribute('aria-label', label || 'Bookmark name');
   input.autocomplete = 'off';
   form.append(input);
   let finished = false;

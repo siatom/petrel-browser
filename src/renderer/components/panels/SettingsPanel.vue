@@ -4,16 +4,18 @@ import { act, settingsView, state } from '../../store/browser';
 import type { SettingsSection } from '../../store/browser';
 import DownloadSettings from './DownloadSettings.vue';
 import type { BookmarkBarMode, ThemeMode } from '../../api/bridge';
+import { LANGUAGES, language, t } from '../../i18n';
 
 const panelOpen = computed(() => state.panel === 'settings');
+const systemLanguageName = computed(() => LANGUAGES.find(item => item.id === state.systemLanguage)?.label ?? state.systemLanguage);
 type CategoryId = SettingsSection;
-const categories: { id: CategoryId; label: string }[] = [
-  { id: 'appearance', label: '外观' },
-  { id: 'font', label: '字体' },
-  { id: 'adblock', label: '广告过滤' },
-  { id: 'downloads', label: '下载' },
-  { id: 'defaultBrowser', label: '默认浏览器' },
-];
+const categories = computed<{ id: CategoryId; label: string }[]>(() => [
+  { id: 'appearance', label: t('settings.category.appearance') },
+  { id: 'font', label: t('settings.category.font') },
+  { id: 'adblock', label: t('settings.category.adblock') },
+  { id: 'downloads', label: t('settings.category.downloads') },
+  { id: 'defaultBrowser', label: t('settings.category.defaultBrowser') },
+]);
 const activeCategory = computed<CategoryId>({
   get: () => settingsView.section,
   set: value => { settingsView.section = value; },
@@ -26,29 +28,34 @@ function onNavKeydown(event: KeyboardEvent): void {
   const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
   if (!step) return;
   event.preventDefault();
-  const index = categories.findIndex(item => item.id === activeCategory.value);
-  const next = categories[(index + step + categories.length) % categories.length];
+  const items = categories.value;
+  const index = items.findIndex(item => item.id === activeCategory.value);
+  const next = items[(index + step + items.length) % items.length];
   selectCategory(next.id);
   void nextTick(() => navRef.value?.querySelector<HTMLButtonElement>('[data-category="' + next.id + '"]')?.focus());
 }
-const themeModes: { value: ThemeMode; label: string }[] = [
-  { value: 'system', label: '跟随系统' }, { value: 'light', label: '浅色' }, { value: 'dark', label: '深色' },
-];
-const barModes: { value: BookmarkBarMode; label: string }[] = [
-  { value: 'always', label: '始终显示' }, { value: 'home', label: '仅在空白页和开始页显示' },
-];
-const fontSizes = [
-  { value: 9, label: '极小' }, { value: 12, label: '小' }, { value: 16, label: '中' },
-  { value: 20, label: '大' }, { value: 24, label: '特大' },
-];
+const themeModes = computed<{ value: ThemeMode; label: string }[]>(() => [
+  { value: 'system', label: t('settings.theme.system') },
+  { value: 'light', label: t('settings.theme.light') },
+  { value: 'dark', label: t('settings.theme.dark') },
+]);
+const barModes = computed<{ value: BookmarkBarMode; label: string }[]>(() => [
+  { value: 'always', label: t('settings.bookmarkBar.always') },
+  { value: 'home', label: t('settings.bookmarkBar.home') },
+]);
+const fontSizes = computed(() => [
+  { value: 9, label: t('settings.font.size.xs') }, { value: 12, label: t('settings.font.size.sm') },
+  { value: 16, label: t('settings.font.size.md') }, { value: 20, label: t('settings.font.size.lg') },
+  { value: 24, label: t('settings.font.size.xl') },
+]);
 type FontFamilyKey = 'standard' | 'serif' | 'sansSerif' | 'monospace' | 'math';
-const fontFamilies: { key: FontFamilyKey; label: string; placeholder: string; sample: string }[] = [
-  { key: 'standard', label: '标准字体', placeholder: '系统默认（Times New Roman）', sample: '轻快浏览，自在探索。The quick brown fox 0123456789' },
-  { key: 'serif', label: '衬线字体', placeholder: '系统默认（Times New Roman）', sample: '衬线字体 Serif 0123456789' },
-  { key: 'sansSerif', label: '无衬线字体', placeholder: '系统默认（Arial）', sample: '无衬线字体 Sans-serif 0123456789' },
-  { key: 'monospace', label: '等宽字体', placeholder: '系统默认（Courier New）', sample: '等宽字体 Mono 0123456789' },
-  { key: 'math', label: '数学字体', placeholder: '系统默认（Latin Modern Math）', sample: '数学字体 E = mc² ∑ xᵢ √2 ≈ 1.414' },
-];
+const fontFamilies = computed<{ key: FontFamilyKey; label: string; placeholder: string; sample: string }[]>(() => [
+  { key: 'standard', label: t('settings.font.standard'), placeholder: t('settings.font.defaultPlaceholder', { name: 'Times New Roman' }), sample: t('settings.font.sample.standard') },
+  { key: 'serif', label: t('settings.font.serif'), placeholder: t('settings.font.defaultPlaceholder', { name: 'Times New Roman' }), sample: t('settings.font.sample.serif') },
+  { key: 'sansSerif', label: t('settings.font.sansSerif'), placeholder: t('settings.font.defaultPlaceholder', { name: 'Arial' }), sample: t('settings.font.sample.sansSerif') },
+  { key: 'monospace', label: t('settings.font.monospace'), placeholder: t('settings.font.defaultPlaceholder', { name: 'Courier New' }), sample: t('settings.font.sample.monospace') },
+  { key: 'math', label: t('settings.font.math'), placeholder: t('settings.font.defaultPlaceholder', { name: 'Latin Modern Math' }), sample: t('settings.font.sample.math') },
+]);
 const fontOptions = [
   'Microsoft YaHei', 'Microsoft YaHei UI', 'SimSun', 'SimHei', 'KaiTi', 'FangSong', 'DengXian',
   'PingFang SC', 'Songti SC', 'Heiti SC', 'Kaiti SC', 'Noto Sans CJK SC', 'Noto Serif CJK SC',
@@ -68,7 +75,7 @@ const fontDraft = ref<Record<FontFamilyKey, string>>({
   standard: state.font.standard, serif: state.font.serif, sansSerif: state.font.sansSerif,
   monospace: state.font.monospace, math: state.font.math,
 });
-for (const family of fontFamilies) {
+for (const family of fontFamilies.value) {
   watch(() => state.font[family.key], value => {
     fontDraft.value[family.key] = value;
   });
@@ -77,7 +84,7 @@ function previewFamily(key: FontFamilyKey): string {
   const value = fontDraft.value[key].trim();
   return value ? value + ', ' + fontFallbacks[key] : fontFallbacks[key];
 }
-const previewSlots = computed(() => fontFamilies.map(family => ({
+const previewSlots = computed(() => fontFamilies.value.map(family => ({
   ...family,
   configured: fontDraft.value[family.key].trim(),
   css: previewFamily(family.key),
@@ -101,28 +108,30 @@ function clearFontFamily(key: FontFamilyKey): void {
 }
 const defaultBrowserBadge = computed(() => {
   const browser = state.defaultBrowser;
-  if (!browser.ready) return '正在检查状态';
-  if (!browser.supported) return '当前系统不支持';
-  return browser.isDefault ? '已设为系统默认浏览器' : '未设为系统默认浏览器';
+  if (!browser.ready) return t('settings.defaultBrowser.badge.checking');
+  if (!browser.supported) return t('settings.defaultBrowser.badge.unsupported');
+  return browser.isDefault ? t('settings.defaultBrowser.badge.isDefault') : t('settings.defaultBrowser.badge.notDefault');
 });
 const defaultBrowserDetail = computed(() => {
   const browser = state.defaultBrowser;
-  if (!browser.ready) return '正在检查默认浏览器状态，请稍候。';
-  if (!browser.supported) return '当前系统不支持在应用内设置默认浏览器。';
-  if (browser.isDefault) return 'Petrel 当前已是系统默认浏览器，点击网页链接会由 Petrel 打开。';
-  if (browser.registered) return 'Petrel 已注册到系统，可在 Windows“默认应用”中将 Petrel 设为默认浏览器。';
-  return '点击下方按钮将 Petrel 注册到系统，并在打开的 Windows“默认应用”设置中将其设为默认浏览器。';
+  if (!browser.ready) return t('settings.defaultBrowser.detail.checking');
+  if (!browser.supported) return t('settings.defaultBrowser.detail.unsupported');
+  if (browser.isDefault) return t('settings.defaultBrowser.detail.isDefault');
+  if (browser.registered) return t('settings.defaultBrowser.detail.registered');
+  return t('settings.defaultBrowser.detail.unregistered');
 });
 const customDraft = ref(state.adblock.customUrls.join('\n'));
 const savedCustomText = computed(() => state.adblock.customUrls.join('\n'));
 const normalizedCustomDraft = computed(() => customDraft.value.split(/\r?\n/).map(item => item.trim()).filter(Boolean).join('\n'));
 const adblockStatus = computed(() => {
-  if (!state.adblock.enabled) return '广告过滤已关闭。';
-  if (state.adblock.updating) return '正在更新规则…';
-  if (!state.adblock.updatedAt) return '尚未更新规则。';
+  if (!state.adblock.enabled) return t('settings.adblock.status.disabled');
+  if (state.adblock.updating) return t('settings.adblock.status.updating');
+  if (!state.adblock.updatedAt) return t('settings.adblock.status.never');
   const date = new Date(state.adblock.updatedAt);
-  return '规则更新于 ' + date.toLocaleString('zh-CN', {
-    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+  return t('settings.adblock.status.updated', {
+    date: date.toLocaleString(language.value === 'zh-CN' ? 'zh-CN' : 'en-US', {
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+    }),
   });
 });
 watch(() => state.adblock.customUrls.join('\n'), value => {
@@ -143,13 +152,13 @@ function applyCustomUrls(): void {
   <section id="settings-panel" :hidden="!panelOpen">
     <div class="page-shell settings-shell">
       <div class="downloads-heading">
-        <h1>设置</h1>
-        <button id="dismiss-settings" class="icon" aria-label="关闭设置面板" @click="act('settings')">
+        <h1>{{ t('settings.title') }}</h1>
+        <button id="dismiss-settings" class="icon" :aria-label="t('settings.close')" @click="act('settings')">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>
       </div>
       <div class="settings-layout">
-        <nav ref="navRef" class="settings-nav" role="tablist" aria-label="设置分类" aria-orientation="vertical" @keydown="onNavKeydown">
+        <nav ref="navRef" class="settings-nav" role="tablist" :aria-label="t('settings.categories')" aria-orientation="vertical" @keydown="onNavKeydown">
           <button
             v-for="item in categories"
             :key="item.id"
@@ -193,11 +202,11 @@ function applyCustomUrls(): void {
           </button>
         </nav>
         <div class="settings-content">
-          <div v-show="activeCategory === 'appearance'" id="settings-section-appearance" class="settings-section" role="tabpanel" aria-label="外观">
+          <div v-show="activeCategory === 'appearance'" id="settings-section-appearance" class="settings-section" role="tabpanel" :aria-label="t('settings.category.appearance')">
             <div class="settings-card">
-              <h2>外观主题</h2>
-              <p>选择跟随系统、浅色或深色主题。</p>
-              <div class="settings-options" role="radiogroup" aria-label="外观主题">
+              <h2>{{ t('settings.theme.section') }}</h2>
+              <p>{{ t('settings.theme.description') }}</p>
+              <div class="settings-options" role="radiogroup" :aria-label="t('settings.theme.section')">
                 <label v-for="mode in themeModes" :key="mode.value" class="settings-option">
                   <input type="radio" name="theme-mode" :value="mode.value" :checked="state.theme.mode === mode.value" @change="act('theme-set', mode.value)">{{ mode.label }}
                 </label>
@@ -205,22 +214,35 @@ function applyCustomUrls(): void {
               <p v-if="state.theme.message" class="settings-meta" role="status">{{ state.theme.message }}</p>
             </div>
             <div class="settings-card">
-              <h2>书签栏</h2>
-              <p>控制书签栏在浏览器中的显示时机。</p>
-              <div class="settings-options" role="radiogroup" aria-label="书签栏显示">
+              <h2>{{ t('settings.language.section') }}</h2>
+              <p>{{ t('settings.language.description') }}</p>
+              <div class="settings-options" role="radiogroup" :aria-label="t('settings.language.label')">
+                <label class="settings-option">
+                  <input type="radio" name="language" value="system" :checked="state.languagePreference === 'system'" @change="act('language-set', 'system')">{{ t('settings.language.system', { language: systemLanguageName }) }}
+                </label>
+                <label v-for="item in LANGUAGES" :key="item.id" class="settings-option">
+                  <input type="radio" name="language" :value="item.id" :checked="state.languagePreference === item.id" @change="act('language-set', item.id)">{{ item.label }}
+                </label>
+              </div>
+              <p v-if="state.languageMessage" class="settings-meta" role="status">{{ state.languageMessage }}</p>
+            </div>
+            <div class="settings-card">
+              <h2>{{ t('settings.bookmarkBar.section') }}</h2>
+              <p>{{ t('settings.bookmarkBar.description') }}</p>
+              <div class="settings-options" role="radiogroup" :aria-label="t('settings.bookmarkBar.section')">
                 <label v-for="mode in barModes" :key="mode.value" class="settings-option">
                   <input type="radio" name="bookmark-bar-mode" :value="mode.value" :checked="state.bookmarkBarMode === mode.value" @change="act('bookmark-bar-mode', mode.value)">{{ mode.label }}
                 </label>
               </div>
             </div>
           </div>
-          <div v-show="activeCategory === 'font'" id="settings-section-font" class="settings-section" role="tabpanel" aria-label="字体">
+          <div v-show="activeCategory === 'font'" id="settings-section-font" class="settings-section" role="tabpanel" :aria-label="t('settings.category.font')">
             <div class="settings-card">
-              <h2>字体</h2>
-              <p>设置网页内容的默认字号与字体，更改会应用到已打开的网页。</p>
+              <h2>{{ t('settings.font.section') }}</h2>
+              <p>{{ t('settings.font.description') }}</p>
               <div class="font-size-row">
-                <span class="font-row-label">字号</span>
-                <div class="settings-options" role="radiogroup" aria-label="网页字号">
+                <span class="font-row-label">{{ t('settings.font.size') }}</span>
+                <div class="settings-options" role="radiogroup" :aria-label="t('settings.font.sizeLabel')">
                   <label v-for="size in fontSizes" :key="size.value" class="settings-option">
                     <input type="radio" name="font-size" :value="size.value" :checked="state.font.size === size.value" @change="selectFontSize(size.value)">
                     <span>{{ size.label }}</span>
@@ -228,16 +250,16 @@ function applyCustomUrls(): void {
                   </label>
                 </div>
               </div>
-              <div class="font-preview" aria-label="字体预览">
+              <div class="font-preview" :aria-label="t('settings.font.preview')">
                 <div class="font-preview-head">
-                  <span>预览</span>
+                  <span>{{ t('settings.font.previewLabel') }}</span>
                   <span class="font-preview-size">{{ state.font.size }} px</span>
                 </div>
                 <div class="font-preview-list" :style="{ fontSize: state.font.size + 'px' }">
                   <div v-for="slot in previewSlots" :key="slot.key" class="font-preview-item">
                     <span class="font-preview-label">
                       <b>{{ slot.label }}</b>
-                      <em :class="{ custom: slot.configured }">{{ slot.configured || '系统默认' }}</em>
+                      <em :class="{ custom: slot.configured }">{{ slot.configured || t('settings.font.systemDefault') }}</em>
                     </span>
                     <span class="font-preview-sample" :style="{ fontFamily: slot.css }">{{ slot.sample }}</span>
                   </div>
@@ -261,8 +283,8 @@ function applyCustomUrls(): void {
                       v-if="fontDraft[family.key]"
                       type="button"
                       class="font-field-clear"
-                      title="恢复系统默认"
-                      aria-label="恢复系统默认"
+                      :title="t('settings.font.reset')"
+                      :aria-label="t('settings.font.reset')"
                       @click.prevent="clearFontFamily(family.key)"
                     >
                       <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -279,29 +301,29 @@ function applyCustomUrls(): void {
               <p v-if="state.font.message" class="settings-meta" role="status">{{ state.font.message }}</p>
             </div>
           </div>
-          <div v-show="activeCategory === 'adblock'" id="settings-section-adblock" class="settings-section" role="tabpanel" aria-label="广告过滤">
+          <div v-show="activeCategory === 'adblock'" id="settings-section-adblock" class="settings-section" role="tabpanel" :aria-label="t('settings.category.adblock')">
             <div class="settings-card">
-              <h2>广告过滤</h2>
-              <p>拦截网页中的广告请求并隐藏广告元素。规则缓存保存在本地，每 7 天自动更新。</p>
+              <h2>{{ t('settings.adblock.section') }}</h2>
+              <p>{{ t('settings.adblock.description') }}</p>
               <label class="adblock-enable">
                 <input type="checkbox" :checked="state.adblock.enabled" @change="toggleAdblock">
                 <span class="adblock-enable-text">
-                  <strong>启用广告过滤</strong>
-                  <span>关闭后所有网页不再拦截广告请求</span>
+                  <strong>{{ t('settings.adblock.enable') }}</strong>
+                  <span>{{ t('settings.adblock.enableHint') }}</span>
                 </span>
               </label>
               <div class="adblock-rules" :class="{ 'is-disabled': !state.adblock.enabled }">
                 <div class="adblock-section-head">
                   <div>
-                    <h3>过滤规则</h3>
+                    <h3>{{ t('settings.adblock.rules') }}</h3>
                     <span class="adblock-updated">{{ adblockStatus }}</span>
                   </div>
                   <button
                     type="button"
                     class="icon adblock-refresh"
                     :class="{ updating: state.adblock.updating }"
-                    title="立即更新过滤规则"
-                    aria-label="立即更新过滤规则"
+                    :title="t('settings.adblock.updateNow')"
+                    :aria-label="t('settings.adblock.updateNow')"
                     :disabled="!state.adblock.enabled || state.adblock.updating"
                     @click="act('adblock-update')"
                   >
@@ -313,7 +335,7 @@ function applyCustomUrls(): void {
                     </svg>
                   </button>
                 </div>
-                <div class="settings-options" role="group" aria-label="内置过滤规则">
+                <div class="settings-options" role="group" :aria-label="t('settings.adblock.builtinLabel')">
                   <label v-for="rule in state.adblock.rules" :key="rule.id" class="settings-option" :title="rule.description">
                     <input
                       type="checkbox"
@@ -325,21 +347,21 @@ function applyCustomUrls(): void {
                   </label>
                 </div>
                 <div class="adblock-custom">
-                  <label for="adblock-custom-urls">自定义规则列表</label>
+                  <label for="adblock-custom-urls">{{ t('settings.adblock.customLabel') }}</label>
                   <div class="adblock-custom-row">
                     <textarea
                       id="adblock-custom-urls"
                       v-model="customDraft"
                       rows="3"
-                      placeholder="每行一个规则列表地址（http:// 或 https://）"
+                      :placeholder="t('settings.adblock.customPlaceholder')"
                       spellcheck="false"
                       :disabled="!state.adblock.enabled"
                     ></textarea>
                     <button
                       type="button"
                       class="icon adblock-apply"
-                      title="应用自定义规则"
-                      aria-label="应用自定义规则"
+                      :title="t('settings.adblock.applyCustom')"
+                      :aria-label="t('settings.adblock.applyCustom')"
                       :disabled="!state.adblock.enabled || normalizedCustomDraft === savedCustomText"
                       @click="applyCustomUrls"
                     >
@@ -349,17 +371,17 @@ function applyCustomUrls(): void {
                       </svg>
                     </button>
                   </div>
-                  <p class="adblock-hint">每行一个地址，最多 20 个；保存后立即按所选规则重新生成过滤引擎。</p>
+                  <p class="adblock-hint">{{ t('settings.adblock.customHint') }}</p>
                 </div>
               </div>
               <p v-if="state.adblock.message" class="settings-meta adblock-message" role="status">{{ state.adblock.message }}</p>
             </div>
           </div>
           <DownloadSettings v-show="activeCategory === 'downloads'" :active="activeCategory === 'downloads'" />
-          <div v-show="activeCategory === 'defaultBrowser'" id="settings-section-defaultBrowser" class="settings-section" role="tabpanel" aria-label="默认浏览器">
+          <div v-show="activeCategory === 'defaultBrowser'" id="settings-section-defaultBrowser" class="settings-section" role="tabpanel" :aria-label="t('settings.category.defaultBrowser')">
             <div class="settings-card">
-              <h2>默认浏览器</h2>
-              <p>将 Petrel 设为系统默认浏览器后，点击网页链接会优先使用 Petrel 打开。</p>
+              <h2>{{ t('settings.defaultBrowser.section') }}</h2>
+              <p>{{ t('settings.defaultBrowser.description') }}</p>
               <div
                 class="default-browser-status"
                 :class="{ 'is-default': state.defaultBrowser.ready && state.defaultBrowser.supported && state.defaultBrowser.isDefault }"
@@ -383,13 +405,13 @@ function applyCustomUrls(): void {
                 </span>
                 <p>{{ defaultBrowserDetail }}</p>
                 <p v-if="state.defaultBrowser.ready && state.defaultBrowser.supported && !state.defaultBrowser.isDefault && state.defaultBrowser.registered" class="default-browser-registered">
-                  Petrel 已注册到系统默认应用列表。
+                  {{ t('settings.defaultBrowser.registeredNote') }}
                 </p>
                 <button
                   v-if="state.defaultBrowser.ready && state.defaultBrowser.supported && !state.defaultBrowser.isDefault"
                   class="settings-link"
                   @click="act('default-browser-set')"
-                >设为默认浏览器</button>
+                >{{ t('settings.defaultBrowser.setDefault') }}</button>
               </div>
               <p v-if="state.defaultBrowser.message" class="settings-meta" role="status">{{ state.defaultBrowser.message }}</p>
             </div>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { act, onFindFocus, state } from '../store/browser';
+import { t } from '../i18n';
 
 const inputRef = ref<HTMLInputElement>();
 const find = computed(() => state.find);
@@ -33,26 +34,26 @@ function onKeydown(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <form id="find-bar" role="search" aria-label="在网页中查找" :hidden="!find" @submit.prevent="findText(true, true)">
+  <form id="find-bar" role="search" :aria-label="t('find.label')" :hidden="!find" @submit.prevent="findText(true, true)">
     <input
       id="find-query"
       ref="inputRef"
       type="search"
       maxlength="512"
-      placeholder="在网页中查找"
-      aria-label="查找文字"
+      :placeholder="t('find.label')"
+      :aria-label="t('find.inputLabel')"
       autocomplete="off"
       @input="onInput"
       @keydown="onKeydown"
     >
     <span id="find-result" role="status">{{ resultText }}</span>
-    <button id="find-previous" type="button" title="上一个 (Shift+F3)" aria-label="上一个匹配" @click="findText(false, true)">
+    <button id="find-previous" type="button" :title="t('find.previous')" :aria-label="t('find.previousLabel')" @click="findText(false, true)">
       <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>
     </button>
-    <button id="find-next" type="submit" title="下一个 (Enter / F3)" aria-label="下一个匹配">
+    <button id="find-next" type="submit" :title="t('find.next')" :aria-label="t('find.nextLabel')">
       <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
     </button>
-    <button id="find-close" type="button" title="关闭查找 (Esc)" aria-label="关闭查找" @click="act('find-close')">
+    <button id="find-close" type="button" :title="t('find.close')" :aria-label="t('find.closeLabel')" @click="act('find-close')">
       <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
     </button>
   </form>

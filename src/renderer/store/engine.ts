@@ -7,6 +7,7 @@ import deepseek from '../../../assets/engines/deepseek.ico';
 import doubao from '../../../assets/engines/doubao.png';
 import searchIcon from '../../../assets/engines/search.svg';
 import aiIcon from '../../../assets/engines/ai.svg';
+import { t } from '../i18n';
 
 export type EngineKind = 'search' | 'ai';
 
@@ -25,7 +26,7 @@ export interface EngineInput {
 }
 
 export const defaultGoogleTemplate = 'https://www.google.com/search?q={query}';
-const kindLabels: Record<EngineKind, string> = { search: '搜索引擎', ai: 'AI 引擎' };
+const kindKeys: Record<EngineKind, string> = { search: 'engine.kind.search', ai: 'engine.kind.ai' };
 const builtins: EngineDefinition[] = [
   { id: 'google', name: 'Google', kind: 'search', template: defaultGoogleTemplate, icon: google },
   { id: 'bing', name: 'Bing', kind: 'search', template: 'https://www.bing.com/search?q={query}', icon: bing },
@@ -34,7 +35,17 @@ const builtins: EngineDefinition[] = [
   { id: 'doubao', name: '豆包', kind: 'ai', template: 'https://www.doubao.com/chat/', icon: doubao },
 ];
 const builtinById = new Map(builtins.map(engine => [engine.id, engine]));
+const builtinNameKeys: Record<string, string> = { doubao: 'engine.name.doubao' };
 const storageKey = 'petrel.enginePreferences';
+
+export function engineDisplayName(engine: { id: string; name: string }): string {
+  const key = builtinNameKeys[engine.id];
+  if (!key) return engine.name;
+  const builtin = builtinById.get(engine.id);
+  if (builtin && engine.name !== builtin.name) return engine.name;
+  const label = t(key);
+  return label === key ? engine.name : label;
+}
 const message = ref('');
 
 interface EnginePreferences {
@@ -97,7 +108,7 @@ function readPreferences(): EnginePreferences {
       ? saved.hidden.map((name: string) => nameToId.get(name)).filter((id: string | undefined): id is string => Boolean(id) && id !== primary) : [];
     return { ...initial, primary, order: [...new Set<string>([...order, ...initial.order])], hidden: [...new Set<string>(hidden)] };
   } catch {
-    message.value = '读取搜索与AI引擎设置失败，已使用初始设置。';
+    message.value = t('engine.error.read');
     return defaults();
   }
 }
@@ -130,17 +141,19 @@ export function engineSpecOf(engine: EngineDefinition) {
 }
 
 export const engine = computed({
-  get: () => activeEngine.value.name,
-  set: (name: string) => {
-    const target = preferences.engines.find(engine => engine.name === name);
+  get: () => activeEngine.value.id,
+  set: (id: string) => {
+    const target = preferences.engines.find(engine => engine.id === id);
     if (target) selections.set(state.active, target.id);
   },
 });
 export const isChat = computed(() => activeEngine.value.kind === 'ai');
-export const placeholder = computed(() => isChat.value ? '向 ' + activeEngine.value.name + ' 提问' : '使用 ' + activeEngine.value.name + ' 搜索或输入网址');
+export const placeholder = computed(() => (isChat.value
+  ? t('engine.placeholderChat', { engine: engineDisplayName(activeEngine.value) })
+  : t('engine.placeholderSearch', { engine: engineDisplayName(activeEngine.value) })));
 
-export const orderedGroups = computed(() => (Object.keys(kindLabels) as EngineKind[]).map(kind => ({
-  label: kindLabels[kind],
+export const orderedGroups = computed(() => (Object.keys(kindKeys) as EngineKind[]).map(kind => ({
+  label: t(kindKeys[kind]),
   kind,
   items: preferences.order
     .map(id => preferences.engines.find(engine => engine.id === id))
@@ -158,25 +171,25 @@ watch(preferences, () => {
     localStorage.setItem(storageKey, JSON.stringify(preferences));
     message.value = '';
   } catch {
-    message.value = '搜索与AI引擎设置保存失败，更改仅在本次运行期间生效。';
+    message.value = t('engine.error.save');
   }
 });
 
 function validateInput(input: EngineInput, id?: string): string {
   const name = input.name.trim();
-  if (!name) return '请输入引擎名称。';
-  if (name.length > 64) return '引擎名称不能超过 64 个字符。';
+  if (!name) return t('engine.error.nameRequired');
+  if (name.length > 64) return t('engine.error.nameTooLong');
   if (preferences.engines.some(engine => engine.id !== id && engine.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
-    return '已存在同名引擎。';
+    return t('engine.error.duplicate');
   }
   const template = input.template.trim();
-  if (!/^https?:\/\//i.test(template)) return '搜索地址须为 http 或 https 链接。';
-  if (id !== 'doubao' && !template.includes('{query}')) return '搜索地址须包含 {query} 作为搜索词占位符。';
+  if (!/^https?:\/\//i.test(template)) return t('engine.error.invalidTemplate');
+  if (id !== 'doubao' && !template.includes('{query}')) return t('engine.error.missingQuery');
   try {
     const url = new URL(template.replaceAll('{query}', 'test'));
-    if (!['http:', 'https:'].includes(url.protocol)) return '搜索地址须为 http 或 https 链接。';
+    if (!['http:', 'https:'].includes(url.protocol)) return t('engine.error.invalidTemplate');
   } catch {
-    return '搜索地址格式不正确。';
+    return t('engine.error.invalidTemplateFormat');
   }
   return '';
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import type { AdblockPopupState } from '../api/bridge';
+import { setLanguage, t } from '../i18n';
 
 const state = reactive<AdblockPopupState>({ host: '', url: '', count: 0, domainCount: 0, items: [], rulesLabel: '', dark: false });
 const panelRef = ref<HTMLElement>();
@@ -24,6 +25,7 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 window.adblockPopup.onState(next => {
+  setLanguage(next.language);
   Object.assign(state, next);
   document.documentElement.dataset.theme = next.dark ? 'dark' : 'light';
   void nextTick(() => {
@@ -51,7 +53,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="overlay" @mousedown.self="act('close')">
-    <div ref="panelRef" class="adblock-panel" role="dialog" aria-label="广告过滤">
+    <div ref="panelRef" class="adblock-panel" role="dialog" :aria-label="t('adblock.title')">
       <header class="panel-header">
         <span class="shield" aria-hidden="true">
           <svg viewBox="0 0 24 24">
@@ -60,22 +62,22 @@ onBeforeUnmount(() => {
           </svg>
         </span>
         <div class="panel-titles">
-          <strong>广告过滤</strong>
+          <strong>{{ t('adblock.title') }}</strong>
           <span :title="state.url">{{ state.host }}</span>
         </div>
-        <button class="close" type="button" title="关闭" aria-label="关闭" @click="act('close')">
+        <button class="close" type="button" :title="t('site.close')" :aria-label="t('site.close')" @click="act('close')">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>
       </header>
       <section class="stats">
         <div class="stats-count">
           <span class="stats-number">{{ state.count }}</span>
-          <span class="stats-unit">个请求</span>
+          <span class="stats-unit">{{ t('adblock.unit') }}</span>
         </div>
-        <p>已在此网页拦截广告请求，涉及 {{ state.domainCount }} 个域名。</p>
+        <p>{{ t('adblock.summary', { domains: state.domainCount }) }}</p>
       </section>
       <section v-if="state.items.length" class="blocked">
-        <h2>已拦截的请求</h2>
+        <h2>{{ t('adblock.blocked') }}</h2>
         <ul class="item-list">
           <li v-for="item in state.items" :key="item.url" class="item" :title="item.url">
             <div class="item-main">
@@ -86,7 +88,7 @@ onBeforeUnmount(() => {
           </li>
         </ul>
       </section>
-      <footer class="panel-footer">过滤规则：{{ state.rulesLabel || '未启用' }}</footer>
+      <footer class="panel-footer">{{ t('adblock.rulesLabel', { rules: state.rulesLabel || t('adblock.none') }) }}</footer>
     </div>
   </div>
 </template>

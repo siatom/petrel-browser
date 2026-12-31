@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { activeEngine, defaultGoogleTemplate, engine, engineSpec, engineSpecOf, groups, isChat, placeholder } from '../store/engine';
+import { activeEngine, defaultGoogleTemplate, engine, engineDisplayName, engineSpec, engineSpecOf, groups, isChat, placeholder } from '../store/engine';
 import { bridge, type AddressSuggestion } from '../api/bridge';
 import { act, activeTab, state } from '../store/browser';
 import { onAddressInput, onFocus } from '../store/browser';
 import petrelIcon from '../../../assets/branding/petrel-icon-32.png';
+import { t } from '../i18n';
 
 const inputRef = ref<HTMLInputElement>();
 const suggestions = ref<AddressSuggestion[]>([]);
@@ -39,6 +40,7 @@ function openSiteControls(event: MouseEvent): void {
 }
 const blank = computed(() => Boolean(tab.value && !state.panel && !url.value && !tab.value.loading));
 const suggestionEngine = computed(() => blank.value ? engineSpec.value : 'Google');
+const engineLabel = computed(() => engineDisplayName(activeEngine.value));
 function changeEngine(): void {
   closeSuggestions();
   inputRef.value?.focus();
@@ -48,7 +50,7 @@ function changeEngine(): void {
 const starDisabled = computed(() => Boolean(tab.value?.error) || !/^https?:\/\//i.test(url.value));
 const adblockCount = computed(() => tab.value?.adblockCount ?? 0);
 const adblockVisible = computed(() => adblockCount.value > 0 && !state.panel && !tab.value?.error && !tab.value?.home);
-const adblockLabel = computed(() => '已过滤 ' + adblockCount.value + ' 个广告请求');
+const adblockLabel = computed(() => t('address.adblockCount', { count: adblockCount.value }));
 function openAdblock(event: MouseEvent): void {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
   act('adblock-popup', { x: rect.left, y: rect.bottom + 4 });
@@ -56,8 +58,8 @@ function openAdblock(event: MouseEvent): void {
 const readerActive = computed(() => Boolean(tab.value?.readerActive));
 const readerDisabled = computed(() => starDisabled.value || Boolean(state.panel) || Boolean(tab.value?.home) || tab.value?.readerAvailable === false);
 const readerVisible = computed(() => readerActive.value || !readerDisabled.value);
-const readerLabel = computed(() => readerActive.value ? '退出阅读模式' : '阅读模式');
-const readerTitle = computed(() => readerActive.value ? '退出阅读模式 (Esc)' : '阅读模式 (F9)');
+const readerLabel = computed(() => readerActive.value ? t('address.readerExit') : t('address.reader'));
+const readerTitle = computed(() => readerActive.value ? t('address.readerTitleExit') : t('address.readerTitle'));
 
 function syncAddress(): void {
   const input = inputRef.value;
@@ -229,10 +231,10 @@ function restore(): void {
   <form id="address-form" class="field" @submit.prevent="submit">
     <label v-if="blank" class="engine-picker" @pointerdown="closeSuggestions">
       <img :src="activeEngine.icon" width="16" height="16" alt="" draggable="false">
-      <select id="engine" v-model="engine" :title="'切换引擎 · ' + engine" :aria-label="'切换引擎，当前为 ' + engine" @change="changeEngine">
+      <select id="engine" v-model="engine" :title="t('address.switchEngineTitle', { engine: engineLabel })" :aria-label="t('address.switchEngineLabel', { engine: engineLabel })" @change="changeEngine">
         <optgroup v-for="group in groups" :key="group.label" :label="group.label">
-          <option v-for="item in group.items" :key="item.id" :value="item.name" :style="{ '--engine-icon': 'url(' + item.icon + ')' }">
-            {{ item.name }}
+          <option v-for="item in group.items" :key="item.id" :value="item.id" :style="{ '--engine-icon': 'url(' + item.icon + ')' }">
+            {{ engineDisplayName(item) }}
           </option>
         </optgroup>
       </select>
@@ -243,8 +245,8 @@ function restore(): void {
       type="button"
       id="site-controls"
       class="icon site-controls"
-      title="查看网站信息"
-      aria-label="查看网站信息"
+      :title="t('address.siteInfo')"
+      :aria-label="t('address.siteInfo')"
       aria-haspopup="dialog"
       @click="openSiteControls"
     >
@@ -257,8 +259,8 @@ function restore(): void {
     <input
       id="address"
       ref="inputRef"
-      aria-label="地址栏"
-      :placeholder="blank ? placeholder : '搜索或输入网址'"
+      :aria-label="t('address.label')"
+      :placeholder="blank ? placeholder : t('address.placeholder')"
       autocomplete="off"
       spellcheck="false"
       role="combobox"
@@ -274,8 +276,8 @@ function restore(): void {
       @compositionstart="startComposition"
       @compositionend="endComposition"
     >
-    <div id="address-options" class="sr-only" role="listbox" aria-label="地址建议" :hidden="!suggestions.length">
-      <div v-for="(row, index) in suggestions" :id="'address-option-' + index" :key="row.url" role="option" :aria-selected="selected === index">{{ row.title }}，{{ row.url }}</div>
+    <div id="address-options" class="sr-only" role="listbox" :aria-label="t('address.suggestions')" :hidden="!suggestions.length">
+      <div v-for="(row, index) in suggestions" :id="'address-option-' + index" :key="row.url" role="option" :aria-selected="selected === index">{{ row.title }}{{ t('address.suggestionSeparator') }}{{ row.url }}</div>
     </div>
     <button
       v-if="adblockVisible"

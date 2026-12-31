@@ -1,5 +1,6 @@
 const path = require('node:path');
 const { BrowserWindow, ipcMain, nativeTheme } = require('electron');
+const { t, getLanguage } = require('./i18n');
 
 function matchAddressSuggestions({ query, history, bookmarks, internalPages, resolveAddress }) {
   const term = query.trim().toLocaleLowerCase();
@@ -17,7 +18,7 @@ function matchAddressSuggestions({ query, history, bookmarks, internalPages, res
   };
   for (const row of history?.suggest ? history.suggest(query.trim(), 50) : history?.list(query.trim(), 0)?.rows ?? []) add('history', row.title, row.url, row.visitedAt);
   for (const item of bookmarks) if (item.url) add('bookmark', item.title, item.url, matches.get(item.url)?.visitedAt ?? 0);
-  for (const [name, title] of internalPages) add('page', title, 'petrel://' + name, 0);
+  for (const [name, title] of internalPages) add('page', t(title), 'petrel://' + name, 0);
   const rows = [...matches.values()].sort((left, right) =>
     right.score - left.score || right.visitedAt - left.visitedAt ||
     Number(right.type === 'bookmark') - Number(left.type === 'bookmark'));
@@ -48,7 +49,7 @@ function createAddressSuggestions({ owner, getHistory, getBookmarks, internalPag
 
   function update() {
     if (!snapshot || !ready || !popup || popup.isDestroyed() || !owner.isVisible() || !owner.isFocused()) return;
-    popup.webContents.send('address:state', { ...snapshot, dark: nativeTheme.shouldUseDarkColors });
+    popup.webContents.send('address:state', { ...snapshot, dark: nativeTheme.shouldUseDarkColors, language: getLanguage() });
     popup.showInactive();
   }
 

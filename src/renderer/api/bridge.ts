@@ -89,6 +89,10 @@ export interface TopSite {
 }
 
 export interface BrowserState {
+  language: string;
+  languagePreference: string;
+  systemLanguage: string;
+  languageMessage: string;
   bookmarkLinkCheck: {
     checking: boolean;
     completed: number;
@@ -234,6 +238,7 @@ export interface AddressSuggestionState {
   rows: AddressSuggestion[];
   selected: number;
   dark: boolean;
+  language?: string;
 }
 
 export interface ToolsMenuState {
@@ -245,6 +250,7 @@ export interface ToolsMenuState {
   devToolsOpen: boolean;
   canFind: boolean;
   dark: boolean;
+  language?: string;
 }
 
 export interface AdblockRuleState {
@@ -271,6 +277,7 @@ export interface AdblockPopupState {
   items: { url: string; host: string; path: string; count: number }[];
   rulesLabel: string;
   dark: boolean;
+  language?: string;
 }
 
 export interface SiteControlsState {
@@ -278,6 +285,7 @@ export interface SiteControlsState {
   host: string;
   secure: boolean;
   dark: boolean;
+  language?: string;
 }
 
 export interface Aria2State {

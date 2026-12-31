@@ -3,6 +3,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { app, net, shell } = require('electron');
 const { checkAria2, transfer } = require('./downloads');
+const { t } = require('./i18n');
 
 const githubUrl = 'https://github.com/siatom/petrel-browser';
 const releasesApi = 'https://api.github.com/repos/siatom/petrel-browser/releases/latest';
@@ -88,7 +89,7 @@ function createUpdater({ onChange, aria2Command }) {
       fs.writeFileSync(settingsFile + '.tmp', value ? '1' : '0', 'utf8');
       fs.renameSync(settingsFile + '.tmp', settingsFile);
     } catch {
-      state = { ...state, message: '无法保存自动检查更新设置。' };
+      state = { ...state, message: t('updater.error.saveAutoCheck') };
       emit();
       return;
     }
@@ -100,7 +101,7 @@ function createUpdater({ onChange, aria2Command }) {
   async function check(silent = false) {
     if (['checking', 'downloading', 'installing'].includes(state.status)) return;
     if (state.status === 'ready' && installPath) return;
-    state = { ...state, status: 'checking', message: silent ? state.message : '正在检查更新…', progress: 0 };
+    state = { ...state, status: 'checking', message: silent ? state.message : t('updater.status.checking'), progress: 0 };
     emit();
     try {
       const response = await net.fetch(releasesApi, {
@@ -125,8 +126,8 @@ function createUpdater({ onChange, aria2Command }) {
           canInstall: Boolean(pendingAsset),
           progress: 0,
           message: pendingAsset
-            ? `发现新版本 v${latest}，可下载并安装。`
-            : `发现新版本 v${latest}，当前平台没有可用的安装包，请前往发布页下载。`,
+            ? t('updater.status.newVersion', { version: latest })
+            : t('updater.status.newVersionNoAsset', { version: latest }),
         };
       } else {
         pendingAsset = null;
@@ -139,14 +140,14 @@ function createUpdater({ onChange, aria2Command }) {
           assetName: '',
           canInstall: false,
           progress: 0,
-          message: silent ? state.message : '当前已是最新版本。',
+          message: silent ? state.message : t('updater.status.latest'),
         };
       }
     } catch {
       if (silent) {
         state = { ...state, status: 'idle', message: '' };
       } else {
-        state = { ...state, status: 'error', message: '检查更新失败，请检查网络连接后重试。', progress: 0 };
+        state = { ...state, status: 'error', message: t('updater.status.checkFailed'), progress: 0 };
       }
     }
     emit();
@@ -157,7 +158,7 @@ function createUpdater({ onChange, aria2Command }) {
     const availability = await checkAria2(command);
     if (!availability.available) return false;
     fs.rmSync(target, { force: true });
-    state = { ...state, message: `正在通过 aria2c 下载 v${state.latestVersion}…` };
+    state = { ...state, message: t('updater.status.downloadingAria2', { version: state.latestVersion }) };
     emit();
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 10 * 60 * 1000);
@@ -200,7 +201,7 @@ function createUpdater({ onChange, aria2Command }) {
     if (state.status === 'downloading') return;
     if (state.status === 'ready' && installPath) return;
     if (!pendingAsset) {
-      state = { ...state, status: 'error', message: '没有可下载的更新安装包。' };
+      state = { ...state, status: 'error', message: t('updater.error.noAsset') };
       emit();
       return;
     }
@@ -209,7 +210,7 @@ function createUpdater({ onChange, aria2Command }) {
     const target = path.join(directory, path.basename(asset.name));
     const temporary = target + '.download';
     const userAgent = 'Petrel/' + state.version;
-    state = { ...state, status: 'downloading', progress: 0, message: `正在下载 v${state.latestVersion}…` };
+    state = { ...state, status: 'downloading', progress: 0, message: t('updater.status.downloading', { version: state.latestVersion }) };
     emit();
     try {
       fs.mkdirSync(directory, { recursive: true });
@@ -221,7 +222,7 @@ function createUpdater({ onChange, aria2Command }) {
       } else {
         const downloaded = await downloadViaAria2(asset, target, userAgent);
         if (!downloaded) {
-          state = { ...state, message: `正在下载 v${state.latestVersion}…` };
+          state = { ...state, message: t('updater.status.downloading', { version: state.latestVersion }) };
           emit();
           const response = await net.fetch(asset.browser_download_url, {
             headers: { 'User-Agent': userAgent },
@@ -254,22 +255,22 @@ function createUpdater({ onChange, aria2Command }) {
         }
       }
       installPath = target;
-      state = { ...state, status: 'ready', progress: 100, canInstall: true, assetName: asset.name, message: '更新安装包已下载，点击“安装更新”完成升级。' };
+      state = { ...state, status: 'ready', progress: 100, canInstall: true, assetName: asset.name, message: t('updater.status.ready') };
     } catch {
       fs.rmSync(temporary, { force: true });
-      state = { ...state, status: 'error', progress: 0, message: '下载更新失败，请检查网络连接后重试。' };
+      state = { ...state, status: 'error', progress: 0, message: t('updater.error.downloadFailed') };
     }
     emit();
   }
 
   function install() {
     if (state.status !== 'ready' || !installPath || !fs.existsSync(installPath)) {
-      state = { ...state, status: 'error', message: '更新安装包不存在，请重新检查更新。' };
+      state = { ...state, status: 'error', message: t('updater.error.installerMissing') };
       emit();
       return;
     }
     if (process.platform === 'win32') {
-      state = { ...state, status: 'installing', message: '正在静默安装更新，安装完成后将自动重启…' };
+      state = { ...state, status: 'installing', message: t('updater.status.installing') };
       emit();
       try {
         const child = spawn(installPath, ['--updated', '/S', '--force-run'], {
@@ -278,7 +279,7 @@ function createUpdater({ onChange, aria2Command }) {
           windowsHide: true,
         });
         child.once('error', () => {
-          state = { ...state, status: 'error', message: '无法启动安装程序。' };
+          state = { ...state, status: 'error', message: t('updater.error.launchFailed') };
           emit();
         });
         child.once('spawn', () => {
@@ -286,7 +287,7 @@ function createUpdater({ onChange, aria2Command }) {
         });
         child.unref();
       } catch {
-        state = { ...state, status: 'error', message: '无法启动安装程序。' };
+        state = { ...state, status: 'error', message: t('updater.error.launchFailed') };
         emit();
         return;
       }
@@ -295,16 +296,16 @@ function createUpdater({ onChange, aria2Command }) {
     const target = installPath;
     void shell.openPath(target).then(error => {
       state = error
-        ? { ...state, status: 'error', message: '无法打开安装包：' + error }
+        ? { ...state, status: 'error', message: t('updater.error.openFailed', { message: error }) }
         : {
             ...state,
             message: process.platform === 'darwin'
-              ? '已打开磁盘映像，请将 Petrel 拖入“应用程序”完成更新。'
-              : '已打开安装包，请按提示完成更新。',
+              ? t('updater.status.dmgOpened')
+              : t('updater.status.pkgOpened'),
           };
       emit();
     }).catch(() => {
-      state = { ...state, status: 'error', message: '无法打开安装包。' };
+      state = { ...state, status: 'error', message: t('updater.error.openInstallerFailed') };
       emit();
     });
   }
@@ -317,10 +318,10 @@ function createUpdater({ onChange, aria2Command }) {
       else if (action === 'auto-check') setAutoCheck(value === true);
       else if (action === 'open-github') await shell.openExternal(githubUrl);
       else if (action === 'open-release') await shell.openExternal(safeReleaseUrl());
-      else return { state: { ...state }, error: '不支持的操作。' };
+      else return { state: { ...state }, error: t('updater.error.unsupportedAction') };
       return { state: { ...state } };
     } catch {
-      return { state: { ...state }, error: '操作失败，请重试。' };
+      return { state: { ...state }, error: t('updater.error.actionFailed') };
     }
   }
 

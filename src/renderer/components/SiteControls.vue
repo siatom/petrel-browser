@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import type { SiteControlsState } from '../api/bridge';
+import { setLanguage, t } from '../i18n';
 
 const state = reactive<SiteControlsState>({ origin: '', host: '', secure: true, dark: false });
 const panelRef = ref<HTMLElement>();
@@ -8,10 +9,8 @@ const detailsOpen = ref(false);
 let resizeObserver: ResizeObserver | undefined;
 let focused = false;
 
-const status = computed(() => state.secure ? '连接是安全的' : '连接不安全');
-const statusDetail = computed(() => state.secure
-  ? '此连接使用 HTTPS 加密，传输的数据无法被他人读取或篡改。'
-  : '此连接未加密，请勿在此网站输入密码或支付信息。');
+const status = computed(() => state.secure ? t('site.secure') : t('site.insecure'));
+const statusDetail = computed(() => state.secure ? t('site.secureDetail') : t('site.insecureDetail'));
 
 function act(action: string, value?: unknown): void {
   window.siteControls.act(action, value);
@@ -47,6 +46,7 @@ watch(() => state.origin, origin => {
 });
 
 window.siteControls.onState(next => {
+  setLanguage(next.language);
   Object.assign(state, next);
   document.documentElement.dataset.theme = next.dark ? 'dark' : 'light';
   void nextTick(() => {
@@ -74,10 +74,10 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="overlay" @mousedown.self="act('close')">
-    <div ref="panelRef" class="site-panel" role="dialog" aria-label="网站信息">
+    <div ref="panelRef" class="site-panel" role="dialog" :aria-label="t('site.info')">
       <div class="site-header">
         <strong :title="state.origin">{{ state.host }}</strong>
-        <button class="close" type="button" title="关闭" aria-label="关闭" @click="act('close')">
+        <button class="close" type="button" :title="t('site.close')" :aria-label="t('site.close')" @click="act('close')">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>
       </div>
@@ -100,7 +100,7 @@ onBeforeUnmount(() => {
             <path d="M12 3a9 9 0 1 0 9 9 5 5 0 0 1-5-5 4 4 0 0 1-4-4Z"/>
             <path d="M8 10h.01M10 16h.01M15 14h.01"/>
           </svg>
-          <span class="row-label">Cookie 和网站数据</span>
+          <span class="row-label">{{ t('site.cookies') }}</span>
           <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
         </button>
       </div>

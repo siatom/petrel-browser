@@ -1,6 +1,16 @@
 const { ipcRenderer } = require('electron');
 
 if (process.isMainFrame && ['http:', 'https:'].includes(location.protocol)) {
+  let i18nMessages = null;
+  function resetI18nMessages() { i18nMessages = null; }
+  function t(key, vars) {
+    if (!i18nMessages) {
+      try { i18nMessages = ipcRenderer.sendSync('i18n:sync') || {}; } catch { i18nMessages = {}; }
+    }
+    let text = i18nMessages[key] ?? key;
+    if (vars) text = text.replace(/\{(\w+)\}/g, (match, name) => (vars[name] === undefined ? match : String(vars[name])));
+    return text;
+  }
   let active = false;
   let view = null;
   let fontSize = 18;
@@ -10,16 +20,16 @@ if (process.isMainFrame && ['http:', 'https:'].includes(location.protocol)) {
   let lineHeightKey = 'normal';
 
   const FONT_OPTIONS = [
-    { id: 'yahei', label: '微软雅黑', stack: '"Microsoft YaHei", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", sans-serif' },
-    { id: 'songti', label: '宋体', stack: 'Georgia, "Noto Serif SC", "Songti SC", "SimSun", "Microsoft YaHei UI", serif' },
-    { id: 'heiti', label: '黑体', stack: '"SimHei", "Heiti SC", "STHeiti", "Noto Sans SC", "Microsoft YaHei", sans-serif' },
-    { id: 'kaiti', label: '楷体', stack: '"KaiTi", "STKaiti", "Kaiti SC", "Noto Serif SC", "Microsoft YaHei UI", serif' },
-    { id: 'fangsong', label: '仿宋', stack: '"FangSong", "STFangsong", "Noto Serif SC", "Microsoft YaHei UI", serif' },
+    { id: 'yahei', labelKey: 'reader.font.yahei', stack: '"Microsoft YaHei", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", sans-serif' },
+    { id: 'songti', labelKey: 'reader.font.songti', stack: 'Georgia, "Noto Serif SC", "Songti SC", "SimSun", "Microsoft YaHei UI", serif' },
+    { id: 'heiti', labelKey: 'reader.font.heiti', stack: '"SimHei", "Heiti SC", "STHeiti", "Noto Sans SC", "Microsoft YaHei", sans-serif' },
+    { id: 'kaiti', labelKey: 'reader.font.kaiti', stack: '"KaiTi", "STKaiti", "Kaiti SC", "Noto Serif SC", "Microsoft YaHei UI", serif' },
+    { id: 'fangsong', labelKey: 'reader.font.fangsong', stack: '"FangSong", "STFangsong", "Noto Serif SC", "Microsoft YaHei UI", serif' },
   ];
   const LINE_HEIGHT_OPTIONS = [
-    { id: 'normal', label: '标准', value: 1.9, lines: [4, 9.3, 14.7, 20] },
-    { id: 'loose', label: '更宽', value: 2.3, lines: [4, 12, 20] },
-    { id: 'tight', label: '更紧', value: 1.55, lines: [4, 8, 12, 16, 20] },
+    { id: 'normal', labelKey: 'reader.lineHeight.normal', value: 1.9, lines: [4, 9.3, 14.7, 20] },
+    { id: 'loose', labelKey: 'reader.lineHeight.loose', value: 2.3, lines: [4, 12, 20] },
+    { id: 'tight', labelKey: 'reader.lineHeight.tight', value: 1.55, lines: [4, 8, 12, 16, 20] },
   ];
 
   const NOISE_SELECTOR = [
@@ -543,8 +553,8 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
     root.style.setProperty('--reader-line-height', String(option.value));
     const button = root.querySelector('[data-reader-action="line-height"]');
     if (button) {
-      button.title = '行距：' + option.label;
-      button.setAttribute('aria-label', '切换行距，当前为' + option.label);
+      button.title = t('reader.lineHeightTitle', { label: t(option.labelKey) });
+      button.setAttribute('aria-label', t('reader.lineHeightSwitch', { label: t(option.labelKey) }));
       const svg = button.querySelector('svg');
       if (svg) setMenuIcon(svg, option.lines);
     }
@@ -560,8 +570,8 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
     root.style.setProperty('--reader-font', font.stack);
     const button = root.querySelector('[data-reader-action="font"]');
     if (button) {
-      button.title = '字体：' + font.label;
-      button.setAttribute('aria-label', '切换字体，当前为' + font.label);
+      button.title = t('reader.fontTitle', { font: t(font.labelKey) });
+      button.setAttribute('aria-label', t('reader.fontSwitch', { font: t(font.labelKey) }));
     }
     for (const option of root.querySelectorAll('.petrel-reader-font-option')) {
       const selected = option.dataset.font === font.id;
@@ -580,41 +590,41 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
       <div class="petrel-reader-bar">
         <div class="petrel-reader-brand">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>
-          <span>阅读模式</span>
+          <span>${t('reader.title')}</span>
         </div>
         <div class="petrel-reader-meta"></div>
         <div class="petrel-reader-actions">
           <span class="petrel-reader-font-wrap petrel-reader-menu-wrap">
-            <button type="button" class="petrel-reader-btn" data-reader-action="font" title="字体：微软雅黑" aria-label="切换字体，当前为微软雅黑" aria-haspopup="menu" aria-expanded="false">
+            <button type="button" class="petrel-reader-btn" data-reader-action="font" title="${t('reader.fontTitle', { font: t('reader.font.yahei') })}" aria-label="${t('reader.fontSwitch', { font: t('reader.font.yahei') })}" aria-haspopup="menu" aria-expanded="false">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg>
             </button>
-            <div class="petrel-reader-font-menu petrel-reader-menu" role="menu" aria-label="阅读字体"></div>
+            <div class="petrel-reader-font-menu petrel-reader-menu" role="menu" aria-label="${t('reader.fontMenu')}"></div>
           </span>
-          <button type="button" class="petrel-reader-btn" data-reader-action="smaller" title="减小字号" aria-label="减小字号">
+          <button type="button" class="petrel-reader-btn" data-reader-action="smaller" title="${t('reader.smaller')}" aria-label="${t('reader.smaller')}">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2.5 17 4-10 4 10"/><path d="M4 13.5h5"/><path d="M14 12h7"/></svg>
           </button>
-          <button type="button" class="petrel-reader-btn" data-reader-action="larger" title="增大字号" aria-label="增大字号">
+          <button type="button" class="petrel-reader-btn" data-reader-action="larger" title="${t('reader.larger')}" aria-label="${t('reader.larger')}">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2.5 17 4-10 4 10"/><path d="M4 13.5h5"/><path d="M17.5 8v8"/><path d="M13.5 12h8"/></svg>
           </button>
           <span class="petrel-reader-line-wrap petrel-reader-menu-wrap">
-            <button type="button" class="petrel-reader-btn" data-reader-action="line-height" title="行距：标准" aria-label="切换行距，当前为标准" aria-haspopup="menu" aria-expanded="false">
+            <button type="button" class="petrel-reader-btn" data-reader-action="line-height" title="${t('reader.lineHeightTitle', { label: t('reader.lineHeight.normal') })}" aria-label="${t('reader.lineHeightSwitch', { label: t('reader.lineHeight.normal') })}" aria-haspopup="menu" aria-expanded="false">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16"/><path d="M4 9.3h16"/><path d="M4 14.7h16"/><path d="M4 20h16"/></svg>
             </button>
-            <div class="petrel-reader-line-menu petrel-reader-menu" role="menu" aria-label="阅读行距"></div>
+            <div class="petrel-reader-line-menu petrel-reader-menu" role="menu" aria-label="${t('reader.lineHeightMenu')}"></div>
           </span>
-          <button type="button" class="petrel-reader-btn" data-reader-action="width" title="切换到宽版" aria-label="切换到宽版">
+          <button type="button" class="petrel-reader-btn" data-reader-action="width" title="${t('reader.wide')}" aria-label="${t('reader.wide')}">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v14"/><path d="M21 5v14"/><path d="M7 12h10"/><path d="m9 10-2 2 2 2"/><path d="m15 10 2 2-2 2"/></svg>
           </button>
-          <button type="button" class="petrel-reader-btn" data-reader-action="theme" title="切换配色" aria-label="切换配色">
+          <button type="button" class="petrel-reader-btn" data-reader-action="theme" title="${t('reader.theme')}" aria-label="${t('reader.theme')}">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/></svg>
           </button>
-          <button type="button" class="petrel-reader-btn petrel-reader-close" data-reader-action="close" title="退出阅读模式 (Esc)" aria-label="退出阅读模式">
+          <button type="button" class="petrel-reader-btn petrel-reader-close" data-reader-action="close" title="${t('reader.closeTitle')}" aria-label="${t('reader.close')}">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
           </button>
         </div>
       </div>`;
-    const host = location.hostname.replace(/^www\./i, '') || '当前网页';
-    root.querySelector('.petrel-reader-meta').textContent = host + ' · 约 ' + extracted.minutes + ' 分钟';
+    const host = location.hostname.replace(/^www\./i, '') || t('reader.currentPage');
+    root.querySelector('.petrel-reader-meta').textContent = t('reader.meta', { host, minutes: extracted.minutes });
     const article = document.createElement('article');
     article.className = 'petrel-reader-article';
     if (extracted.title) {
@@ -644,7 +654,7 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
       button.setAttribute('role', 'menuitemradio');
       button.style.fontFamily = option.stack;
       const label = document.createElement('span');
-      label.textContent = option.label;
+      label.textContent = t(option.labelKey);
       button.appendChild(label);
       button.appendChild(menuCheck());
       button.addEventListener('click', () => {
@@ -668,7 +678,7 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
       setMenuIcon(icon, option.lines);
       button.appendChild(icon);
       const label = document.createElement('span');
-      label.textContent = option.label;
+      label.textContent = t(option.labelKey);
       button.appendChild(label);
       button.appendChild(menuCheck());
       button.addEventListener('click', () => {
@@ -714,7 +724,7 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
     root.querySelector('[data-reader-action="width"]').addEventListener('click', event => {
       wide = !wide;
       root.dataset.readerWidth = wide ? 'wide' : 'standard';
-      const label = wide ? '切换到标准宽度' : '切换到宽版';
+      const label = wide ? t('reader.standard') : t('reader.wide');
       const button = event.currentTarget;
       button.title = label;
       button.setAttribute('aria-label', label);
@@ -751,7 +761,7 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
     document.body.appendChild(root);
     document.documentElement.setAttribute('data-petrel-reader', '');
     document.body.setAttribute('data-petrel-reader', '');
-    view = { root, sheet, playing, scrollX, scrollY };
+    view = { root, sheet, playing, scrollX, scrollY, extracted };
     active = true;
     root.scrollTop = 0;
     return {
@@ -788,6 +798,16 @@ html[data-petrel-reader]::before, html[data-petrel-reader]::after { display: non
     if (notify) ipcRenderer.send('page:reader', { action: 'closed' });
     return { action: 'closed', active: false };
   }
+
+  ipcRenderer.on('i18n:changed', () => {
+    resetI18nMessages();
+    if (!active || !view?.extracted) return;
+    const previous = view.root;
+    const next = createReaderRoot(view.extracted);
+    next.scrollTop = previous.scrollTop;
+    previous.replaceWith(next);
+    view.root = next;
+  });
 
   ipcRenderer.on('reader:command', (_event, command) => {
     if (!command || typeof command !== 'object') return;

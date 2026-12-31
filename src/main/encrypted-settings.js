@@ -1,10 +1,11 @@
 const fs = require('node:fs/promises');
 const { safeStorage } = require('electron');
+const { t } = require('./i18n');
 
 async function openEncryptedSettings(file, normalize) {
   if (!await safeStorage.isAsyncEncryptionAvailable() ||
       (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')) {
-    throw new Error('系统加密服务不可用，无法保存设置。');
+    throw new Error(t('encrypted.error.unavailable'));
   }
   let settings = null;
   let queue = Promise.resolve();
@@ -12,7 +13,7 @@ async function openEncryptedSettings(file, normalize) {
     const { result } = await safeStorage.decryptStringAsync(await fs.readFile(file));
     settings = normalize(JSON.parse(result));
   } catch (error) {
-    if (error.code !== 'ENOENT') throw new Error('无法读取加密设置。');
+    if (error.code !== 'ENOENT') throw new Error(t('encrypted.error.readFailed'));
   }
   return {
     read: () => settings && { ...settings },

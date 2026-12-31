@@ -4,6 +4,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
+const { t } = require('./i18n');
 
 function createControl() {
   let paused = false;
@@ -77,30 +78,30 @@ function checkAria2(command) {
     try {
       child = spawn(command, ['--version'], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch {
-      finish({ available: false, version: '', error: '无法执行 aria2c 命令。' });
+      finish({ available: false, version: '', error: t('aria2.check.failed') });
       return;
     }
     let output = '';
     const timer = setTimeout(() => {
       child.kill();
-      finish({ available: false, version: '', error: '检查 aria2c 超时。' });
+      finish({ available: false, version: '', error: t('aria2.check.timeout') });
     }, 5000);
     child.stdout.setEncoding('utf8');
     child.stderr.resume();
     child.stdout.on('data', chunk => { output += chunk; });
     child.once('error', error => {
       clearTimeout(timer);
-      finish({ available: false, version: '', error: error.code === 'ENOENT' ? '未找到 aria2c 可执行文件。' : '无法执行 aria2c 命令。' });
+      finish({ available: false, version: '', error: error.code === 'ENOENT' ? t('aria2.check.notFound') : t('aria2.check.failed') });
     });
     child.once('close', code => {
       clearTimeout(timer);
       if (code !== 0) {
-        finish({ available: false, version: '', error: 'aria2c 无法正常运行。' });
+        finish({ available: false, version: '', error: t('aria2.check.broken') });
         return;
       }
       const match = output.match(/aria2\s+version\s+([^\s]+)/i);
       if (!match) {
-        finish({ available: false, version: '', error: '指定的程序不是 aria2c。' });
+        finish({ available: false, version: '', error: t('aria2.check.notAria2') });
         return;
       }
       finish({ available: true, version: match[1], error: '' });
@@ -170,14 +171,14 @@ async function transfer({ url, destination, expectedSize, mimeType, cookies, use
     }
 
     const size = (await fs.stat(staging)).size;
-    if (expectedSize > 0 && size !== expectedSize) throw new Error('下载文件长度不符');
+    if (expectedSize > 0 && size !== expectedSize) throw new Error(t('download.error.sizeMismatch'));
     if (!expectedSize && mimeType !== 'text/html') {
       const file = await fs.open(staging, 'r');
       try {
         const prefix = Buffer.alloc(512);
         const { bytesRead } = await file.read(prefix, 0, prefix.length, 0);
         if (/^\s*<(?:!doctype\s+html|html\b)/i.test(prefix.toString('utf8', 0, bytesRead))) {
-          throw new Error('下载返回了 HTML 页面');
+          throw new Error(t('download.error.htmlResponse'));
         }
       } finally {
         await file.close();
@@ -296,7 +297,7 @@ function createDownloads({ dialog, window, session, downloadsPath, file, aria2Co
     if (!ask) destination = uniqueDestination(baseDirectory, name);
     if (!destination) {
       destination = dialog.showSaveDialogSync(window, {
-        title: '保存下载',
+        title: t('download.dialog.saveTitle'),
         defaultPath: path.join(ask ? baseDirectory : downloadsPath, name),
       }) || '';
     }

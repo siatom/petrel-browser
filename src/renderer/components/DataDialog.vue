@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { bridge } from '../api/bridge';
 import { act } from '../store/browser';
+import { t } from '../i18n';
 
 const { origin } = defineProps<{ origin: string }>();
 const minutes = ref(0);
-const ranges = [[15, '15 分钟'], [60, '1 小时'], [1440, '24 小时'], [10080, '7 天'], [40320, '4 周'], [0, '所有时间']] as const;
+const ranges = computed(() => [[15, t('data.range.15m')], [60, t('data.range.1h')], [1440, t('data.range.24h')], [10080, t('data.range.7d')], [40320, t('data.range.4w')], [0, t('data.range.all')]] as const);
 
 function unavailable(key: string) {
   return minutes.value !== 0 && (key === 'sites' || key === 'cache');
@@ -23,16 +24,16 @@ const icons: Record<string, string> = {
   downloads: 'M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4',
   passwords: 'M14 13a6 6 0 1 0-3-3l-8 8v3h4v-3h3v-2l4-3ZM17 7h.01',
 };
-const options = [...(origin ? [
-  ['sites', 'Cookie 和网站数据', '可能会退出登录。共享 Cookie 的子域名也可能受到影响。'],
-  ['cache', '缓存的图片和文件', '重新加载时将从网站获取资源。'],
-  ['history', '浏览历史记录', '删除该网站的访问记录及最近关闭的标签页记录。'],
+const options = computed(() => [...(origin ? [
+  ['sites', t('data.option.sites.title'), t('data.option.sites.hint')],
+  ['cache', t('data.option.cache.title'), t('data.option.cache.hint')],
+  ['history', t('data.option.history.title'), t('data.option.history.hint')],
 ] : [
-  ['history', '浏览历史记录', '清除访问记录和最近关闭的标签页记录。'],
-  ['sites', 'Cookie 和其他网站数据', '清除本机网站数据，可能会退出大多数网站。'],
-  ['cache', '缓存的图片和文件', '下次访问时，部分网页的加载速度可能会变慢。'],
-  ['downloads', '下载记录', '保留已下载的文件和正在进行的下载。'],
-]), ['passwords', '已保存的密码', '按上次保存时间删除。无时间记录的密码仅在“所有时间”删除。']] as const;
+  ['history', t('data.option.historyAll.title'), t('data.option.historyAll.hint')],
+  ['sites', t('data.option.sitesAll.title'), t('data.option.sitesAll.hint')],
+  ['cache', t('data.option.cacheAll.title'), t('data.option.cacheAll.hint')],
+  ['downloads', t('data.option.downloads.title'), t('data.option.downloads.hint')],
+]), ['passwords', t('data.option.passwords.title'), t('data.option.passwords.hint')]] as const);
 const dialog = ref<HTMLDialogElement>();
 const selected = ref(origin ? ['sites', 'cache'] : ['history', 'cache']);
 const busy = ref(false);
@@ -53,7 +54,7 @@ async function remove() {
     if (result.error) error.value = result.error;
     else act('dismiss-data-dialog');
   } catch {
-    error.value = '无法完成删除，请重试。';
+    error.value = t('data.error.failed');
   } finally {
     busy.value = false;
   }
@@ -64,28 +65,28 @@ async function remove() {
 <template>
   <dialog ref="dialog" aria-labelledby="data-title" @cancel.prevent="dismiss">
     <div class="content">
-      <h2 id="data-title">{{ origin ? '删除当前网站的浏览数据' : '删除浏览数据' }}</h2>
+      <h2 id="data-title">{{ origin ? t('data.title.site') : t('data.title.all') }}</h2>
       <div v-if="origin" class="origin" dir="ltr">{{ origin }}</div>
-      <h3>时间范围</h3>
-      <div class="range" role="group" aria-label="时间范围">
+      <h3>{{ t('data.rangeLabel') }}</h3>
+      <div class="range" role="group" :aria-label="t('data.rangeLabel')">
         <button v-for="[value, name] in ranges" :key="value" type="button"
           :aria-pressed="minutes === value" :disabled="busy" @click="changeRange(value)">
           {{ name }}
         </button>
       </div>
-      <h3>数据类型 <span aria-live="polite">已选 {{ selected.length }} 项</span></h3>
+      <h3>{{ t('data.typesLabel') }} <span aria-live="polite">{{ t('data.selectedCount', { count: selected.length }) }}</span></h3>
       <label v-for="[key, title, hint] in options" :key="key">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons[key]" /></svg>
-        <span>{{ title }}<small>{{ unavailable(key) ? '仅在选择“所有时间”时可删除。' : hint }}</small></span>
+        <span>{{ title }}<small>{{ unavailable(key) ? t('data.onlyAllTime') : hint }}</small></span>
         <input v-model="selected" type="checkbox" :value="key" :disabled="busy || unavailable(key)">
       </label>
     </div>
     <div class="actions">
       <p v-if="error" role="alert">{{ error }}</p>
-      <p v-else-if="selected.includes('passwords')" class="warning">已删除的密码无法恢复</p>
-      <p v-else-if="origin">删除后自动刷新当前网页</p>
-      <button :disabled="busy" @click="dismiss">取消</button>
-      <button :disabled="busy || !selected.length" @click="remove">{{ busy ? '正在删除…' : '删除数据' }}</button>
+      <p v-else-if="selected.includes('passwords')" class="warning">{{ t('data.warningPasswords') }}</p>
+      <p v-else-if="origin">{{ t('data.refreshNote') }}</p>
+      <button :disabled="busy" @click="dismiss">{{ t('common.cancel') }}</button>
+      <button :disabled="busy || !selected.length" @click="remove">{{ busy ? t('data.deleting') : t('data.delete') }}</button>
     </div>
   </dialog>
 </template>

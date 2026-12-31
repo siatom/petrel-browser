@@ -7,8 +7,13 @@ import {
   type DownloadRow,
   type TabState,
 } from '../api/bridge';
+import { setLanguage } from '../i18n';
 
 export const state = reactive<BrowserState>({
+  language: 'zh-CN',
+  languagePreference: 'system',
+  systemLanguage: 'zh-CN',
+  languageMessage: '',
   pageControls: { zoomFactor: 1, canZoomIn: false, canZoomOut: false, canResetZoom: false, fullScreen: false, devToolsOpen: false },
   theme: { mode: 'system', dark: false, message: '' },
   font: { size: 16, standard: '', serif: '', sansSerif: '', monospace: '', math: '', message: '' },
@@ -106,6 +111,7 @@ function applyState(next: BrowserStateUpdate): void {
   }
   const { tabs: _tabs, tabUpdates: _tabUpdates, ...rest } = next;
   Object.assign(state, rest);
+  if (next.language) setLanguage(next.language);
   if (next.theme) document.documentElement.dataset.theme = next.theme.dark ? 'dark' : 'light';
 }
 

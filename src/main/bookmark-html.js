@@ -1,4 +1,5 @@
 const { randomUUID } = require('node:crypto');
+const { t } = require('./i18n');
 
 function exportBookmarks(bookmarks) {
   const escape = value => value.replace(/[&<>"']/g, char => ({
@@ -12,8 +13,8 @@ function exportBookmarks(bookmarks) {
   const lines = [
     '<!DOCTYPE NETSCAPE-Bookmark-file-1>',
     '<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">',
-    '<TITLE>书签</TITLE>',
-    '<H1>书签</H1>',
+    `<TITLE>${t('bookmark.html.title')}</TITLE>`,
+    `<H1>${t('bookmark.html.title')}</H1>`,
   ];
   function section(parentId, depth) {
     const indent = '    '.repeat(depth);
@@ -80,7 +81,7 @@ async function importBookmarks(html, httpUrl) {
         const toolbar = !parentId && heading.attrs.some(attribute =>
           attribute.name === 'personal_toolbar_folder' && attribute.value.toLowerCase() === 'true');
         const id = toolbar ? undefined : randomUUID();
-        if (!toolbar) bookmarks.push({ id, title: label(heading) || '未命名文件夹', ...(parentId && { parentId }) });
+        if (!toolbar) bookmarks.push({ id, title: label(heading) || t('bookmark.html.untitledFolder'), ...(parentId && { parentId }) });
         visit(child, id);
         pendingFolder = child.childNodes.some(candidate => candidate.tagName === 'dl') ? undefined : { parentId: id };
       } else if (child.tagName === 'dl' && pendingFolder) {

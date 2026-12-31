@@ -17,6 +17,17 @@ function applyPalette(line) {
 }
 
 const { ipcRenderer } = require('electron');
+let i18nMessages = null;
+function resetI18nMessages() { i18nMessages = null; }
+function t(key, vars) {
+  if (!i18nMessages) {
+    try { i18nMessages = ipcRenderer.sendSync('i18n:sync') || {}; } catch { i18nMessages = {}; }
+  }
+  let text = i18nMessages[key] ?? key;
+  if (vars) text = text.replace(/\{(\w+)\}/g, (match, name) => (vars[name] === undefined ? match : String(vars[name])));
+  return text;
+}
+ipcRenderer.on('i18n:changed', resetI18nMessages);
 const palettes = [
   {},
   {borderInlineStartColor: '#4384dc', backgroundColor: 'rgba(54,133,238,.11)'},
@@ -181,11 +192,11 @@ async function toggle(source) {
   const text = control ? controlText(source) : source.innerText.trim()
   if (!text) return
   const {host, line} = renderTranslation(source, control)
-  line.textContent = "正在翻译…"
+  line.textContent = t('translation.page.loading')
   if (text.length > 12000) {
     line.dataset.error = "true"
     applyPalette(line)
-    line.textContent = "文本超过 12,000 个字符，请选择较短的内容。"
+    line.textContent = t('translation.page.tooLong')
     return
   }
   try {
@@ -198,7 +209,7 @@ async function toggle(source) {
       applyPalette(line)
     }
   } catch {
-    line.textContent = "翻译连接已中断，请刷新网页后重试。"
+    line.textContent = t('translation.page.disconnected')
   }
 }
 

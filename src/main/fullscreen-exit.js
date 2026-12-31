@@ -8,6 +8,8 @@ function createFullscreenExit({ owner, rendererUrl }) {
   let popup;
   let bounds;
 
+  const resolveUrl = () => (typeof rendererUrl === 'function' ? rendererUrl() : rendererUrl);
+
   const trusted = event => popup && !popup.isDestroyed() &&
     event.sender === popup.webContents && event.senderFrame === popup.webContents.mainFrame;
 
@@ -30,7 +32,7 @@ function createFullscreenExit({ owner, rendererUrl }) {
       popup = undefined;
       bounds = undefined;
     });
-    popup.loadURL(rendererUrl).catch(() => {});
+    popup.loadURL(resolveUrl()).catch(() => {});
   }
 
   function show(target) {

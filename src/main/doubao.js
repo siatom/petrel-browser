@@ -1,3 +1,5 @@
+const { t } = require('./i18n');
+
 async function fillChat(prompt) {
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -27,8 +29,8 @@ async function sendDoubao(page, prompt) {
   if (filled || page.isDestroyed()) return;
   const { dialog, clipboard } = require('electron');
   const { response } = await dialog.showMessageBox({
-    message: '豆包未能填入问题，请检查登录状态或已有草稿。',
-    buttons: ['复制问题', '取消'], cancelId: 1,
+    message: t('doubao.dialog.message'),
+    buttons: [t('doubao.dialog.copy'), t('common.cancel')], cancelId: 1,
   });
   if (response === 0) clipboard.writeText(prompt);
 }

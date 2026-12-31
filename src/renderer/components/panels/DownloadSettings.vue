@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { bridge } from '../../api/bridge';
 import type { Aria2State, DownloadSettingsState } from '../../api/bridge';
 import { state } from '../../store/browser';
+import { t } from '../../i18n';
 
 const props = defineProps<{ active: boolean }>();
 const settings = ref<DownloadSettingsState | null>(null);
@@ -15,13 +16,13 @@ const aria2Message = ref('');
 const aria2Busy = ref(false);
 
 const directoryText = computed(() => {
-  if (!settings.value) return '正在读取下载设置…';
+  if (!settings.value) return t('downloadSettings.loading');
   return settings.value.directory || settings.value.systemDirectory;
 });
 const directoryHint = computed(() => {
   if (!settings.value) return '';
-  if (settings.value.ask) return '下载时仍会弹出“另存为”对话框，并默认定位到此目录。';
-  return '下载会直接保存到此目录，重名文件会自动追加序号。';
+  if (settings.value.ask) return t('downloadSettings.askHint');
+  return t('downloadSettings.directHint');
 });
 
 async function loadSettings(): Promise<void> {
@@ -32,7 +33,7 @@ async function loadSettings(): Promise<void> {
       if (result.settings.message) message.value = result.settings.message;
     }
   } catch {
-    message.value = '无法读取下载设置。';
+    message.value = t('downloadSettings.readFailed');
   }
 }
 
@@ -44,7 +45,7 @@ async function saveSettings(value: { directory?: string; ask?: boolean }): Promi
     if (result.settings) settings.value = result.settings;
     message.value = result.error ?? '';
   } catch {
-    message.value = '无法保存下载设置。';
+    message.value = t('downloadSettings.saveFailed');
   } finally {
     busy.value = false;
   }
@@ -58,7 +59,7 @@ async function chooseDirectory(): Promise<void> {
     if (result.settings) settings.value = result.settings;
     if (!result.canceled) message.value = result.error ?? '';
   } catch {
-    message.value = '无法选择下载目录。';
+    message.value = t('downloadSettings.chooseFailed');
   } finally {
     choosing.value = false;
   }
@@ -84,7 +85,7 @@ async function refreshAria2(action: 'read' | 'check' | 'save', value?: string): 
     }
     aria2Message.value = result.error ?? '';
   } catch {
-    aria2Message.value = '无法读取下载引擎设置。';
+    aria2Message.value = t('downloadSettings.aria2ReadFailed');
   } finally {
     aria2Busy.value = false;
   }
@@ -113,13 +114,13 @@ watch([() => state.panel === 'settings', () => props.active], ([open, active]) =
 </script>
 
 <template>
-  <div id="settings-section-downloads" class="settings-section" role="tabpanel" aria-label="下载">
+  <div id="settings-section-downloads" class="settings-section" role="tabpanel" :aria-label="t('downloadSettings.sectionLabel')">
     <div class="settings-card">
-      <h2>保存位置</h2>
-      <p>设置下载文件的默认保存目录，以及每次下载时是否询问保存位置。</p>
+      <h2>{{ t('downloadSettings.locationSection') }}</h2>
+      <p>{{ t('downloadSettings.locationDescription') }}</p>
       <div class="download-setting-row">
         <div class="download-setting-info">
-          <span class="download-setting-label">默认下载目录</span>
+          <span class="download-setting-label">{{ t('downloadSettings.defaultDirectory') }}</span>
           <span class="download-setting-path" :title="settings?.effectiveDirectory || ''">{{ directoryText }}</span>
           <span v-if="directoryHint" class="download-setting-hint">{{ directoryHint }}</span>
         </div>
@@ -127,8 +128,8 @@ watch([() => state.panel === 'settings', () => props.active], ([open, active]) =
           <button
             type="button"
             class="icon"
-            title="更改下载目录"
-            aria-label="更改下载目录"
+            :title="t('downloadSettings.changeDirectory')"
+            :aria-label="t('downloadSettings.changeDirectory')"
             :disabled="!settings || busy || choosing"
             @click="chooseDirectory"
           >
@@ -139,8 +140,8 @@ watch([() => state.panel === 'settings', () => props.active], ([open, active]) =
           <button
             type="button"
             class="icon"
-            title="恢复系统默认下载目录"
-            aria-label="恢复系统默认下载目录"
+            :title="t('downloadSettings.resetDirectory')"
+            :aria-label="t('downloadSettings.resetDirectory')"
             :disabled="!settings?.directory || busy || choosing"
             @click="resetDirectory"
           >
@@ -159,28 +160,28 @@ watch([() => state.panel === 'settings', () => props.active], ([open, active]) =
           @change="toggleAsk"
         >
         <span class="settings-switch-text">
-          <strong>下载前询问保存位置</strong>
-          <span>开启后每次下载都会弹出“另存为”对话框；关闭后直接保存到默认下载目录。</span>
+          <strong>{{ t('downloadSettings.askLabel') }}</strong>
+          <span>{{ t('downloadSettings.askDescription') }}</span>
         </span>
       </label>
       <p v-if="message" class="settings-meta adblock-message" role="alert">{{ message }}</p>
     </div>
     <div class="settings-card">
-      <h2>下载引擎</h2>
-      <p>使用 aria2c 进行多线程下载，不可用时自动回退到浏览器内置下载。留空则使用系统 PATH 中的 aria2c。</p>
+      <h2>{{ t('downloadSettings.engineSection') }}</h2>
+      <p>{{ t('downloadSettings.engineDescription') }}</p>
       <div class="download-controls" :class="{ 'is-unavailable': aria2 && !aria2.available }">
         <span class="download-engine-dot" :class="{ 'is-ok': aria2?.available, 'is-busy': aria2Busy }" aria-hidden="true"></span>
         <span class="download-engine-label">aria2c</span>
         <span class="download-engine-detail">
-          <template v-if="!aria2">正在检查 aria2c…</template>
-          <template v-else-if="aria2.available">{{ aria2.version ? 'aria2c ' + aria2.version : 'aria2c 可用' }} · {{ aria2.resolved || aria2.command }}</template>
-          <template v-else>{{ aria2.error || 'aria2c 不可用' }} · {{ aria2.command }}</template>
+          <template v-if="!aria2">{{ t('downloadSettings.engineChecking') }}</template>
+          <template v-else-if="aria2.available">{{ aria2.version ? 'aria2c ' + aria2.version : t('downloadSettings.engineAvailable') }} · {{ aria2.resolved || aria2.command }}</template>
+          <template v-else>{{ aria2.error || t('downloadSettings.engineUnavailable') }} · {{ aria2.command }}</template>
         </span>
         <button
           type="button"
           class="icon"
-          title="检查 aria2c"
-          aria-label="检查 aria2c 是否可用"
+          :title="t('downloadSettings.checkEngine')"
+          :aria-label="t('downloadSettings.checkEngineLabel')"
           :disabled="aria2Busy"
           @click="checkAria2"
         >
@@ -196,19 +197,19 @@ watch([() => state.panel === 'settings', () => props.active], ([open, active]) =
         <input
           v-model="aria2Path"
           type="text"
-          aria-label="aria2c 可执行文件路径"
-          placeholder="aria2c 可执行文件路径，留空使用 PATH 中的 aria2c"
+          :aria-label="t('downloadSettings.enginePathLabel')"
+          :placeholder="t('downloadSettings.enginePathPlaceholder')"
           autocomplete="off"
           spellcheck="false"
         >
-        <button type="submit" class="icon" title="保存路径" aria-label="保存 aria2c 路径" :disabled="aria2Busy">
+        <button type="submit" class="icon" :title="t('downloadSettings.savePath')" :aria-label="t('downloadSettings.savePathLabel')" :disabled="aria2Busy">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
         </button>
         <button
           type="button"
           class="icon"
-          title="恢复默认"
-          aria-label="恢复默认 aria2c 路径"
+          :title="t('downloadSettings.resetDefault')"
+          :aria-label="t('downloadSettings.resetDefaultLabel')"
           :disabled="aria2Busy || !aria2?.custom"
           @click="resetAria2"
         >
@@ -218,7 +219,7 @@ watch([() => state.panel === 'settings', () => props.active], ([open, active]) =
           </svg>
         </button>
       </form>
-      <p v-if="aria2 && aria2.fromEnv" class="download-setting-hint">当前使用环境变量 PETREL_ARIA2C 指定的 aria2c。</p>
+      <p v-if="aria2 && aria2.fromEnv" class="download-setting-hint">{{ t('downloadSettings.envHint') }}</p>
       <p v-if="aria2Message" class="settings-meta adblock-message" role="alert">{{ aria2Message }}</p>
     </div>
   </div>

@@ -6,12 +6,15 @@ import defaultTabIcon from '../../../assets/icons/default-bookmark.svg';
 import privateTabIcon from '../../../assets/icons/private-ghost.svg';
 import petrelIcon from '../../../assets/branding/petrel-icon-32.png';
 import { shortcutLabel } from '../utils/platform';
+import { t } from '../i18n';
 
 const tabsRef = ref<HTMLElement>();
-const themeLabels = { system: '跟随系统', light: '浅色', dark: '深色' } as const;
+const themeLabels = computed<Record<string, string>>(() => ({
+  system: t('settings.theme.system'), light: t('settings.theme.light'), dark: t('settings.theme.dark'),
+}));
 
-const themeLabel = computed(() => themeLabels[state.theme.mode] ?? themeLabels.system);
-const themeTitle = computed(() => state.theme.message || '主题：' + themeLabel.value);
+const themeLabel = computed(() => themeLabels.value[state.theme.mode] ?? themeLabels.value.system);
+const themeTitle = computed(() => state.theme.message || t('tabbar.themeTitle', { theme: themeLabel.value }));
 
 function openThemeMenu(event: MouseEvent): void {
   const { left, bottom } = (event.currentTarget as HTMLElement).getBoundingClientRect();
@@ -61,7 +64,7 @@ watch(() => [state.active, state.tabs.length] as const, async () => {
 
 <template>
   <div class="top">
-    <div id="tabs" ref="tabsRef" role="tablist" aria-label="标签页" @contextmenu="onStripContext">
+    <div id="tabs" ref="tabsRef" role="tablist" :aria-label="t('tabbar.list')" @contextmenu="onStripContext">
       <div
         v-for="tab in state.tabs"
         :key="tab.id"
@@ -75,27 +78,27 @@ watch(() => [state.active, state.tabs.length] as const, async () => {
           type="button"
           class="tab-title"
           role="tab"
-          :aria-label="(tab.incognito ? '无痕 · ' : '') + tab.title"
+          :aria-label="(tab.incognito ? t('tabbar.incognitoPrefix') : '') + tab.title"
           :aria-selected="tab.id === state.active"
-          :title="tab.title + (tab.muted ? ' · 已静音' : '')"
+          :title="tab.title + (tab.muted ? t('tabbar.mutedSuffix') : '')"
           @click="selectTab(tab.id)"
         >
           <img class="tab-favicon" :src="tabFavicon(tab)" alt="" @error="onFaviconError">
           <span>{{ tab.title }}</span>
         </button>
-        <button type="button" class="tab-close" aria-label="关闭标签页" @click="closeTab(tab.id)">
+        <button type="button" class="tab-close" :aria-label="t('tabs.close')" @click="closeTab(tab.id)">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>
       </div>
     </div>
-    <button id="new" class="icon" :title="'新标签页 (' + shortcutLabel('Ctrl+T') + ')'" aria-label="新标签页" @click="act('new')" @contextmenu="onStripContext">
+    <button id="new" class="icon" :title="t('tabbar.newTabTitle', { shortcut: shortcutLabel('Ctrl+T') })" :aria-label="t('tabbar.newTab')" @click="act('new')" @contextmenu="onStripContext">
       <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
     </button>
     <button
       id="theme"
       class="icon"
       :title="themeTitle"
-      :aria-label="'切换主题，当前' + themeLabel"
+      :aria-label="t('tabbar.themeSwitch', { mode: themeLabel })"
       aria-haspopup="menu"
       :data-mode="state.theme.mode"
       @click="openThemeMenu"

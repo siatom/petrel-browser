@@ -5,6 +5,7 @@ import { act, activeTab, focusAddressInput, state, tabUrl } from '../store/brows
 import type { TopSite } from '../api/bridge';
 import petrelIcon from '../../../assets/branding/petrel-icon-160.png';
 import { shortcutLabel } from '../utils/platform';
+import { t } from '../i18n';
 
 const queryRef = ref<HTMLInputElement>();
 let composing = false;
@@ -65,14 +66,14 @@ function submit(): void {
   <section id="home" :hidden="homeHidden">
     <div class="home-content">
       <h1><img :src="petrelIcon" width="80" height="80" alt="" draggable="false">Petrel</h1>
-      <p class="home-slogan">轻快浏览，自在探索</p>
+      <p class="home-slogan">{{ t('home.slogan') }}</p>
       <form id="home-form" class="field home-search" @submit.prevent="submit">
         <svg class="lucide-icon search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
         <input
-          id="query" ref="queryRef" aria-label="搜索或输入网址" :placeholder="placeholder" autocomplete="off" spellcheck="false"
+          id="query" ref="queryRef" :aria-label="t('home.label')" :placeholder="placeholder" autocomplete="off" spellcheck="false"
           @input="onInput" @compositionstart="composing = true" @compositionend="endComposition" @keydown.enter="onEnter"
         >
-        <button aria-label="访问" title="访问">
+        <button :aria-label="t('home.go')" :title="t('home.go')">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
         </button>
       </form>
@@ -89,6 +90,6 @@ function submit(): void {
         </button>
       </div>
     </div>
-    <div class="home-footer"><kbd>{{ shortcutLabel('Ctrl') }}</kbd> <kbd>L</kbd> <span>聚焦地址栏</span></div>
+    <div class="home-footer"><kbd>{{ shortcutLabel('Ctrl') }}</kbd> <kbd>L</kbd> <span>{{ t('home.focusAddress') }}</span></div>
   </section>
 </template>

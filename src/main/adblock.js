@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { ipcMain } = require('electron');
 const { ElectronBlocker } = require('@ghostery/adblocker-electron');
+const { t } = require('./i18n');
 
 const fetchTimeout = 20000;
 const cacheMaxAge = 7 * 24 * 60 * 60 * 1000;
@@ -11,7 +12,7 @@ const builtinLists = [
   {
     id: 'easylist',
     name: 'EasyList',
-    description: '通用广告与页面干扰元素规则',
+    descriptionKey: 'adblock.rule.easylist.description',
     urls: [
       'https://easylist-downloads.adblockplus.org/easylist.txt',
       'https://easylist.to/easylist/easylist.txt',
@@ -21,7 +22,7 @@ const builtinLists = [
   {
     id: 'easylistChina',
     name: 'EasyList China',
-    description: '中文网站补充广告规则',
+    descriptionKey: 'adblock.rule.easylistChina.description',
     urls: ['https://easylist-downloads.adblockplus.org/easylistchina.txt'],
   },
 ];
@@ -72,14 +73,14 @@ function normalizeSettings(value) {
 }
 
 function parseCustomUrlsInput(raw) {
-  if (typeof raw !== 'string') return { error: '自定义规则地址无效。' };
+  if (typeof raw !== 'string') return { error: t('adblock.error.invalidUrl') };
   const urls = [];
   for (const line of raw.split(/\r?\n/).map(item => item.trim()).filter(Boolean)) {
     const url = parseCustomUrl(line);
-    if (!url) return { error: '自定义规则地址需为有效的 http 或 https 链接。' };
+    if (!url) return { error: t('adblock.error.invalidUrlFormat') };
     if (!urls.includes(url)) urls.push(url);
   }
-  if (urls.length > maxCustomUrls) return { error: '自定义规则列表最多 ' + maxCustomUrls + ' 个。' };
+  if (urls.length > maxCustomUrls) return { error: t('adblock.error.tooManyUrls', { max: maxCustomUrls }) };
   return { urls };
 }
 
@@ -90,13 +91,13 @@ async function fetchList(name, urls) {
       const response = await fetch(url, { signal: AbortSignal.timeout(fetchTimeout) });
       if (!response.ok) throw new Error('HTTP ' + response.status);
       const text = await response.text();
-      if (text.trim().length < 8) throw new Error('规则列表内容为空');
+      if (text.trim().length < 8) throw new Error(t('adblock.error.emptyList'));
       return text;
     } catch (error) {
       lastError = error;
     }
   }
-  throw new Error(name + ' 规则列表获取失败' + (lastError ? '：' + lastError.message : ''));
+  throw new Error(t('adblock.error.fetchFailed', { name, detail: lastError ? t('adblock.error.fetchDetail', { message: lastError.message }) : '' }));
 }
 
 function createAdBlock({ cacheFile, settingsFile, onRequest, onChange }) {
@@ -171,7 +172,7 @@ function createAdBlock({ cacheFile, settingsFile, onRequest, onChange }) {
       settings = normalizeSettings(JSON.parse(fs.readFileSync(settingsFile, 'utf8')));
     } catch (error) {
       settings = defaultSettings();
-      if (error.code !== 'ENOENT') message = '无法读取广告过滤设置，已使用默认值。';
+      if (error.code !== 'ENOENT') message = t('adblock.error.readFailed');
     }
   }
 
@@ -182,7 +183,7 @@ function createAdBlock({ cacheFile, settingsFile, onRequest, onChange }) {
       fs.writeFileSync(temporary, JSON.stringify(settings, null, 2), 'utf8');
       fs.renameSync(temporary, settingsFile);
     } catch {
-      message = '无法保存广告过滤设置，请重试。';
+      message = t('adblock.error.saveFailed');
     }
   }
 
@@ -223,7 +224,7 @@ function createAdBlock({ cacheFile, settingsFile, onRequest, onChange }) {
     for (const list of builtinLists) {
       if (settings.rules[list.id]) sources.push({ name: list.name, urls: list.urls });
     }
-    for (const url of settings.customUrls) sources.push({ name: '自定义规则', urls: [url] });
+    for (const url of settings.customUrls) sources.push({ name: t('adblock.error.customSource'), urls: [url] });
     return sources;
   }
 
@@ -261,7 +262,7 @@ function createAdBlock({ cacheFile, settingsFile, onRequest, onChange }) {
           await refresh();
           message = '';
         } catch (error) {
-          message = error instanceof Error ? error.message : '无法更新过滤规则。';
+          message = error instanceof Error ? error.message : t('adblock.error.updateFailed');
           if (!blocker) scheduleRefresh();
         }
       } while (refreshQueued);
@@ -280,7 +281,7 @@ function createAdBlock({ cacheFile, settingsFile, onRequest, onChange }) {
       rules: builtinLists.map(list => ({
         id: list.id,
         name: list.name,
-        description: list.description,
+        description: t(list.descriptionKey),
         enabled: settings.rules[list.id],
       })),
       customUrls: [...settings.customUrls],

@@ -1,6 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const presets = require('../shared/ai-providers.json');
 const { openEncryptedSettings } = require('./encrypted-settings');
+const { t } = require('./i18n');
 
 const protocols = ['openai', 'anthropic', 'gemini', 'ollama'];
 const localHosts = ['localhost', '127.0.0.1', '[::1]'];
@@ -12,7 +13,7 @@ function normalizeLegacyAI(value) {
   if (!presets.some(item => item.id === provider) || !protocols.includes(protocol) ||
       [endpoint, key, model].some(item => typeof item !== 'string') ||
       endpoint.length > 4096 || key.length > 8192 || model.length > 256 || !model.trim() || /[\r\n]/.test(key)) {
-    throw new Error('请填写有效的 AI 接口设置。');
+    throw new Error(t('ai.error.invalidSettings'));
   }
   const connection = validateConnection({ protocol, endpoint, key });
   return { provider, ...connection, model: model.trim() };
@@ -21,28 +22,28 @@ function normalizeLegacyAI(value) {
 function validateConnection({ protocol, endpoint, key }) {
   if (!protocols.includes(protocol) || typeof endpoint !== 'string' || typeof key !== 'string' ||
       endpoint.length > 4096 || key.length > 8192 || /[\r\n]/.test(key)) {
-    throw new Error('请填写有效的 AI 接口设置。');
+    throw new Error(t('ai.error.invalidSettings'));
   }
   let url;
-  try { url = new URL(endpoint); } catch { throw new Error('请输入有效的 API 地址。'); }
+  try { url = new URL(endpoint); } catch { throw new Error(t('ai.error.invalidEndpoint')); }
   const local = localHosts.includes(url.hostname);
   if (!(url.protocol === 'https:' || local && url.protocol === 'http:') || url.username || url.password || url.hash) {
-    throw new Error('请使用 HTTPS 地址或本机 HTTP 地址，移除用户信息和片段。');
+    throw new Error(t('ai.error.insecureEndpoint'));
   }
-  if (!local && !key.trim()) throw new Error('请填写 API Key。');
+  if (!local && !key.trim()) throw new Error(t('ai.error.missingKey'));
   return { protocol, endpoint: endpoint.trim(), key: key.trim() };
 }
 
 function normalizeModel(value) {
-  if (typeof value !== 'string') throw new Error('请填写有效的模型名称。');
+  if (typeof value !== 'string') throw new Error(t('ai.error.invalidModel'));
   const model = value.trim();
-  if (!model || model.length > 256 || /[\r\n]/.test(model)) throw new Error('请填写有效的模型名称。');
+  if (!model || model.length > 256 || /[\r\n]/.test(model)) throw new Error(t('ai.error.invalidModel'));
   return model;
 }
 
 function normalizeModels(value) {
   if (!Array.isArray(value) || !value.length || value.length > maxModels) {
-    throw new Error('请至少填写一个可用模型。');
+    throw new Error(t('ai.error.noModels'));
   }
   const models = [];
   for (const item of value) {
@@ -55,7 +56,7 @@ function normalizeModels(value) {
 function normalizeProvider(value, id) {
   const source = value ?? {};
   const name = typeof source.name === 'string' ? source.name.trim() : '';
-  if (!name || name.length > 128 || /[\r\n]/.test(name)) throw new Error('请填写提供商名称。');
+  if (!name || name.length > 128 || /[\r\n]/.test(name)) throw new Error(t('ai.error.invalidProviderName'));
   const connection = validateConnection({ protocol: source.protocol, endpoint: source.endpoint, key: source.key });
   const rawModels = source.models !== undefined ? source.models : typeof source.model === 'string' ? [source.model] : undefined;
   const models = normalizeModels(rawModels);
@@ -67,14 +68,14 @@ function normalizeSelection(value) {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'object' || typeof value.providerId !== 'string' || typeof value.model !== 'string' ||
       !value.providerId || value.providerId.length > 80 || !value.model.trim() || value.model.length > 256 || /[\r\n]/.test(value.model)) {
-    throw new Error('请选择有效的翻译模型。');
+    throw new Error(t('ai.error.invalidTranslationModel'));
   }
   return { providerId: value.providerId, model: value.model.trim() };
 }
 
 function normalizeStore(value) {
   if (value && typeof value === 'object' && Array.isArray(value.providers)) {
-    if (value.providers.length > maxProviders) throw new Error('模型提供商数量过多。');
+    if (value.providers.length > maxProviders) throw new Error(t('ai.error.tooManyProviders'));
     const ids = new Set();
     const providers = value.providers.map(item => {
       const id = typeof item?.id === 'string' && item.id && item.id.length <= 80 && !ids.has(item.id) ? item.id : randomUUID();
@@ -90,7 +91,7 @@ function normalizeStore(value) {
     return {
       providers: [{
         id,
-        name: preset?.name ?? '自定义接口',
+        name: preset?.name ?? t('ai.provider.custom'),
         preset: legacy.provider,
         protocol: legacy.protocol,
         endpoint: legacy.endpoint,
@@ -107,10 +108,10 @@ function normalizeStore(value) {
 
 function selectionError(state, selection) {
   const provider = state.providers.find(item => item.id === selection.providerId);
-  if (!provider) return '所选翻译模型不可用：提供商已不存在，请重新选择翻译模型。';
-  if (!provider.enabled) return '所选翻译模型不可用：提供商“' + provider.name + '”已停用，请重新选择翻译模型。';
+  if (!provider) return t('ai.error.translation.providerMissing');
+  if (!provider.enabled) return t('ai.error.translation.providerDisabled', { provider: provider.name });
   if (!provider.models.includes(selection.model)) {
-    return '所选翻译模型不可用：提供商“' + provider.name + '”未提供模型“' + selection.model + '”，请重新选择翻译模型。';
+    return t('ai.error.translation.modelMissing', { provider: provider.name, model: selection.model });
   }
   return '';
 }
@@ -142,17 +143,17 @@ async function requestAI(settings, system, text, maxTokens, timeout) {
       headers, body: JSON.stringify(body),
     });
     if (!response.ok) {
-      const hint = { 400: '请检查模型名称和请求协议', 401: '请检查 API Key', 403: '请检查访问权限', 404: '请检查接口地址和模型名称', 429: '请检查额度或稍后重试' };
-      return { error: (hint[response.status] || '模型请求失败') + '（HTTP ' + response.status + '）' };
+      const hints = { 400: 'ai.http.400', 401: 'ai.http.401', 403: 'ai.http.403', 404: 'ai.http.404', 429: 'ai.http.429' };
+      return { error: t('ai.error.http', { message: hints[response.status] ? t(hints[response.status]) : t('ai.error.requestFailed'), status: response.status }) };
     }
     const data = await response.json();
     let result = data.choices?.[0]?.message?.content;
     if (protocol === 'ollama') result = data.message?.content;
     if (protocol === 'anthropic') result = data.content?.filter(item => item.type === 'text').map(item => item.text).join('\n');
     if (protocol === 'gemini') result = data.candidates?.[0]?.content?.parts?.filter(item => !item.thought).map(item => item.text ?? '').join('\n');
-    return typeof result === 'string' && result.trim() ? { result: result.trim() } : { error: '接口未返回文本，请检查模型和响应格式。' };
+    return typeof result === 'string' && result.trim() ? { result: result.trim() } : { error: t('ai.error.emptyResponse') };
   } catch (error) {
-    return { error: error.name === 'TimeoutError' ? '请求超时，请重试。' : '请求失败，请检查网络、接口地址和响应格式。' };
+    return { error: error.name === 'TimeoutError' ? t('ai.error.timeout') : t('ai.error.requestError') };
   }
 }
 
@@ -217,10 +218,10 @@ async function openAI(file, legacyFile) {
         const preset = presets.find(item => item.id === legacy.provider);
         let provider = state.providers.find(item => item.preset === legacy.provider && item.endpoint === legacy.endpoint);
         if (!provider) {
-          if (state.providers.length >= maxProviders) throw new Error('模型提供商数量已达上限。');
+          if (state.providers.length >= maxProviders) throw new Error(t('ai.error.providerLimit'));
           provider = {
             id: randomUUID(),
-            name: preset?.name ?? '自定义接口',
+            name: preset?.name ?? t('ai.provider.custom'),
             preset: legacy.provider,
             protocol: legacy.protocol,
             endpoint: legacy.endpoint,
@@ -245,10 +246,10 @@ async function openAI(file, legacyFile) {
       return mutate(state => {
         if (id) {
           const index = state.providers.findIndex(item => item.id === id);
-          if (index < 0) throw new Error('要编辑的提供商不存在。');
+          if (index < 0) throw new Error(t('ai.error.providerNotFound'));
           state.providers[index] = normalizeProvider(input, id);
         } else {
-          if (state.providers.length >= maxProviders) throw new Error('模型提供商数量已达上限。');
+          if (state.providers.length >= maxProviders) throw new Error(t('ai.error.providerLimit'));
           state.providers.push(normalizeProvider(input, randomUUID()));
         }
         return state;
@@ -256,20 +257,20 @@ async function openAI(file, legacyFile) {
     },
     setProviderEnabled(value) {
       const { id, enabled } = value ?? {};
-      if (typeof id !== 'string' || !id || typeof enabled !== 'boolean') throw new Error('无效的提供商操作。');
+      if (typeof id !== 'string' || !id || typeof enabled !== 'boolean') throw new Error(t('ai.error.invalidProviderAction'));
       return mutate(state => {
         const provider = state.providers.find(item => item.id === id);
-        if (!provider) throw new Error('提供商不存在，可能已被删除。');
+        if (!provider) throw new Error(t('ai.error.providerRemoved'));
         provider.enabled = enabled;
         return state;
       });
     },
     removeProvider(value) {
       const id = value?.id;
-      if (typeof id !== 'string' || !id) throw new Error('无效的提供商操作。');
+      if (typeof id !== 'string' || !id) throw new Error(t('ai.error.invalidProviderAction'));
       return mutate(state => {
         const index = state.providers.findIndex(item => item.id === id);
-        if (index < 0) throw new Error('提供商不存在，可能已被删除。');
+        if (index < 0) throw new Error(t('ai.error.providerRemoved'));
         state.providers.splice(index, 1);
         return state;
       });
@@ -306,15 +307,15 @@ async function openAI(file, legacyFile) {
       if (!provider) {
         return {
           error: state.providers.length
-            ? '没有已启用的 AI 模型提供商，请先在 petrel://ai 中启用提供商。'
-            : '请先在 petrel://ai 中添加并启用模型提供商。',
+            ? t('ai.error.noEnabledProvider')
+            : t('ai.error.noProvider'),
         };
       }
       return requestAI({ ...provider, model: provider.models[0] }, system, text, 8192, 29000);
     },
     async translate(system, text) {
       const state = raw();
-      if (!state.translation) return { error: '尚未选择翻译模型，请打开 petrel://translation 选择可用的模型。' };
+      if (!state.translation) return { error: t('ai.error.noTranslationModel') };
       const error = selectionError(state, state.translation);
       if (error) return { error };
       const provider = state.providers.find(item => item.id === state.translation.providerId);

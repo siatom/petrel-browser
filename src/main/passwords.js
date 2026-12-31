@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
 const { safeStorage } = require('electron');
 const { getDomain } = require('tldts');
+const { t } = require('./i18n');
 
 function passwordOrigin(value) {
   try {
@@ -27,7 +28,7 @@ function sameSite(origin, other) {
 async function openPasswords(file) {
   if (!await safeStorage.isAsyncEncryptionAvailable() ||
       (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')) {
-    throw new Error('系统密码加密服务不可用。');
+    throw new Error(t('passwords.error.noEncryption'));
   }
 
   let entries = [];
@@ -55,7 +56,7 @@ async function openPasswords(file) {
     entries = JSON.parse(result);
     if (!Array.isArray(entries) || !entries.every(item => item && typeof item.id === 'string' &&
         item.origin && passwordOrigin(item.origin) === item.origin && typeof item.username === 'string' &&
-        typeof item.password === 'string' && item.password)) throw new Error('密码文件格式无效。');
+        typeof item.password === 'string' && item.password)) throw new Error(t('passwords.error.invalidFile'));
     if (shouldReEncrypt) await commit(entries);
   }
 
@@ -78,14 +79,14 @@ async function openPasswords(file) {
       const origin = passwordOrigin(value);
       if (!origin || typeof username !== 'string' || username.length > 512 ||
           typeof password !== 'string' || !password || password.length > 4096) {
-        throw new Error('请输入有效的网站地址和密码。');
+        throw new Error(t('passwords.error.invalidEntry'));
       }
       return change(() => {
         const original = entries.find(item => item.id === id);
-        if (id && !original) throw new Error('该密码已被移除。');
+        if (id && !original) throw new Error(t('passwords.error.alreadyRemoved'));
         const existing = entries.find(item => item.origin === origin && item.username === username) ??
           entries.find(item => item.username === username && sameSite(item.origin, origin));
-        if (original && existing && original.id !== existing.id) throw new Error('该网站和用户名已有保存的密码。');
+        if (original && existing && original.id !== existing.id) throw new Error(t('passwords.error.duplicate'));
         const key = (original ?? existing)?.id ?? randomUUID();
         return [{ id: key, origin, username, password, updatedAt: Date.now() }, ...entries.filter(item => item.id !== key)];
       });

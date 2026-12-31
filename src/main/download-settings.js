@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { t } = require('./i18n');
 
 function defaultDownloadSettings() {
   return { directory: '', ask: true };
@@ -24,7 +25,7 @@ function loadDownloadSettings(file) {
   } catch (error) {
     return {
       settings: defaultDownloadSettings(),
-      message: error.code === 'ENOENT' ? '' : '无法读取下载设置，已使用默认值。',
+      message: error.code === 'ENOENT' ? '' : t('download.error.readSettings'),
     };
   }
 }

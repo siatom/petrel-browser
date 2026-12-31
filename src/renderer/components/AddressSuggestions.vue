@@ -1,15 +1,20 @@
 <script setup lang="ts">
-import { nextTick, reactive, watch } from 'vue';
+import { computed, nextTick, reactive, watch } from 'vue';
 import type { AddressSuggestion, AddressSuggestionState } from '../api/bridge';
+import { setLanguage, t } from '../i18n';
 
 const state = reactive<AddressSuggestionState>({ query: '', rows: [], selected: -1, dark: false });
-const labels = { input: '打开或搜索', history: '历史记录', bookmark: '书签', page: '浏览器页面' };
+const labels = computed<Record<string, string>>(() => ({
+  input: t('suggestions.type.input'), history: t('suggestions.type.history'),
+  bookmark: t('suggestions.type.bookmark'), page: t('suggestions.type.page'),
+}));
 
 function choose(index: number): void {
   window.addressSuggestions.act('choose', index);
 }
 
 window.addressSuggestions.onState(next => {
+  setLanguage(next.language);
   Object.assign(state, next);
   document.documentElement.dataset.theme = next.dark ? 'dark' : 'light';
 });
@@ -26,8 +31,8 @@ function parts(text: string): { text: string; match: boolean }[] {
 }
 
 function subtitle(row: AddressSuggestion): string {
-  if (row.type === 'input' && row.url.startsWith('https://www.bing.com/search?')) return '使用 Bing 搜索';
-  if (row.type === 'input' && row.url.startsWith('https://www.google.com/search?')) return '使用 Google 搜索';
+  if (row.type === 'input' && row.url.startsWith('https://www.bing.com/search?')) return t('suggestions.searchBing');
+  if (row.type === 'input' && row.url.startsWith('https://www.google.com/search?')) return t('suggestions.searchGoogle');
   return row.url;
 }
 
@@ -37,9 +42,9 @@ watch(() => state.selected, () => {
 </script>
 
 <template>
-  <section class="suggestions" aria-label="地址建议">
-    <div class="suggestions-heading">{{ state.query.trim() ? '匹配结果' : '最近访问与快捷入口' }}</div>
-    <div class="suggestions-list" role="listbox" aria-label="匹配的地址">
+  <section class="suggestions" :aria-label="t('suggestions.region')">
+    <div class="suggestions-heading">{{ state.query.trim() ? t('suggestions.matched') : t('suggestions.recent') }}</div>
+    <div class="suggestions-list" role="listbox" :aria-label="t('suggestions.list')">
       <button
         v-for="(row, index) in state.rows" :key="row.type + row.url"
         class="suggestion" type="button" role="option" tabindex="-1"
@@ -60,7 +65,7 @@ watch(() => state.selected, () => {
         <svg class="suggestion-enter" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v8H5m5-5-5 5 5 5"/></svg>
       </button>
     </div>
-    <footer><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span><kbd>Esc</kbd> 关闭</span></footer>
+    <footer><span><kbd>↑</kbd><kbd>↓</kbd> {{ t('suggestions.keySelect') }}</span><span><kbd>Enter</kbd> {{ t('suggestions.keyOpen') }}</span><span><kbd>Esc</kbd> {{ t('suggestions.keyClose') }}</span></footer>
   </section>
 </template>
 

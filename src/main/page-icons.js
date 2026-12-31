@@ -1,5 +1,6 @@
 const { bookmarkIcon } = require('./bookmark-html');
 const { net } = require('electron');
+const { t } = require('./i18n');
 
 async function readIconPage(profile, url, httpUrl) {
   const request = net.request({ url, session: profile, redirect: 'manual', useSessionCookies: true });
@@ -8,11 +9,11 @@ async function readIconPage(profile, url, httpUrl) {
   let timer;
   try {
     return await new Promise((resolve, reject) => {
-      timer = setTimeout(() => { reject(new Error('网页读取超时')); request.abort(); }, 6000);
+      timer = setTimeout(() => { reject(new Error(t('icons.error.timeout'))); request.abort(); }, 6000);
       request.on('redirect', (_status, _method, destination) => {
         const next = httpUrl(destination);
         if (!next || ++redirects > 10) {
-          reject(new Error('网页重定向无效'));
+          reject(new Error(t('icons.error.redirect')));
           request.abort();
           return;
         }
@@ -25,7 +26,7 @@ async function readIconPage(profile, url, httpUrl) {
         if (response.statusCode < 200 || response.statusCode >= 300 ||
             !/^(text\/html|application\/xhtml\+xml)\b/i.test(response.headers['content-type']?.toString() ?? '') ||
             Number(response.headers['content-length']) > limit) {
-          reject(new Error('无法读取网页图标声明'));
+          reject(new Error(t('icons.error.declaration')));
           request.abort();
           return;
         }
@@ -34,7 +35,7 @@ async function readIconPage(profile, url, httpUrl) {
         response.on('data', chunk => {
           size += chunk.length;
           if (size > limit) {
-            reject(new Error('网页内容过大'));
+            reject(new Error(t('icons.error.tooLarge')));
             request.abort();
             return;
           }
@@ -58,16 +59,16 @@ async function downloadIcon(profile, source) {
   const limit = 512 * 1024;
   if (!image.ok || !/^image\/[\w.+-]+$/i.test(type) || Number(image.headers.get('content-length')) > limit) {
     await image.body?.cancel();
-    throw new Error('无效的网站图标');
+    throw new Error(t('icons.error.invalid'));
   }
   const chunks = [];
   let size = 0;
   for await (const chunk of image.body) {
     size += chunk.length;
-    if (size > limit) throw new Error('网站图标过大');
+    if (size > limit) throw new Error(t('icons.error.iconTooLarge'));
     chunks.push(chunk);
   }
-  if (!size) throw new Error('网站图标为空');
+  if (!size) throw new Error(t('icons.error.empty'));
   return 'data:' + type + ';base64,' + Buffer.concat(chunks).toString('base64');
 }
 

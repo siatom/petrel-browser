@@ -1,6 +1,7 @@
 const { act, onItems } = window.bookmarkPopup;
 const panels = [];
 const dragType = 'application/x-petrel-bookmark';
+const labels = { title: 'Bookmarks', menu: 'Bookmark', emptyFolder: 'Empty folder', name: 'Bookmark name' };
 const menuItems = new Map();
 let cancelRename;
 let draggingKey = '';
@@ -43,11 +44,11 @@ function showMenu(items, x, y, depth, anchor, folderKey = '') {
   const menu = document.createElement('div');
   menu.className = 'bookmark-menu';
   menu.setAttribute('role', 'menu');
-  menu.setAttribute('aria-label', anchor?.textContent || '书签');
+  menu.setAttribute('aria-label', anchor?.textContent || labels.menu);
   if (!items.length) {
     const empty = document.createElement('p');
     empty.className = 'bookmark-menu-empty';
-    empty.textContent = '空文件夹';
+    empty.textContent = labels.emptyFolder;
     menu.append(empty);
   }
   for (const item of items) {
@@ -232,7 +233,7 @@ window.bookmarkPopup.onRemoved(key => {
   if (!menu.querySelector('button')) {
     const empty = document.createElement('p');
     empty.className = 'bookmark-menu-empty';
-    empty.textContent = '空文件夹';
+    empty.textContent = labels.emptyFolder;
     menu.append(empty);
   }
 });
@@ -260,7 +261,12 @@ function showBarIndicator(x) {
 function hideBarIndicator() {
   if (barIndicator) barIndicator.style.display = 'none';
 }
-onItems(({ items, x, y, folders, bar, barItems: nextBarItems, dragKey, folderId }) => {
+onItems(({ items, x, y, folders, bar, barItems: nextBarItems, dragKey, folderId, labels: nextLabels }) => {
+  if (nextLabels) {
+    Object.assign(labels, nextLabels);
+    document.title = labels.title;
+    if (nextLabels.language) document.documentElement.lang = nextLabels.language === 'zh-CN' ? 'zh-CN' : 'en';
+  }
   if (Array.isArray(nextBarItems)) barItems = nextBarItems;
   if (typeof folderId === 'string') currentFolderId = folderId;
   if (typeof dragKey === 'string' && dragKey) {

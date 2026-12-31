@@ -1,4 +1,5 @@
 const { randomUUID } = require('node:crypto');
+const { t } = require('./i18n');
 
 function ancestors(folders, parentId) {
   const chain = [];
@@ -22,21 +23,21 @@ function updateBookmarks(items, action, payload, httpUrl) {
   const folders = new Map(items.filter(item => item.id).map(item => [item.id, item]));
 
   if (action === 'bookmark-folder-add') {
-    if (!name || (target && !folders.has(target))) throw new Error('请输入有效的文件夹名称。');
+    if (!name || (target && !folders.has(target))) throw new Error(t('bookmarks.error.invalidFolder'));
     return [{ id: randomUUID(), title: name, parentId: target }, ...items];
   }
   if (action === 'bookmark-rename') {
     const current = find(key);
-    if (!current || !name) throw new Error('请输入名称。');
+    if (!current || !name) throw new Error(t('bookmarks.error.nameRequired'));
     return items.map(item => item === current ? { ...item, title: name } : item);
   }
   if (action === 'bookmark-edit') {
     const current = find(key);
-    if (!current || !name) throw new Error('请输入标题。');
+    if (!current || !name) throw new Error(t('bookmarks.error.titleRequired'));
     if (current.id) return items.map(item => item === current ? { ...item, title: name } : item);
     const href = typeof url === 'string' && httpUrl(url.trim());
-    if (!href) throw new Error('请输入有效的 HTTP 或 HTTPS 网址。');
-    if (items.some(item => item !== current && item.url === href)) throw new Error('该网址已收藏。');
+    if (!href) throw new Error(t('bookmarks.error.invalidUrl'));
+    if (items.some(item => item !== current && item.url === href)) throw new Error(t('bookmarks.error.duplicateUrl'));
     const edited = { ...current, title: name, url: href };
     if (new URL(current.url).origin !== new URL(href).origin) delete edited.favicon;
     if (current.url !== href) {
@@ -51,11 +52,11 @@ function updateBookmarks(items, action, payload, httpUrl) {
     const position = payload?.position;
     if (!source || !destination || source === destination) return items;
     if (!['before', 'after', 'inside'].includes(position) || (position === 'inside' && !destination.id)) {
-      throw new Error('请选择有效的书签位置。');
+      throw new Error(t('bookmarks.error.invalidPosition'));
     }
     const parent = position === 'inside' ? destination.id : destination.parentId;
     const chain = ancestors(folders, parent);
-    if (!chain || chain.some(folder => folder.id === source.id)) throw new Error('文件夹不能移入自身或子文件夹。');
+    if (!chain || chain.some(folder => folder.id === source.id)) throw new Error(t('bookmarks.error.folderCycle'));
     const next = items.filter(item => item !== source);
     const moved = { ...source, parentId: parent };
     if (position === 'inside') next.push(moved);
@@ -66,7 +67,7 @@ function updateBookmarks(items, action, payload, httpUrl) {
   if (!items.some(item => selected.has(itemKey(item)))) return items;
   if (action === 'bookmark-move') {
     const chain = ancestors(folders, target);
-    if (!chain || chain.some(folder => selected.has(folder.id))) throw new Error('请选择所选文件夹之外的目标位置。');
+    if (!chain || chain.some(folder => selected.has(folder.id))) throw new Error(t('bookmarks.error.invalidMoveTarget'));
     return items.map(item => selected.has(itemKey(item)) &&
       !ancestors(folders, item.parentId)?.some(folder => selected.has(folder.id)) ? { ...item, parentId: target } : item);
   }

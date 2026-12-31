@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { act, state } from '../../store/browser';
 import EngineSettings from './EngineSettings.vue';
+import { t } from '../../i18n';
 
 const panelOpen = computed(() => state.panel === 'engines');
 </script>
@@ -10,8 +11,8 @@ const panelOpen = computed(() => state.panel === 'engines');
   <section id="engines-panel" :hidden="!panelOpen">
     <div class="page-shell">
       <div class="downloads-heading">
-        <h1>搜索与AI引擎</h1>
-        <button id="dismiss-engines" class="icon" aria-label="关闭搜索与AI引擎" @click="act('engines')">
+        <h1>{{ t('engines.title') }}</h1>
+        <button id="dismiss-engines" class="icon" :aria-label="t('engines.close')" @click="act('engines')">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>
       </div>

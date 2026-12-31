@@ -1,7 +1,8 @@
 const { net } = require('electron');
+const { t } = require('./i18n');
 
 async function checkLink({ url, profile, httpUrl, timeoutMs }) {
-  if (!httpUrl(url)) return { url, status: 'unknown', reason: '网址无效' };
+  if (!httpUrl(url)) return { url, status: 'unknown', reason: t('bookmarkLink.reason.invalidUrl') };
   const request = net.request({ url, session: profile, redirect: 'manual', useSessionCookies: true });
   let timer;
   let redirects = 0;
@@ -11,15 +12,15 @@ async function checkLink({ url, profile, httpUrl, timeoutMs }) {
         resolve({ url, ...result });
         request.abort();
       }
-      timer = setTimeout(() => finish({ status: 'unknown', reason: '连接超时' }), timeoutMs);
+      timer = setTimeout(() => finish({ status: 'unknown', reason: t('bookmarkLink.reason.timeout') }), timeoutMs);
       request.on('redirect', (_code, _method, destination) => {
         if (!httpUrl(destination) || ++redirects > 10) {
-          finish({ status: 'unknown', reason: '重定向异常' });
+          finish({ status: 'unknown', reason: t('bookmarkLink.reason.redirect') });
           return;
         }
         request.followRedirect();
       });
-      request.once('error', () => finish({ status: 'unknown', reason: '网络或证书错误' }));
+      request.once('error', () => finish({ status: 'unknown', reason: t('bookmarkLink.reason.network') }));
       request.once('response', response => {
         const code = response.statusCode;
         const status = [404, 410].includes(code) ? 'invalid' : code >= 200 && code < 300 ? 'valid' : 'unknown';

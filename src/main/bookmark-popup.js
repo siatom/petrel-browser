@@ -1,5 +1,16 @@
 const path = require('node:path');
 const { BrowserWindow, ipcMain } = require('electron');
+const { t, getLanguage } = require('./i18n');
+
+function popupLabels() {
+  return {
+    language: getLanguage(),
+    title: t('bookmark.menu.title'),
+    menu: t('bookmark.menu.label'),
+    emptyFolder: t('bookmark.menu.emptyFolder'),
+    name: t('bookmark.inline.name'),
+  };
+}
 
 function bookmarkItems(bookmarks, parentId, start) {
   const children = new Map();
@@ -48,7 +59,7 @@ function openBookmarkPopup({ owner, items, x, y, folders, bar, barItems, getFold
   const close = () => { if (!popup.isDestroyed()) popup.close(); };
   const action = (event, command, value) => {
     if (popup.isDestroyed() || event.sender !== popup.webContents || event.senderFrame !== popup.webContents.mainFrame) return;
-    if (command === 'ready') { event.sender.send('bookmark-popup:items', { items, x, y, folders, bar, barItems, dragKey, folderId: rootFolderId }); return; }
+    if (command === 'ready') { event.sender.send('bookmark-popup:items', { items, x, y, folders, bar, barItems, dragKey, folderId: rootFolderId, labels: popupLabels() }); return; }
     if (command === 'switch' && !contextOpen) {
       const folder = folders.find(entry => entry.id === value);
       if (!folder) return;
@@ -56,7 +67,7 @@ function openBookmarkPopup({ owner, items, x, y, folders, bar, barItems, getFold
       rootFolderId = folder.id;
       keys.clear();
       collect(items);
-      event.sender.send('bookmark-popup:items', { items, x: folder.left, y: folder.bottom, folderId: rootFolderId });
+      event.sender.send('bookmark-popup:items', { items, x: folder.left, y: folder.bottom, folderId: rootFolderId, labels: popupLabels() });
       return;
     }
     if (command === 'close') { close(); return; }

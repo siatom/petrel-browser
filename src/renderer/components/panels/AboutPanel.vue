@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { act, state } from '../../store/browser';
+import { t } from '../../i18n';
 import { bridge } from '../../api/bridge';
 import petrelIcon from '../../../../assets/branding/petrel-icon-160.png';
 
 const panelOpen = computed(() => state.panel === 'about');
 const busy = computed(() => ['checking', 'downloading', 'installing'].includes(state.about.status));
 const checkDisabled = computed(() => busy.value || state.about.status === 'ready');
-const statusText = computed(() => state.about.message || (state.about.status === 'idle' ? '尚未检查更新。' : ''));
+const statusText = computed(() => state.about.message || (state.about.status === 'idle' ? t('about.statusIdle') : ''));
 const error = ref('');
 
 async function manage(action: string, value?: unknown): Promise<void> {
@@ -16,7 +17,7 @@ async function manage(action: string, value?: unknown): Promise<void> {
     const result = await bridge.manageAbout(action, value);
     if (result.error) error.value = result.error;
   } catch {
-    error.value = '操作失败，请重试。';
+    error.value = t('common.actionFailed');
   }
 }
 
@@ -29,8 +30,8 @@ function onAutoCheck(event: Event): void {
   <section id="about-panel" :hidden="!panelOpen">
     <div class="page-shell">
       <div class="downloads-heading">
-        <h1>关于</h1>
-        <button class="icon" aria-label="关闭关于面板" @click="act('about')">
+        <h1>{{ t('about.title') }}</h1>
+        <button class="icon" :aria-label="t('about.close')" @click="act('about')">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>
       </div>
@@ -38,42 +39,42 @@ function onAutoCheck(event: Event): void {
         <img :src="petrelIcon" width="52" height="52" alt="" draggable="false">
         <div>
           <h2>Petrel</h2>
-          <p>轻量级 Chromium 桌面浏览器</p>
+          <p>{{ t('about.subtitle') }}</p>
         </div>
       </div>
       <div class="settings-card">
-        <h2>版本信息</h2>
-        <p>当前版本 v{{ state.about.version }}</p>
+        <h2>{{ t('about.versionSection') }}</h2>
+        <p>{{ t('about.version', { version: state.about.version }) }}</p>
         <div class="about-row">
           <svg class="about-icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M15 3h6v6"/><path d="M10 14 21 3"/>
             <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
           </svg>
-          <span class="about-row-label">GitHub 仓库</span>
-          <button class="about-link" :title="'打开 ' + state.about.githubUrl" @click="manage('open-github')">{{ state.about.githubUrl }}</button>
+          <span class="about-row-label">{{ t('about.github') }}</span>
+          <button class="about-link" :title="t('about.openLink', { url: state.about.githubUrl })" @click="manage('open-github')">{{ state.about.githubUrl }}</button>
         </div>
       </div>
       <div class="settings-card">
-        <h2>软件更新</h2>
+        <h2>{{ t('about.updateSection') }}</h2>
         <p role="status">{{ statusText }}</p>
         <div v-if="state.about.status === 'downloading'" class="about-progress" role="progressbar"
-          :aria-valuenow="state.about.progress" aria-valuemin="0" aria-valuemax="100" :aria-label="'下载进度 ' + state.about.progress + '%'">
+          :aria-valuenow="state.about.progress" aria-valuemin="0" aria-valuemax="100" :aria-label="t('about.progress', { progress: state.about.progress })">
           <span :style="{ width: state.about.progress + '%' }"></span>
         </div>
         <div class="about-update-actions">
-          <button class="about-action" type="button" :title="'检查更新'" aria-label="检查更新" :disabled="checkDisabled" @click="manage('check')">
+          <button class="about-action" type="button" :title="t('about.check')" :aria-label="t('about.check')" :disabled="checkDisabled" @click="manage('check')">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>
             </svg>
           </button>
           <button v-if="state.about.status === 'available' && state.about.canInstall" class="about-action primary" type="button"
-            title="下载更新" aria-label="下载更新" @click="manage('download')">
+            :title="t('about.download')" :aria-label="t('about.download')" @click="manage('download')">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>
             </svg>
           </button>
           <button v-if="state.about.status === 'ready'" class="about-action primary" type="button"
-            title="安装更新" aria-label="安装更新" @click="manage('install')">
+            :title="t('about.install')" :aria-label="t('about.install')" @click="manage('install')">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4"/><path d="M12 16V8"/>
             </svg>
@@ -86,10 +87,10 @@ function onAutoCheck(event: Event): void {
         <p v-if="error" class="about-error" role="alert">{{ error }}</p>
       </div>
       <div class="settings-card">
-        <h2>自动检查更新</h2>
-        <p>启动后在后台检查新版本，发现更新时在本页面提示。</p>
+        <h2>{{ t('about.autoCheckSection') }}</h2>
+        <p>{{ t('about.autoCheckDescription') }}</p>
         <label class="settings-option about-toggle">
-          <input type="checkbox" :checked="state.about.autoCheck" :disabled="busy" @change="onAutoCheck">自动检查更新
+          <input type="checkbox" :checked="state.about.autoCheck" :disabled="busy" @change="onAutoCheck">{{ t('about.autoCheck') }}
         </label>
       </div>
     </div>

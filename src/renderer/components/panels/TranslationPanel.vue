@@ -8,12 +8,13 @@ import {
   type TranslationSettings,
 } from '../../api/bridge';
 import { shortcutLabel } from '../../utils/platform';
+import { t } from '../../i18n';
 
 const languages = ['简体中文', '繁體中文', 'English', '日本語', '한국어', 'Français', 'Deutsch', 'Español'];
-const paletteOptions = [
-  { value: 0, label: '绿色' }, { value: 1, label: '蓝色' }, { value: 2, label: '黄色' },
-  { value: 3, label: '橙色' }, { value: 4, label: '紫色' }, { value: 5, label: '灰色' },
-];
+const paletteOptions = computed(() => [
+  { value: 0, label: t('translation.palette.green') }, { value: 1, label: t('translation.palette.blue') }, { value: 2, label: t('translation.palette.yellow') },
+  { value: 3, label: t('translation.palette.orange') }, { value: 4, label: t('translation.palette.purple') }, { value: 5, label: t('translation.palette.gray') },
+]);
 
 interface ModelOption {
   key: string;
@@ -69,14 +70,14 @@ const modelOptions = computed<ModelOption[]>(() => {
 });
 
 function warningFor(selection: AIModelSelection | null): string {
-  if (!providers.value.length) return '尚未配置模型提供商，请先打开 AI 设置添加并启用提供商。';
-  if (!modelOptions.value.length) return '没有已启用的模型提供商，请先在 AI 设置中启用提供商并维护可用模型。';
-  if (!selection) return '尚未选择翻译模型，请从已启用提供商的模型中选择一个并保存。';
+  if (!providers.value.length) return t('translation.warning.noProviders');
+  if (!modelOptions.value.length) return t('translation.warning.noEnabledModels');
+  if (!selection) return t('translation.warning.noSelection');
   const provider = providers.value.find(item => item.id === selection.providerId);
-  if (!provider) return '当前选择的翻译模型不可用：所选提供商已删除，请重新选择。';
-  if (!provider.enabled) return '当前选择的翻译模型不可用：提供商“' + provider.name + '”已停用，请重新选择。';
+  if (!provider) return t('translation.warning.providerRemoved');
+  if (!provider.enabled) return t('translation.warning.providerDisabled', { provider: provider.name });
   if (!provider.models.includes(selection.model)) {
-    return '当前选择的翻译模型不可用：提供商“' + provider.name + '”未提供模型“' + selection.model + '”，请重新选择。';
+    return t('translation.warning.modelMissing', { provider: provider.name, model: selection.model });
   }
   return '';
 }
@@ -136,7 +137,7 @@ async function submit(): Promise<void> {
   const form = formRef.value;
   if (!form) return;
   if (modelOptions.value.length && !selectedModel.value) {
-    statusText.value = '请选择翻译模型后再保存。';
+    statusText.value = t('translation.error.selectModelFirst');
     return;
   }
   saveDisabled.value = true;
@@ -150,8 +151,8 @@ async function submit(): Promise<void> {
   else {
     fill(result.settings, result.providers ?? providers.value);
     statusText.value = model
-      ? '设置已保存，翻译将使用所选模型。返回网页，鼠标指向文字后单按 Ctrl 翻译。'
-      : '设置已保存。请选择可用的翻译模型后再使用翻译功能。';
+      ? t('translation.saved.withModel')
+      : t('translation.saved.withoutModel');
   }
 }
 </script>
@@ -160,40 +161,40 @@ async function submit(): Promise<void> {
   <section id="translation-panel" :hidden="!panelOpen">
     <div class="page-shell">
     <div class="downloads-heading">
-      <h1>翻译</h1>
+      <h1>{{ t('translation.title') }}</h1>
       <button
         id="dismiss-translation"
         class="icon"
-        :title="'关闭翻译设置 (' + shortcutLabel('Ctrl+Shift+Y') + ')'"
-        aria-label="关闭翻译设置"
+        :title="t('translation.closeWithShortcut', { shortcut: shortcutLabel('Ctrl+Shift+Y') })"
+        :aria-label="t('translation.close')"
         aria-keyshortcuts="Control+Shift+Y"
         @click="act('translation')"
       >
         <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
       </button>
     </div>
-    <p class="translation-intro">鼠标指向段落、按钮或菜单，单按 <kbd>Ctrl</kbd> 显示译文，再按一次收起。</p>
+    <p class="translation-intro">{{ t('translation.introBefore') }} <kbd>Ctrl</kbd> {{ t('translation.introAfter') }}</p>
     <form id="translation-form" ref="formRef" @submit.prevent="submit">
       <div class="translation-card">
-        <h2>翻译偏好</h2>
-        <p>从已启用提供商提供的模型中选择一个作为翻译模型。</p>
-        <button type="button" class="settings-link" @click="act('ai')">管理 AI 模型</button>
-        <label>翻译模型
+        <h2>{{ t('translation.preferences') }}</h2>
+        <p>{{ t('translation.preferencesDescription') }}</p>
+        <button type="button" class="settings-link" @click="act('ai')">{{ t('translation.manageModels') }}</button>
+        <label>{{ t('translation.model') }}
           <select v-model="selectedModel" name="model" :disabled="!modelOptions.length" @change="onModelChange">
-            <option value="" disabled>{{ modelOptions.length ? '请选择翻译模型' : '暂无可用模型' }}</option>
-            <optgroup v-if="modelOptions.length" label="已启用提供商提供的模型">
+            <option value="" disabled>{{ modelOptions.length ? t('translation.selectModel') : t('translation.noModels') }}</option>
+            <optgroup v-if="modelOptions.length" :label="t('translation.enabledModels')">
               <option v-for="option in modelOptions" :key="option.key" :value="option.key">{{ option.providerName }} · {{ option.model }}</option>
             </optgroup>
           </select>
         </label>
         <p v-if="modelWarning" id="translation-model-warning" class="translation-model-warning" role="status">{{ modelWarning }}</p>
-        <label>目标语言<select ref="languageRef" name="language">
+        <label>{{ t('translation.targetLanguage') }}<select ref="languageRef" name="language">
           <option v-for="language in languages" :key="language">{{ language }}</option>
         </select></label>
       </div>
       <fieldset class="translation-card">
-        <legend>译文配色</legend>
-        <div id="translation-palette" role="group" aria-label="译文配色">
+        <legend>{{ t('translation.paletteLabel') }}</legend>
+        <div id="translation-palette" role="group" :aria-label="t('translation.paletteLabel')">
           <button
             v-for="option in paletteOptions"
             :key="option.value"
@@ -201,13 +202,13 @@ async function submit(): Promise<void> {
             :data-palette="option.value"
             :aria-pressed="palette === option.value"
             @click="selectPalette(option.value)"
-          >{{ option.label }}<span>清晨，阳光穿过树叶。</span></button>
+          >{{ option.label }}<span>{{ t('translation.paletteSample') }}</span></button>
         </div>
       </fieldset>
       <div class="translation-footer">
-        <p>翻译时会将选中的网页文字发送给所选翻译模型对应的接口。</p>
+        <p>{{ t('translation.privacyNote') }}</p>
         <div class="translation-actions">
-          <button id="translation-save" :disabled="saveDisabled">保存设置</button>
+          <button id="translation-save" :disabled="saveDisabled">{{ t('translation.save') }}</button>
         </div>
       </div>
       <p id="translation-status" role="status">{{ statusText }}</p>

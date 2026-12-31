@@ -1,3 +1,5 @@
+const { t } = require('./i18n');
+
 const siteData = ['localStorage', 'indexedDB', 'fileSystems', 'serviceWorkers', 'backgroundFetch', 'webSQL'];
 const categories = new Set(['history', 'sites', 'cache', 'downloads', 'passwords']);
 
@@ -17,19 +19,19 @@ async function clearSiteCookies(profile, origin) {
 }
 
 async function clearBrowsingData(selection, profile, history, downloads, closedTabs, origin, minutes, passwords) {
-  if (![0, 15, 60, 1440, 10080, 40320].includes(minutes)) throw new TypeError('无效的时间范围');
+  if (![0, 15, 60, 1440, 10080, 40320].includes(minutes)) throw new TypeError(t('browsingData.error.invalidRange'));
   const since = minutes ? Date.now() - minutes * 60000 : 0;
   if (origin !== null && (!/^https?:\/\//.test(origin) || new URL(origin).origin !== origin)) {
-    throw new TypeError('无效的网站来源');
+    throw new TypeError(t('browsingData.error.invalidOrigin'));
   }
   if (!Array.isArray(selection) || !selection.length || selection.some(key => !categories.has(key))) {
-    throw new TypeError('无效的浏览数据类型');
+    throw new TypeError(t('browsingData.error.invalidType'));
   }
-  if (since && selection.some(key => key === 'sites' || key === 'cache')) throw new TypeError('该数据仅支持所有时间');
-  if (origin && selection.includes('downloads')) throw new TypeError('网站清理不支持下载记录');
-  if (selection.includes('history') && !history) throw new Error('历史记录不可用');
+  if (since && selection.some(key => key === 'sites' || key === 'cache')) throw new TypeError(t('browsingData.error.allTimeOnly'));
+  if (origin && selection.includes('downloads')) throw new TypeError(t('browsingData.error.noDownloads'));
+  if (selection.includes('history') && !history) throw new Error(t('browsingData.error.noHistory'));
 
-  if (selection.includes('passwords') && !passwords) throw new Error('密码库不可用');
+  if (selection.includes('passwords') && !passwords) throw new Error(t('browsingData.error.noPasswords'));
 
   const dataTypes = selection.includes('sites') ? [...siteData] : [];
   if (selection.includes('sites')) {

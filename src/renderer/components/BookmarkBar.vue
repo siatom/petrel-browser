@@ -12,6 +12,7 @@ import {
 } from '../utils/drag';
 import defaultBookmarkIcon from '../../../assets/icons/default-bookmark.svg';
 import folderIcon from '../../../assets/icons/default-folder.svg';
+import { t } from '../i18n';
 
 const stripRef = ref<HTMLElement>();
 const rowRef = ref<HTMLElement>();
@@ -279,7 +280,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <nav id="bookmark-bar" aria-label="书签栏" :hidden="!state.bookmarkBarVisible" @contextmenu.prevent="onBarContext">
+  <nav id="bookmark-bar" :aria-label="t('bookmarkBar.label')" :hidden="!state.bookmarkBarVisible" @contextmenu.prevent="onBarContext">
     <div id="bookmark-strip" ref="stripRef">
       <div id="bookmark-bar-items" ref="rowRef">
         <template v-for="(item, index) in rootItems" :key="bookmarkKey(item)">
@@ -295,7 +296,7 @@ onBeforeUnmount(() => {
             <input
               type="text"
               maxlength="256"
-              aria-label="书签名称"
+              :aria-label="t('bookmarkBar.name')"
               autocomplete="off"
               :value="renameValue"
               @input="onRenameInput"
@@ -337,8 +338,8 @@ onBeforeUnmount(() => {
         id="bookmark-more"
         ref="moreRef"
         :hidden="moreHidden"
-        title="更多书签"
-        aria-label="更多书签"
+        :title="t('bookmarkBar.more')"
+        :aria-label="t('bookmarkBar.more')"
         aria-haspopup="menu"
         :data-start="start"
         @click="onMore"
