@@ -1,7 +1,7 @@
 'use strict';
 
 // A5 视觉能力（截图 + 视觉模型输入）单测（纯 Node，不依赖 Electron）：
-//   1) capture_screenshot 元数据与 TOOLS 一一对应（38 个工具）；
+//   1) capture_screenshot 元数据与 TOOLS 一一对应（44 个工具）；
 //   2) 截图压缩/降采样纯逻辑（注入假 nativeImage）：视口 ≤300KB、超大图自动降采样、分片让出事件循环；
 //   3) Agent 主链路：工具执行、结果只含元信息 + artifactId、外发闸门（strict/standard/deny）、脱敏降级为文本、
 //      无视觉模型自动降级不报错、默认不自动附图、审计与落盘不含 base64、artifact 只存元信息；
@@ -62,7 +62,7 @@ function ok(name) {
 
 function testMetadata() {
   section('元数据与工具表');
-  assert.strictEqual(TOOL_NAMES.length, 38);
+  assert.strictEqual(TOOL_NAMES.length, 44);
   assert.ok(TOOL_NAMES.includes('capture_screenshot'));
   const meta = TOOL_META.capture_screenshot;
   assert.strictEqual(meta.name, 'capture_screenshot');
@@ -82,7 +82,7 @@ function testMetadata() {
   assert.ok(/case 'capture_screenshot':/.test(agentSource), 'agent.js runTool 缺少 capture_screenshot 分支');
   // i18n 文案
   assert.ok(t('agent.tool.capture_screenshot'));
-  ok('capture_screenshot 元数据（R1 / L2 / read 组）与工具表 38 项一致');
+  ok('capture_screenshot 元数据（R1 / L2 / read 组）与工具表 44 项一致');
 }
 
 // ---------------------------------------------------------------------------

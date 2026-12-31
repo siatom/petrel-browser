@@ -279,6 +279,48 @@ const TOOL_META = Object.freeze({
     confirmTemplate: null, outputProfile: { tier: 'small', typicalChars: 400, maxChars: 1200 },
     duration: 'fast',
   }),
+
+  // ---- 上下文 Provider 只读工具（A4） ----
+  // 控制台日志与控制台消息属页面运行信息（L1，不强制确认，仅经脱敏与外发闸门）；
+  // 存储摘要来自 local/sessionStorage（L2 敏感，只读）。
+  get_console_logs: Object.freeze({
+    name: 'get_console_logs', group: 'network', risk: 'R0', dataLevel: 'L1',
+    reads: ['providers:console'], sideEffects: 'read', alwaysConfirm: false, persistable: false,
+    confirmTemplate: null, outputProfile: { tier: 'small', typicalChars: 800, maxChars: 6000 },
+    duration: 'instant',
+  }),
+  get_storage_summary: Object.freeze({
+    name: 'get_storage_summary', group: 'network', risk: 'R0', dataLevel: 'L2',
+    reads: ['providers:storage'], sideEffects: 'read', alwaysConfirm: false, persistable: false,
+    confirmTemplate: null, outputProfile: { tier: 'medium', typicalChars: 1500, maxChars: 8000 },
+    duration: 'instant',
+  }),
+  list_downloads: Object.freeze({
+    name: 'list_downloads', group: 'network', risk: 'R0', dataLevel: 'L1',
+    reads: ['providers:downloads'], sideEffects: 'read', alwaysConfirm: false, persistable: false,
+    confirmTemplate: null, outputProfile: { tier: 'small', typicalChars: 600, maxChars: 4000 },
+    duration: 'instant',
+  }),
+
+  // ---- 长期记忆（A11，字段与 src/main/agent-memory.js 的 MEMORY_TOOL_META 完全一致） ----
+  save_memory: Object.freeze({
+    name: 'save_memory', group: 'skills', risk: 'R1', dataLevel: 'L2',
+    reads: ['user-data:memory'], sideEffects: 'local-write', alwaysConfirm: false, persistable: true,
+    confirmTemplate: null, outputProfile: { tier: 'tiny', typicalChars: 180, maxChars: 1000 },
+    duration: 'instant',
+  }),
+  list_memories: Object.freeze({
+    name: 'list_memories', group: 'skills', risk: 'R0', dataLevel: 'L2',
+    reads: ['user-data:memory'], sideEffects: 'read', alwaysConfirm: false, persistable: false,
+    confirmTemplate: null, outputProfile: { tier: 'small', typicalChars: 800, maxChars: 4000 },
+    duration: 'instant',
+  }),
+  delete_memory: Object.freeze({
+    name: 'delete_memory', group: 'skills', risk: 'R2', dataLevel: 'L0',
+    reads: ['user-data:memory'], sideEffects: 'local-write', alwaysConfirm: true, persistable: false,
+    confirmTemplate: null, outputProfile: { tier: 'tiny', typicalChars: 80, maxChars: 300 },
+    duration: 'instant',
+  }),
 });
 
 const TOOL_NAMES = Object.freeze(Object.keys(TOOL_META));

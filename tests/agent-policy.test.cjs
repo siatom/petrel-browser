@@ -86,9 +86,9 @@ function assertEgressResultShape(result, level) {
 }
 
 function testMetadataIntegrity() {
-  // 38 个工具元数据完整（含 C2 get_tool_output 与 A5 capture_screenshot），无“未分级”项。
-  assert.strictEqual(TOOL_NAMES.length, 38);
-  assert.strictEqual(Object.keys(TOOL_META).length, 38);
+  // 44 个工具元数据完整（含 C2 get_tool_output、A5 capture_screenshot、A4 provider 工具与 A11 记忆工具），无“未分级”项。
+  assert.strictEqual(TOOL_NAMES.length, 44);
+  assert.strictEqual(Object.keys(TOOL_META).length, 44);
   const sideEffects = ['none', 'read', 'local-write', 'external', 'script', 'credential'];
   const durations = ['instant', 'fast', 'medium', 'slow', 'variable'];
   const tiers = ['tiny', 'small', 'medium', 'large'];
@@ -109,10 +109,10 @@ function testMetadataIntegrity() {
     assert.ok(durations.includes(meta.duration), name + ' duration 非法');
   }
 
-  // 只读工具集合 = R0/R1；必确认集合 = R3 + fill_saved_login。
+  // 只读工具集合 = R0/R1；必确认集合 = R3 + fill_saved_login + delete_memory（A11 记忆删除不可逆，须逐次确认）。
   const expectedReadonly = TOOL_NAMES.filter(name => ['R0', 'R1'].includes(TOOL_META[name].risk));
   assert.deepStrictEqual([...READONLY_TOOL_NAMES].sort(), expectedReadonly.sort());
-  const expectedAlways = [...toolsByRisk('R3'), 'fill_saved_login'].sort();
+  const expectedAlways = [...toolsByRisk('R3'), 'fill_saved_login', 'delete_memory'].sort();
   assert.deepStrictEqual([...ALWAYS_CONFIRM_TOOLS].sort(), expectedAlways);
   assert.deepStrictEqual(toolsByRisk('R3').sort(), ['clear_history', 'delete_skill', 'navigate', 'run_page_script']);
 
@@ -146,7 +146,7 @@ function testToolsSyncWithAgentJs() {
   assert.ok(start >= 0 && end > start, '未能定位 agent-tools.js 的 TOOLS 定义');
   const block = toolsSource.slice(start, end);
   const names = [...block.matchAll(/^    name: '([^']+)'/gm)].map(match => match[1]);
-  assert.strictEqual(names.length, 38, 'agent-tools.js TOOLS 应有 38 个工具');
+  assert.strictEqual(names.length, 44, 'agent-tools.js TOOLS 应有 44 个工具');
   assert.deepStrictEqual([...names].sort(), [...TOOL_NAMES].sort(), 'agent.js TOOLS 与元数据表必须一一对应');
   for (const name of names) {
     assert.ok(isKnownTool(name), name + ' 未登记元数据');

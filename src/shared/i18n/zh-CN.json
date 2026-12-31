@@ -1279,5 +1279,14 @@
   "agent.entry.ask": "问海燕",
   "agent.entry.summarize": "总结选中",
   "agent.entry.explain": "解释选中",
-  "agent.entry.translate": "翻译选中"
+  "agent.entry.translate": "翻译选中",
+  "agent.tool.get_console_logs": "读取控制台日志",
+  "agent.tool.get_storage_summary": "读取存储摘要",
+  "agent.tool.list_downloads": "查看下载记录",
+  "agent.tool.save_memory": "保存长期记忆",
+  "agent.tool.list_memories": "查看长期记忆",
+  "agent.tool.delete_memory": "删除长期记忆",
+  "agent.error.toolUnavailable": "工具 {tool} 当前不可用。",
+  "agent.error.memoryIncognito": "无痕模式下不会读写长期记忆。",
+  "agent.budget.continuePrompt": "任务预算上限已追加为 {max} tokens，请从刚才中断处继续完成任务。"
 }

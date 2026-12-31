@@ -34,6 +34,9 @@ const routerMod = () => lazyModule('./agent-tool-router');
 const contextAssemblyMod = () => lazyModule('./agent-context-assembly');
 const eventsMod = () => lazyModule('./context/events');
 const perfBudgetMod = () => lazyModule('../shared/agent-perf-budget');
+// A9 trace 记录器 / A11 长期记忆：只在首次运行、trace 查询或记忆工具/召回时才加载，启动与空闲零开销。
+const traceMod = () => lazyModule('./agent-trace');
+const memoryMod = () => lazyModule('./agent-memory');
 // 内置工具 schema / 系统提示词 / 注入脚本单独拆到 agent-tools.js（约 40KB 纯数据与页面脚本）。
 let builtinToolsModule = null;
 function builtinTools() {
@@ -137,6 +140,14 @@ const CONFIRM_TIMEOUT = 120 * 1000;
 const ARGS_SUMMARY_LIMIT = 200;
 const CONFIRM_ACTIONS = Object.freeze(['allow', 'allow-session', 'allow-site', 'deny']);
 const CONFIRM_EGRESS_ACTIONS = Object.freeze(['allow-redacted', 'allow-raw', 'allow-session', 'allow-site', 'deny']);
+// A8 外发数据等级排序（运行模式 caps.egressMaxLevel 裁剪工具集用）。
+const EGRESS_LEVEL_RANK = Object.freeze({ L0: 0, L1: 1, L2: 2, L3: 3 });
+// A11 记忆召回每次注入上限（条数 / token），与 agent-memory 的召回默认值同口径。
+const MEMORY_RECALL_MAX_ENTRIES = 2;
+const MEMORY_RECALL_MAX_TOKENS = 120;
+// C4 超预算继续：追加预算的合法区间（整数 tokens）。
+const CONTINUE_MIN_TOKENS = 1000;
+const CONTINUE_MAX_TOKENS = 5000000;
 
 function truncate(text, limit) {
   const value = typeof text === 'string' ? text : String(text ?? '');
@@ -281,7 +292,7 @@ function serializeConversation(item) {
   };
 }
 
-function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, policyFile, runtimeMode, auditFile, auditEncryption, onChange, onDelta, onConfirm, compactTimeoutMs }) {
+function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, policyFile, runtimeMode, auditFile, auditEncryption, onChange, onDelta, onConfirm, compactTimeoutMs, memoryFile, memoryEncryption, providers }) {
   const store = dataDir ? storeMod().createAgentStore(dataDir) : null;
   // A6 摘要请求超时：缺省 20s；允许注入（测试用），非法值回退默认。
   const compactTimeout = Number.isInteger(compactTimeoutMs) && compactTimeoutMs > 0 ? compactTimeoutMs : COMPACT_TIMEOUT_MS;
@@ -297,20 +308,36 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
   let conversations = [];
   let currentId = '';
   let skills = [];
-  const initialSettings = settingsFile ? settingsMod().loadAgentSettings(settingsFile) : null;
+  // 设置读取：原始对象保留用于区分“未持久化 runtimeMode”（回退构造参数）与非法值。
+  const storedSettings = settingsFile ? settingsMod().readStoredAgentSettings(settingsFile) : null;
+  const initialSettings = storedSettings ? settingsMod().normalizeAgentSettings(storedSettings) : null;
   let maxSteps = initialSettings ? initialSettings.maxSteps : settingsMod().DEFAULT_MAX_STEPS;
   let contextWindow = initialSettings ? initialSettings.contextWindow : settingsMod().DEFAULT_CONTEXT_WINDOW;
   // 策略设置：提供 policyFile 时从文件读取（缺失/损坏回退 strict），否则使用默认最严（strict）。
   const initialPolicy = policyFile ? policyStoreMod().loadPolicySettings(policyFile) : { settings: policyStoreMod().defaultPolicySettings(), message: '' };
   let policySettings = initialPolicy.settings;
   let policyWarning = initialPolicy.message || '';
-  const agentRuntimeMode = policyMod().normalizeRuntimeMode(runtimeMode);
+  // A8 运行模式：优先持久化设置，未持久化/非法时回退 createAgent 的 runtimeMode 参数，再回退 standard。
+  const storedRuntimeMode = storedSettings ? settingsMod().parseRuntimeMode(storedSettings.runtimeMode) : null;
+  let agentRuntimeMode = policyMod().normalizeRuntimeMode(storedRuntimeMode || runtimeMode);
   const sessionGrants = policyStoreMod().createSessionGrantStore();
   // C4-lite 任务级 token 预算门禁：每次 send 重置，累计本任务各步输入 token。
   let taskBudget = budgetMod().createTaskBudget({
     maxInputTokens: policySettings?.budgets?.taskMaxInputTokens ?? sharedBudgetMod().TOKEN_BUDGET.task.defaultMaxInputTokens,
   });
   let budgetWarned = false;
+  // C4：上次任务是否因任务预算超限而停止（continueTask 仅在该状态且未运行时允许追加预算继续）。
+  let budgetExceededStop = false;
+  // A4 Provider 注册表（可选注入）：未传或未注册对应 provider 时相关工具返回 toolUnavailable。
+  const providerRegistry = providers && typeof providers === 'object' ? providers : null;
+  // A11 长期记忆存储：按需懒创建（memoryFile 为空则纯内存；encryption 可选，缺省时 L2 条目拒绝明文落盘）。
+  let memoryStore = null;
+  // A9 trace 记录器：按需懒创建（首次运行或 trace 查询时），空闲不加载 agent-trace。
+  let traceRecorder = null;
+  let traceTaskId = '';
+  let traceLastTaskId = '';
+  let lastModelWaitMs = 0;
+  let disposed = false;
   // 最近使用过的工具名（最近优先、去重、最多 10 个），用于工具路由优先纳入。
   let recentTools = [];
   // 当前请求实际下发的工具集合；首轮请求前回退为全部已知工具。
@@ -455,7 +482,414 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
     const maxInputTokens = policySettings?.budgets?.taskMaxInputTokens ?? sharedBudgetMod().TOKEN_BUDGET.task.defaultMaxInputTokens;
     if (!taskBudget || taskBudget.snapshot().maxInputTokens !== maxInputTokens) {
       taskBudget = budgetMod().createTaskBudget({ maxInputTokens });
+      budgetExceededStop = false;
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // A8 运行模式能力与工具裁剪 / A9 trace / A11 记忆 / A4 Provider 工具
+  // -------------------------------------------------------------------------
+
+  function currentRuntimeCaps() {
+    return policyMod().resolveRuntimeModeCapabilities(agentRuntimeMode);
+  }
+
+  // A8 当前运行模式下可下发的工具名：readonly 取 R0/R1 并按 caps 裁剪（关闭截图、去除超过外发上限的数据等级）；
+  // standard/agent 为全部已知工具（caps 上限 L2 覆盖全部内置工具）。
+  function allowedToolNames() {
+    const caps = currentRuntimeCaps();
+    if (caps.toolScope !== 'readonly') return policyMod().TOOL_NAMES;
+    const maxLevel = EGRESS_LEVEL_RANK[caps.egressMaxLevel] ?? 0;
+    const out = [];
+    for (const name of policyMod().READONLY_TOOL_NAMES) {
+      if (caps.screenshot === false && name === 'capture_screenshot') continue;
+      const meta = policyMod().getToolMeta(name);
+      if (!meta) continue;
+      if ((EGRESS_LEVEL_RANK[meta.dataLevel] ?? 0) > maxLevel) continue;
+      out.push(name);
+    }
+    return out;
+  }
+
+  // ---- A11 长期记忆 ----
+
+  function ensureMemoryStore() {
+    if (memoryStore) return memoryStore;
+    memoryStore = memoryMod().createMemoryStore({
+      file: typeof memoryFile === 'string' ? memoryFile : '',
+      encryption: memoryEncryption && typeof memoryEncryption === 'object' ? memoryEncryption : null,
+    });
+    return memoryStore;
+  }
+
+  // 记忆条目的脱敏安全视图（不含评分等内部细节；文本/标签入库时已脱敏）。
+  function safeMemoryView(entry) {
+    if (!entry || typeof entry !== 'object') return null;
+    return {
+      id: entry.id,
+      kind: entry.kind,
+      scope: entry.scope,
+      text: typeof entry.text === 'string' ? entry.text.slice(0, 240) : '',
+      tags: Array.isArray(entry.tags) ? entry.tags.slice(0, 8) : [],
+      dataLevel: entry.dataLevel,
+      source: entry.source,
+      createdAt: entry.createdAt,
+      updatedAt: entry.updatedAt,
+      hits: Number(entry.hits) || 0,
+    };
+  }
+
+  function memoryPersistAsync(store) {
+    try {
+      const result = store.flush();
+      if (result && typeof result.then === 'function') result.catch(() => {});
+    } catch {
+      // 落盘失败不影响本次工具返回（告警记录在 store.stats()）。
+    }
+  }
+
+  // 记忆召回段（buildSystemPrompt 调用）：readonly / 无痕 / 无记忆时跳过；最多 2 条且 ≤120 tokens。
+  function recallMemorySection(caps, incognito) {
+    try {
+      if (!caps || caps.memoryGranularity === 'none') return null;
+      if (incognito) return null;
+      if (!memoryStore && !(typeof memoryFile === 'string' && memoryFile.trim())) return null;
+      const store = ensureMemoryStore();
+      if (!store || store.stats().entries <= 0) return null;
+      const lastUser = [...messages].reverse().find(item => item.role === 'user');
+      const query = lastUser ? String(lastUser.content ?? '').slice(0, 2000) : '';
+      if (!query.trim()) return null;
+      const options = { maxEntries: MEMORY_RECALL_MAX_ENTRIES, maxTokens: MEMORY_RECALL_MAX_TOKENS, persist: false };
+      if (caps.memoryGranularity === 'site') {
+        const origin = currentOrigin();
+        if (origin) options.scope = origin;
+      } else if (caps.memoryGranularity === 'session') {
+        options.scope = 'session';
+      }
+      const result = store.recall(query, options);
+      if (!result || typeof result.text !== 'string' || !result.text) return null;
+      return {
+        text: result.text,
+        tokens: Math.max(0, Number(result.tokens) || 0),
+        entries: Array.isArray(result.entries) ? result.entries.length : 0,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  // ---- A9 trace ----
+
+  function ensureTraceRecorder() {
+    if (traceRecorder) return traceRecorder;
+    try {
+      traceRecorder = traceMod().createTraceRecorder();
+    } catch {
+      traceRecorder = null;
+    }
+    return traceRecorder;
+  }
+
+  function modelProtocol(model) {
+    try {
+      const state = getAI()?.read?.();
+      const provider = (state?.providers ?? []).find(item => item.id === (model?.providerId ?? ''));
+      return typeof provider?.protocol === 'string' ? provider.protocol : '';
+    } catch {
+      return '';
+    }
+  }
+
+  function traceStartTask(goal, model) {
+    try {
+      const recorder = ensureTraceRecorder();
+      if (!recorder) return '';
+      if (traceTaskId) {
+        try { recorder.endTask(traceTaskId, { status: 'error' }); } catch { /* 旧任务收尾失败忽略 */ }
+      }
+      traceTaskId = recorder.startTask({
+        goal: typeof goal === 'string' ? goal : '',
+        model: typeof model?.model === 'string' ? model.model : '',
+        protocol: modelProtocol(model),
+      }) || '';
+      if (traceTaskId) traceLastTaskId = traceTaskId;
+      return traceTaskId;
+    } catch {
+      traceTaskId = '';
+      return '';
+    }
+  }
+
+  function traceEndTask(status, errorText) {
+    try {
+      if (!traceRecorder || !traceTaskId) return;
+      const patch = { status };
+      if (typeof errorText === 'string' && errorText) patch.error = errorText.slice(0, 200);
+      traceRecorder.endTask(traceTaskId, patch);
+    } catch {
+      // trace 记录失败不影响主流程。
+    }
+  }
+
+  function traceAddDecision(tool, decision, reason) {
+    try {
+      if (!traceRecorder || !traceTaskId) return;
+      traceRecorder.addDecision(traceTaskId, {
+        tool: typeof tool === 'string' ? tool : '',
+        decision: typeof decision === 'string' ? decision : 'allow',
+        reason: typeof reason === 'string' ? reason : '',
+      });
+    } catch {
+      // trace 记录失败不影响主流程。
+    }
+  }
+
+  function traceDecisionFor(auditDecision, auditOutcome, blocked) {
+    if (blocked) return 'blocked';
+    if (auditOutcome === 'timeout') return 'timeout';
+    if (auditOutcome === 'blocked') return 'blocked';
+    if (auditDecision === 'deny') return 'deny';
+    if (auditDecision === 'confirm') return 'confirm';
+    return 'allow';
+  }
+
+  function traceSnapshot() {
+    try {
+      if (!traceRecorder) return { runs: 0, lastTaskId: null, lastTask: null };
+      const runs = traceRecorder.size;
+      let lastTask = null;
+      if (traceLastTaskId) {
+        const task = traceRecorder.getTask(traceLastTaskId);
+        if (task) lastTask = traceMod().summarizeTraceTask(task);
+      }
+      return { runs, lastTaskId: traceLastTaskId || null, lastTask };
+    } catch {
+      return { runs: 0, lastTaskId: traceLastTaskId || null, lastTask: null };
+    }
+  }
+
+  // ---- A4 Provider 工具 ----
+
+  function providerUnavailable(toolName) {
+    return t('agent.error.toolUnavailable', { tool: toolName });
+  }
+
+  function resolveProvider(id, toolName) {
+    if (!providerRegistry || typeof providerRegistry.get !== 'function') {
+      return { error: providerUnavailable(toolName) };
+    }
+    let provider = null;
+    try {
+      provider = providerRegistry.get(id);
+    } catch {
+      provider = null;
+    }
+    if (!provider || typeof provider.snapshot !== 'function') {
+      return { error: providerUnavailable(toolName) };
+    }
+    return { provider };
+  }
+
+  // provider 未启动时按需启动采集：readonly（caps.collect === 'off'）不自动启动；启动异常不影响主流程。
+  function ensureProviderStarted(id) {
+    if (!providerRegistry || typeof providerRegistry.start !== 'function') return;
+    if (currentRuntimeCaps().collect === 'off') return;
+    try {
+      providerRegistry.start(id);
+    } catch {
+      // 启动失败（如缺少上下文）时继续返回当前摘要（可能为空）。
+    }
+  }
+
+  function clampToolLimit(value, fallback, max) {
+    if (value === undefined || value === null || value === '') return fallback;
+    const n = Math.floor(Number(value));
+    if (!Number.isFinite(n) || n <= 0) return fallback;
+    return Math.min(n, max);
+  }
+
+  async function getConsoleLogs(args) {
+    const toolName = 'get_console_logs';
+    const found = resolveProvider('console', toolName);
+    if (found.error) return errorResult(found.error);
+    ensureProviderStarted('console');
+    let snap;
+    try {
+      snap = found.provider.snapshot() || {};
+    } catch {
+      return errorResult(providerUnavailable(toolName));
+    }
+    const rawLevel = typeof args.level === 'string' ? args.level.trim().toLowerCase() : '';
+    const aliased = rawLevel === 'warning' ? 'warn' : rawLevel === 'err' ? 'error' : rawLevel;
+    const level = !aliased || aliased === 'all' ? 'all' : aliased;
+    const limit = clampToolLimit(args.limit, 50, 200);
+    const items = Array.isArray(snap.items) ? snap.items : [];
+    const filtered = level === 'all' ? items : items.filter(item => item && item.level === level);
+    const sliced = filtered.slice(0, limit);
+    return redactMod().redactToolOutput(toolName, json({
+      levels: Array.isArray(snap.levels) ? snap.levels.slice() : [],
+      level,
+      total: Number(snap.total) || 0,
+      stored: Number(snap.stored) || 0,
+      count: sliced.length,
+      truncated: sliced.length < filtered.length || snap.truncated === true,
+      items: sliced,
+    }));
+  }
+
+  async function getStorageSummary(args) {
+    const toolName = 'get_storage_summary';
+    const found = resolveProvider('storage', toolName);
+    if (found.error) return errorResult(found.error);
+    ensureProviderStarted('storage');
+    try {
+      if (typeof found.provider.refresh === 'function') await found.provider.refresh();
+    } catch {
+      // refresh 内部已消化读取异常并在 snapshot().error 中给出脱敏错误；此处兜底注入实现抛错。
+    }
+    let snap;
+    try {
+      snap = found.provider.snapshot() || {};
+    } catch {
+      return errorResult(providerUnavailable(toolName));
+    }
+    const rawStore = typeof args.store === 'string' ? args.store.trim().toLowerCase() : '';
+    const store = rawStore === 'local' || rawStore === 'session' ? rawStore : 'all';
+    const limit = clampToolLimit(args.limit, 50, 200);
+    const trimStore = value => {
+      const source = value && typeof value === 'object' ? value : { count: 0, keys: [] };
+      const keys = Array.isArray(source.keys) ? source.keys : [];
+      const sliced = keys.slice(0, limit);
+      return {
+        count: Number(source.count) || 0,
+        returned: sliced.length,
+        truncated: sliced.length < keys.length,
+        keys: sliced,
+      };
+    };
+    const payload = {
+      store,
+      limit,
+      truncated: snap.truncated === true,
+      error: typeof snap.error === 'string' ? snap.error : null,
+    };
+    // 说明：sessionStorage 使用字段名 tab（而非 session），避免 redactToolOutput 按敏感键名（session）把整个对象替换为占位符。
+    if (store === 'local' || store === 'all') payload.local = trimStore(snap.local);
+    if (store === 'session' || store === 'all') payload.tab = trimStore(snap.session);
+    if (snap.updatedAt !== undefined) payload.updatedAt = snap.updatedAt;
+    return redactMod().redactToolOutput(toolName, json(payload));
+  }
+
+  function listDownloads(args) {
+    const toolName = 'list_downloads';
+    const found = resolveProvider('downloads', toolName);
+    if (found.error) return errorResult(found.error);
+    ensureProviderStarted('downloads');
+    let snap;
+    try {
+      snap = found.provider.snapshot() || {};
+    } catch {
+      return errorResult(providerUnavailable(toolName));
+    }
+    const rawState = typeof args.state === 'string' ? args.state.trim().toLowerCase() : '';
+    const state = rawState === 'complete' || rawState === 'progress' ? rawState : 'all';
+    const limit = clampToolLimit(args.limit, 20, 100);
+    const items = Array.isArray(snap.items) ? snap.items : [];
+    const matchesState = item => {
+      if (!item) return false;
+      if (state === 'all') return true;
+      const value = String(item.state || '');
+      if (state === 'complete') return value === 'completed' || value === 'cancelled' || value === 'interrupted';
+      return value === 'started' || value === 'active' || value === 'paused';
+    };
+    const filtered = items.filter(matchesState);
+    const sliced = filtered.slice(0, limit);
+    return redactMod().redactToolOutput(toolName, json({
+      state,
+      total: Number(snap.total) || 0,
+      stored: Number(snap.stored) || 0,
+      count: sliced.length,
+      truncated: sliced.length < filtered.length || snap.truncated === true,
+      items: sliced,
+    }));
+  }
+
+  function runSaveMemory(args) {
+    if (currentIncognito()) return errorResult(t('agent.error.memoryIncognito'));
+    const input = args && typeof args === 'object' ? args : {};
+    const text = typeof input.text === 'string' ? input.text : '';
+    if (!text.trim()) return errorResult('text 不能为空');
+    let store;
+    try {
+      store = ensureMemoryStore();
+    } catch (err) {
+      return errorResult(err?.message || String(err));
+    }
+    const kind = typeof input.kind === 'string' && input.kind.trim() ? input.kind.trim() : 'preference';
+    const rawScope = typeof input.scope === 'string' ? input.scope.trim() : '';
+    const scope = rawScope || ((kind === 'site' || kind === 'action') ? (currentOrigin() || 'global') : 'global');
+    let entry;
+    try {
+      entry = store.add({ kind, scope, text, tags: Array.isArray(input.tags) ? input.tags : [], source: 'user' }, { persist: false });
+    } catch (err) {
+      return errorResult(err?.message || String(err));
+    }
+    if (!entry || entry.error) return errorResult(entry?.error || '记忆保存失败');
+    memoryPersistAsync(store);
+    return json({
+      ok: true,
+      id: entry.id,
+      kind: entry.kind,
+      scope: entry.scope,
+      tags: Array.isArray(entry.tags) ? entry.tags.slice() : [],
+      text: typeof entry.text === 'string' ? entry.text.slice(0, 120) : '',
+      dataLevel: entry.dataLevel,
+      persisted: typeof memoryFile === 'string' && Boolean(memoryFile.trim()),
+    });
+  }
+
+  function runListMemories(args) {
+    if (currentIncognito()) return errorResult(t('agent.error.memoryIncognito'));
+    const input = args && typeof args === 'object' ? args : {};
+    const limit = clampToolLimit(input.limit, 5, 20);
+    const query = typeof input.query === 'string' ? input.query.trim() : '';
+    let store;
+    try {
+      store = ensureMemoryStore();
+    } catch (err) {
+      return errorResult(err?.message || String(err));
+    }
+    let entries;
+    try {
+      entries = query
+        ? (store.recall(query, { persist: false, maxEntries: limit }).entries || [])
+        : store.list({ limit });
+    } catch (err) {
+      return errorResult(err?.message || String(err));
+    }
+    const items = (Array.isArray(entries) ? entries : []).map(safeMemoryView).filter(Boolean).slice(0, limit);
+    return json({ count: items.length, query: query || null, items });
+  }
+
+  function runDeleteMemory(args) {
+    if (currentIncognito()) return errorResult(t('agent.error.memoryIncognito'));
+    const input = args && typeof args === 'object' ? args : {};
+    const id = typeof input.id === 'string' ? input.id.trim() : '';
+    if (!id) return errorResult('id 不能为空');
+    let store;
+    try {
+      store = ensureMemoryStore();
+    } catch (err) {
+      return errorResult(err?.message || String(err));
+    }
+    let removed = false;
+    try {
+      removed = store.remove(id, { persist: false }) === true;
+    } catch (err) {
+      return errorResult(err?.message || String(err));
+    }
+    if (removed) memoryPersistAsync(store);
+    return json({ removed, id });
   }
 
   function loadSelection() {
@@ -827,6 +1261,8 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
   // 测试或嵌入场景注入 onConfirm 时仍通过它 resolve（策略判定依然生效）。
   function requestConfirm(payload, meta) {
     const base = { ...payload };
+    // A9：确认提示出现时记录一条 trace 决策（tool 为 egress 或具体工具名）。
+    traceAddDecision(base.kind === 'egress' ? 'egress' : (base.tool || base.name || ''), 'confirm', 'confirm-required');
     if (typeof onConfirm === 'function') {
       const probe = {
         id: randomUUID(),
@@ -965,6 +1401,12 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
       }
     }
     settleConfirm(entry, { allowed, decision, timedOut: false });
+    // A9：记录用户确认结果（allow/deny）。
+    traceAddDecision(
+      confirm.kind === 'egress' ? 'egress' : (confirm.tool || confirm.name || ''),
+      decision === 'deny' ? 'deny' : 'allow',
+      decision === 'deny' ? 'user-denied' : 'user-allowed',
+    );
     return { state: snapshot() };
   }
 
@@ -992,6 +1434,66 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
     return { state: snapshot() };
   }
 
+  // A8 动态运行模式：校验 → 持久化到 settingsFile（agent-settings.json 的 runtimeMode 字段）→ 立即生效。
+  // 只影响后续请求的工具集/自动上下文预算/记忆粒度与后续策略判定；不清空确认队列，进行中的确认不受影响。
+  function setRuntimeMode(value) {
+    const mode = settingsMod().parseRuntimeMode(value);
+    if (!mode) {
+      return { error: t('agent.error.invalidRuntimeMode', { modes: policyMod().RUNTIME_MODE_LIST.join(' / ') }) };
+    }
+    const previous = agentRuntimeMode;
+    agentRuntimeMode = mode;
+    if (settingsFile) {
+      try {
+        settingsMod().saveAgentSettings(settingsFile, { maxSteps, contextWindow, runtimeMode: agentRuntimeMode });
+      } catch {
+        agentRuntimeMode = previous;
+        return { error: t('agent.error.saveSettingsFailed') };
+      }
+    }
+    emit();
+    return { runtimeMode: agentRuntimeMode, state: snapshot() };
+  }
+
+  // C4 超预算继续：仅当上次任务因任务预算超限停止且当前未运行时，追加预算并重新进入 runLoop。
+  // 不重置 taskBudget（保留已用量）、不清空会话与 recentTools。
+  function continueTask(extraTokens) {
+    if (!ready) return { error: t('agent.error.notReady') };
+    if (running) return { error: t('agent.error.busy') };
+    if (!budgetExceededStop) return { error: t('agent.error.invalidAction') };
+    const service = getAI();
+    if (!service) return { error: t('agent.error.notReady') };
+    const model = selectedModel();
+    if (!model) return { error: t('agent.error.noModel') };
+    const currentMax = taskBudget.snapshot().maxInputTokens;
+    let extra = currentMax;
+    if (extraTokens !== undefined && extraTokens !== null) {
+      const parsed = typeof extraTokens === 'string' && extraTokens.trim() ? Number(extraTokens) : extraTokens;
+      if (typeof parsed !== 'number' || !Number.isInteger(parsed) || parsed < CONTINUE_MIN_TOKENS || parsed > CONTINUE_MAX_TOKENS) {
+        return { error: t('agent.error.invalidAction') };
+      }
+      extra = parsed;
+    }
+    const next = taskBudget.extend(extra);
+    const max = next.maxInputTokens;
+    budgetExceededStop = false;
+    error = '';
+    running = true;
+    cancelled = false;
+    deniedKeys = new Set();
+    budgetWarned = false;
+    const promptText = t('agent.budget.continuePrompt', { max });
+    const conv = ensureConversation();
+    messages.push({ id: randomUUID(), role: 'user', content: promptText, createdAt: Date.now() });
+    conv.messages = messages;
+    touchConversation();
+    traceStartTask(promptText, model);
+    const id = ++runId;
+    emit();
+    void runLoop(service, model, id);
+    return {};
+  }
+
   function snapshot() {
     const conv = currentConversation();
     const usage = conv?.usage ?? { inputTokens: 0, outputTokens: 0, cachedTokens: 0, calls: 0 };
@@ -1006,7 +1508,7 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
       error,
       storageWarning,
       policyWarning,
-      policy: { mode: policySettings.mode, runtimeMode: agentRuntimeMode },
+      policy: { mode: policySettings.mode, runtimeMode: agentRuntimeMode, caps: currentRuntimeCaps() },
       confirm: pendingConfirms.length
         ? { ...pendingConfirms[0].confirm, queueLength: pendingConfirms.length }
         : null,
@@ -1046,6 +1548,8 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
         // P3 预处理复用统计（工具路由/技能段/稳定前缀缓存命中），空闲不产生任何开销。
         preprocessCache: preprocessCache.snapshot(),
       },
+      // A9 trace 摘要：只暴露数量与最近一次任务的可读摘要（不含完整 steps）。
+      trace: traceSnapshot(),
       // A6 会话压缩状态：摘要是否生效/覆盖边界/最近一次运行的次数与回退原因（不含摘要原文）。
       compaction: {
         ...compaction,
@@ -1123,34 +1627,46 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
       : '当前没有打开网页。';
   }
 
-  // C3 系统提示组装：稳定前缀（core + skills）→ 自动上下文（A3）→ 当前页面（volatile）。
+  // C3 系统提示组装：稳定前缀（core + skills）→ 自动上下文（A3 + A11 长期记忆）→ 当前页面（volatile）。
+  // A8：自动上下文预算取当前运行模式 caps.autoContextTokens（readonly 600，其余 1200）；A11 召回段计入该预算。
   function buildSystemPrompt(plan, route, extra) {
     const pageInfo = browser.pageInfo ? browser.pageInfo() : null;
     const skillsText = buildSkillsPrompt(pageInfo);
     const stable = resolveStablePrefix(skillsText);
     const stablePrefix = stable.stablePrefix;
+    const caps = currentRuntimeCaps();
+    const autoContextBudget = caps.autoContextTokens;
     let autoContext = '';
     let contextStats = { tokens: 0, dropped: [], sections: [] };
     try {
       const ctxData = typeof browser.autoContext === 'function' ? browser.autoContext() : null;
       const incognito = extra?.incognito === true || Boolean(ctxData?.incognito) || currentIncognito();
+      // A11 长期记忆召回：readonly / 无痕 / 记忆为空时跳过；召回文本 ≤120 tokens，占用自动上下文预算。
+      const memorySection = recallMemorySection(caps, incognito);
+      const memoryTokens = memorySection ? memorySection.tokens : 0;
+      const remaining = Math.max(0, autoContextBudget - memoryTokens);
       // 无痕标签不注入页面快照；标签页计数仍可用于自动上下文（不含标题/URL）。
       const snapshot = incognito ? null : (ctxData?.snapshot ?? null);
       const tabs = Array.isArray(ctxData?.tabs) ? ctxData.tabs : [];
       const events = eventsMod().agentEvents.recent(Object.values(eventsMod().AGENT_EVENTS), 50);
-      const assembled = contextAssemblyMod().assembleAutoContext({
-        snapshot,
-        events,
-        tabs,
-        budget: plan,
-        maxTokens: plan?.segments?.autoContext,
-      });
+      const assembled = remaining > 0
+        ? contextAssemblyMod().assembleAutoContext({
+          snapshot,
+          events,
+          tabs,
+          budget: plan,
+          maxTokens: remaining,
+        })
+        : { text: '', tokens: 0, dropped: [], sections: [] };
       contextStats = {
-        tokens: assembled.tokens,
+        tokens: (Number(assembled.tokens) || 0) + memoryTokens,
         dropped: Array.isArray(assembled.dropped) ? assembled.dropped.slice() : [],
         sections: Array.isArray(assembled.sections) ? assembled.sections : [],
       };
-      if (assembled.text) autoContext = '## 自动上下文\n' + assembled.text;
+      const parts = [];
+      if (assembled.text) parts.push(assembled.text);
+      if (memorySection && memorySection.text) parts.push('[长期记忆]\n' + memorySection.text);
+      if (parts.length) autoContext = '## 自动上下文\n' + parts.join('\n');
     } catch {
       autoContext = '';
       contextStats = { tokens: 0, dropped: [], sections: [] };
@@ -1199,11 +1715,12 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
   function planForModel(modelName) {
     const window = contextWindowFor(modelName, contextWindow);
     const taskMaxInputTokens = policySettings?.budgets?.taskMaxInputTokens ?? sharedBudgetMod().TOKEN_BUDGET.task.defaultMaxInputTokens;
+    const caps = currentRuntimeCaps();
     const plan = budgetMod().planBudget({
       kind: 'chat',
       contextWindow: window,
       config: { taskMaxInputTokens },
-      overrides: { taskMaxInputTokens },
+      overrides: { taskMaxInputTokens, segments: { autoContext: caps.autoContextTokens } },
     });
     return { window, taskMaxInputTokens, plan };
   }
@@ -1427,11 +1944,11 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
     const { window, plan } = planForModel(modelName);
     const lastUser = [...messages].reverse().find(item => item.role === 'user');
     const lastUserText = lastUser ? String(lastUser.content ?? '').slice(0, 2000) : '';
-    const available = agentRuntimeMode === 'readonly' ? policyMod().READONLY_TOOL_NAMES : policyMod().TOOL_NAMES;
+    const available = allowedToolNames();
     // PF5：工具路由只依赖「最近用户消息 + 最近工具 + 运行模式 + 单次 schema 上限」，按内容指纹复用路由结果
     // 与已选 schema 列表，避免每步重复 selectTools 与遍历 TOOLS 查找。
     const recentSlice = recentTools.slice(0, 10);
-    const routeKey = 'route|' + agentRuntimeMode + '|' + plan.toolRouting.maxTools + '|' + preprocessCacheKey(lastUserText) + '|' + recentSlice.join(',');
+    const routeKey = 'route|' + agentRuntimeMode + '|' + available.length + '|' + plan.toolRouting.maxTools + '|' + preprocessCacheKey(lastUserText) + '|' + recentSlice.join(',');
     let routed = preprocessCache.get(routeKey);
     if (!routed) {
       const route = routerMod().selectTools({
@@ -1707,6 +2224,8 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
 
   async function runTool(name, args) {
     try {
+      // A8 二次守卫：当前运行模式不允许的工具（readonly 裁剪后的工具集之外）一律拒绝，即使调用方绕过路由直接调用。
+      if (!allowedToolNames().includes(name)) return errorResult(t('agent.error.runtimeDenied'));
       switch (name) {
         case 'get_browser_state':
           return json(browser.snapshot());
@@ -1774,6 +2293,18 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
         }
         case 'capture_screenshot':
           return await captureScreenshot(args ?? {});
+        case 'get_console_logs':
+          return await getConsoleLogs(args ?? {});
+        case 'get_storage_summary':
+          return await getStorageSummary(args ?? {});
+        case 'list_downloads':
+          return listDownloads(args ?? {});
+        case 'save_memory':
+          return runSaveMemory(args ?? {});
+        case 'list_memories':
+          return runListMemories(args ?? {});
+        case 'delete_memory':
+          return runDeleteMemory(args ?? {});
         case 'wait': {
           const ms = Math.min(Math.max(Number(args.ms) || 1000, 100), 10000);
           await sleep(ms);
@@ -1881,7 +2412,9 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
           }
           return outcome;
         };
+        const modelStartedAt = process.hrtime.bigint();
         const result = await service.chat(model, request, controller.signal, onDeltaChunk);
+        lastModelWaitMs = Number(process.hrtime.bigint() - modelStartedAt) / 1e6;
         stopDelta();
         streaming = false;
         if (cancelled || id !== runId) break;
@@ -1907,6 +2440,19 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
           isError: false,
         }));
         const usage = normalizeUsage(result.usage) ?? estimateUsage(request, result);
+        // A9：模型调用用量累加到 trace 任务（与任务预算同源，估算值带 estimated 标记）。
+        try {
+          if (traceRecorder && traceTaskId) {
+            traceRecorder.addUsage(traceTaskId, {
+              inputTokens: usage.inputTokens,
+              outputTokens: usage.outputTokens,
+              cachedTokens: usage.cachedTokens || 0,
+              estimated: usage.estimated === true,
+            });
+          }
+        } catch {
+          // trace 记录失败不影响主流程。
+        }
         const conv = currentConversation();
         if (conv) {
           if (!conv.usage) conv.usage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, calls: 0 };
@@ -1936,6 +2482,8 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
         // C4-lite 任务预算门禁：累计本任务各步输入 token；80% 首次提示，100% 停止运行（保留已有消息）。
         const budgetState = taskBudget.add(usage.inputTokens);
         if (budgetState.status === 'exceeded') {
+          // C4：记录超限停止状态，供 continueTask 判定（send 重新开始任务时清除）。
+          budgetExceededStop = true;
           const maxInputTokens = taskBudget.snapshot().maxInputTokens;
           budgetWarned = true;
           error = t('agent.error.taskBudgetExceeded', { used: budgetState.used, max: maxInputTokens });
@@ -2012,6 +2560,16 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
           }
           const args = plan.args;
           const startedAt = Date.now();
+          // A9：实测工具调用本地耗时（runTool 执行耗时，供 trace 步骤记录）。
+          let toolLocalMs = 0;
+          const executeTool = async () => {
+            const toolStartedAt = process.hrtime.bigint();
+            try {
+              return await runTool(call.name, args);
+            } finally {
+              toolLocalMs = Number(process.hrtime.bigint() - toolStartedAt) / 1e6;
+            }
+          };
           let output;
           let denied = false;
           let auditDecision = 'allow';
@@ -2043,7 +2601,7 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
                   auditOutcome = 'blocked';
                 } else {
                   await followPage();
-                  output = await runTool(call.name, args);
+                  output = await executeTool();
                   auditDecision = 'confirm';
                   const innerError = parseToolError(output);
                   if (innerError === t('agent.error.toolDenied')) {
@@ -2089,14 +2647,14 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
                   if (decision.decision === 'allow-session') grantScope = policyMod().CONFIRM_SCOPES.SESSION_SITE;
                   else if (decision.decision === 'allow-site') grantScope = policyMod().CONFIRM_SCOPES.SITE_RULE;
                   await followPage();
-                  output = await runTool(call.name, args);
+                  output = await executeTool();
                 }
               }
             } else {
               // allow / redact：工具动作不做脱敏语义，直接执行。
               auditDecision = 'allow';
               await followPage();
-              output = await runTool(call.name, args);
+              output = await executeTool();
             }
           }
           if (cancelled || id !== runId) {
@@ -2156,6 +2714,32 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
             ...(ext.truncated ? { truncated: true } : {}),
             ...(attachedImage ? { image: attachedImage } : {}),
           });
+          // A9：记录工具步骤（参数只经 trace 记录器脱敏摘要保存；localMs 为 runTool 实测耗时，preprocessMs 取最近一次预处理耗时）。
+          try {
+            if (traceRecorder && traceTaskId) {
+              const stepError = parseToolError(output);
+              traceRecorder.recordStep(traceTaskId, {
+                tool: call.name,
+                args,
+                risk: gate?.decision?.risk ?? meta?.risk ?? null,
+                dataLevel: gate?.decision?.dataLevel ?? meta?.dataLevel ?? null,
+                route: { allowed: !plan.blocked && auditOutcome === 'executed', hash: lastRoute?.hash || '' },
+                decision: traceDecisionFor(auditDecision, auditOutcome, Boolean(plan.blocked)),
+                reason: auditReason || 'tool-default',
+                outcome: auditOutcome,
+                ...(stepError ? { error: stepError } : {}),
+                localMs: toolLocalMs,
+                preprocessMs: lastPreprocessMs,
+                modelWaitMs: lastModelWaitMs,
+                inputTokens: usage.inputTokens,
+                cachedTokens: usage.cachedTokens || 0,
+                outputTokens: usage.outputTokens,
+                ...(ext.artifactId ? { artifactId: ext.artifactId } : {}),
+              });
+            }
+          } catch {
+            // trace 记录失败不影响主流程。
+          }
           // 仅记录实际进入路由的工具（被拦截的隐藏/未知工具不进入 recentTools，避免绕过路由重新召回）。
           if (!plan.blocked) {
             recentTools = [call.name, ...recentTools.filter(name => name !== call.name)].slice(0, 10);
@@ -2195,6 +2779,12 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
       if (activeController === controller) activeController = null;
       // A5：本轮未附着到消息的截图图像引用随运行结束一并释放，不留常驻内存。
       liveImages.clear();
+      // A9：结束本次 trace 任务（状态覆盖 completed / exceeded / error / cancelled）。
+      let traceStatus = 'completed';
+      if (cancelled || id !== runId) traceStatus = 'cancelled';
+      else if (budgetExceededStop) traceStatus = 'exceeded';
+      else if (error) traceStatus = 'error';
+      traceEndTask(traceStatus, traceStatus === 'error' ? error : '');
       if (id === runId) {
         cancelAllConfirms();
         network.stop();
@@ -2254,11 +2844,13 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
       cancelled = false;
       deniedKeys = new Set();
       budgetWarned = false;
+      budgetExceededStop = false;
       recentTools = [];
       currentRouteTools = new Set(policyMod().TOOL_NAMES);
       syncTaskBudget();
       taskBudget.reset();
       resetCompactionState();
+      traceStartTask(content, model);
       const id = ++runId;
       emit();
       void runLoop(service, model, id);
@@ -2274,7 +2866,9 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
     confirmTool,
     getPolicyState,
     setPolicyMode,
+    setRuntimeMode,
     applyPolicySettings,
+    continueTask,
     // S9 审计查询/导出/清空/统计（供设置页与测试使用；不在渲染层默认侧栏中展示）。
     auditQuery(filter) {
       try {
@@ -2307,6 +2901,94 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
       } catch {
         return { entries: 0, evicted: 0 };
       }
+    },
+    // A9 trace 查询 / 单任务 / 导出 / 统计 / 清空（与审计 API 同风格；异常返回 { error }）。
+    traceTasks(filter) {
+      try {
+        const recorder = ensureTraceRecorder();
+        if (!recorder) return { total: 0, items: [] };
+        const items = recorder.listTasks(filter && typeof filter === 'object' ? filter : {});
+        return { total: items.length, items };
+      } catch (err) {
+        return { error: err?.message || String(err) };
+      }
+    },
+    traceTask(id) {
+      try {
+        const recorder = ensureTraceRecorder();
+        if (!recorder) return { task: null };
+        const task = recorder.getTask(typeof id === 'string' ? id : '');
+        return { task: task || null };
+      } catch (err) {
+        return { error: err?.message || String(err) };
+      }
+    },
+    traceExport(format) {
+      try {
+        const requested = typeof format === 'string' && format.trim() ? format.trim().toLowerCase() : 'json';
+        const value = requested === 'jsonl' ? 'jsonl' : 'json';
+        const recorder = ensureTraceRecorder();
+        if (!recorder) return { format: value, data: '' };
+        return { format: value, data: recorder.exportTrace({ format: value }) };
+      } catch (err) {
+        return { error: err?.message || String(err) };
+      }
+    },
+    traceStats() {
+      try {
+        const recorder = ensureTraceRecorder();
+        if (!recorder) {
+          return {
+            tasks: 0, finished: 0, running: 0, counts: {}, successRate: 0, tasksDropped: 0,
+            stepsDropped: 0, steps: 0, tokens: {}, timings: {}, ratios: {}, decisions: {}, peak: {},
+          };
+        }
+        return recorder.stats();
+      } catch (err) {
+        return { error: err?.message || String(err) };
+      }
+    },
+    traceClear() {
+      try {
+        const recorder = ensureTraceRecorder();
+        if (!recorder) return { cleared: true, stats: { tasks: 0 } };
+        recorder.clear();
+        traceTaskId = '';
+        traceLastTaskId = '';
+        return { cleared: true, stats: recorder.stats() };
+      } catch (err) {
+        return { error: err?.message || String(err) };
+      }
+    },
+    // 释放：停止运行、清理定时器与挂起确认，释放 trace 记录器与记忆存储（幂等）。
+    dispose() {
+      if (disposed) return {};
+      disposed = true;
+      try { stopRun(); } catch { /* 已停止 */ }
+      try {
+        if (saveTimer) {
+          clearTimeout(saveTimer);
+          saveTimer = undefined;
+        }
+      } catch { /* 计时器已触发 */ }
+      try {
+        if (selectionTimer) {
+          clearTimeout(selectionTimer);
+          selectionTimer = undefined;
+        }
+      } catch { /* 计时器已触发 */ }
+      try { cancelAllConfirms(); } catch { /* 队列已清空 */ }
+      try { network.stop(); } catch { /* 未启动 */ }
+      try { if (traceRecorder) traceRecorder.dispose(); } catch { /* 已释放 */ }
+      try { if (memoryStore) memoryStore.dispose(); } catch { /* 已释放 */ }
+      try {
+        // 审计写盘定时器随 flush 取消并落盘；异步失败不影响释放。
+        if (auditLog && typeof auditLog.flush === 'function') {
+          const pending = auditLog.flush();
+          if (pending && typeof pending.then === 'function') pending.catch(() => {});
+        }
+      } catch { /* 刷新失败不影响释放 */ }
+      return {};
     },
     reset() {
       if (!ready) return { error: t('agent.error.notReady') };
@@ -2389,7 +3071,7 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
       maxSteps = steps;
       if (settingsFile) {
         try {
-          settingsMod().saveAgentSettings(settingsFile, { maxSteps, contextWindow });
+          settingsMod().saveAgentSettings(settingsFile, { maxSteps, contextWindow, runtimeMode: agentRuntimeMode });
         } catch {
           maxSteps = previous;
           return { error: t('agent.error.saveSettingsFailed') };
@@ -2408,7 +3090,7 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
       contextWindow = size;
       if (settingsFile) {
         try {
-          settingsMod().saveAgentSettings(settingsFile, { maxSteps, contextWindow });
+          settingsMod().saveAgentSettings(settingsFile, { maxSteps, contextWindow, runtimeMode: agentRuntimeMode });
         } catch {
           contextWindow = previous;
           return { error: t('agent.error.saveSettingsFailed') };

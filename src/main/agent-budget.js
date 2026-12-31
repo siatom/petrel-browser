@@ -947,7 +947,7 @@ function trimToBudget(request, budget, options = {}) {
 // 单任务累计输入预算：达到 warnRatio（默认 80%）→ warn，达到 pauseRatio（默认 100%）→ exceeded（暂停并询问）。
 function createTaskBudget(options = {}) {
   const source = options && typeof options === 'object' ? options : {};
-  const maxInputTokens = source.maxInputTokens === undefined
+  let maxInputTokens = source.maxInputTokens === undefined
     ? TOKEN_BUDGET.task.defaultMaxInputTokens
     : source.maxInputTokens;
   if (!isFiniteNumber(maxInputTokens) || maxInputTokens <= 0) {
@@ -996,7 +996,21 @@ function createTaskBudget(options = {}) {
     return snapshot();
   }
 
-  return { add, status, snapshot, reset };
+  /**
+   * C4 超预算继续：追加任务预算上限（已用 token 不重置，状态按新上限重新计算）。
+   * 仅接受有限正数（向下取整后 > 0），非法值忽略并返回当前快照。
+   * @param {number} tokens 追加的输入 token 预算
+   * @returns {object} 新的 snapshot()
+   */
+  function extend(tokens) {
+    if (isFiniteNumber(tokens) && tokens > 0) {
+      const delta = Math.floor(tokens);
+      if (delta > 0) maxInputTokens += delta;
+    }
+    return snapshot();
+  }
+
+  return { add, status, snapshot, reset, extend };
 }
 
 // ---------------------------------------------------------------------------

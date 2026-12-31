@@ -238,8 +238,9 @@ test('MEMORY_TOOL_META：字段形状与 TOOL_META 项一致，可并入共享�
     assert.ok(tiers.has(meta.outputProfile.tier), name + ' outputProfile.tier 非法');
     assert.ok(meta.outputProfile.maxChars >= meta.outputProfile.typicalChars);
     assert.ok(durations.has(meta.duration), name + ' duration 非法');
-    // 不建议与既有工具重名
-    assert.ok(!Object.prototype.hasOwnProperty.call(TOOL_META, name), name + ' 不应与既有工具重名');
+    // A11 接线后：共享工具表必须已收录同名工具，且字段与 MEMORY_TOOL_META 完全一致（不得只改一处）。
+    assert.ok(Object.prototype.hasOwnProperty.call(TOOL_META, name), name + ' 应已并入共享 TOOL_META');
+    assert.deepEqual(TOOL_META[name], meta, name + ' 在共享 TOOL_META 中的定义应与 MEMORY_TOOL_META 完全一致');
   }
 
   // 取值建议：save R1/L2 可持久化；list 只读 R0/L2；delete 需逐次确认且不可持久放行

@@ -1279,5 +1279,14 @@
   "agent.entry.ask": "Ask Petrel",
   "agent.entry.summarize": "Summarize selection",
   "agent.entry.explain": "Explain selection",
-  "agent.entry.translate": "Translate selection"
+  "agent.entry.translate": "Translate selection",
+  "agent.tool.get_console_logs": "Read console logs",
+  "agent.tool.get_storage_summary": "Read storage summary",
+  "agent.tool.list_downloads": "List downloads",
+  "agent.tool.save_memory": "Save long-term memory",
+  "agent.tool.list_memories": "List long-term memories",
+  "agent.tool.delete_memory": "Delete long-term memory",
+  "agent.error.toolUnavailable": "Tool {tool} is not available.",
+  "agent.error.memoryIncognito": "Long-term memory is disabled in private mode.",
+  "agent.budget.continuePrompt": "Task budget extended to {max} tokens; continue from where you were interrupted."
 }
