@@ -2833,18 +2833,33 @@ async function manageAgent(event, action, value) {
   return { error: t('agent.error.invalidAction') };
 }
 
+// safeStorage 异步可用性缓存：Electron 已弃用同步 isEncryptionAvailable()，
+// 启动（app ready 后、创建窗口前）异步探测一次并缓存，供同步构造加密适配器的调用方复用。
+let safeStorageReady = null;
+async function probeSafeStorage() {
+  try {
+    const storage = require('electron')?.safeStorage;
+    if (!storage || typeof storage.isAsyncEncryptionAvailable !== 'function') {
+      safeStorageReady = false;
+      return;
+    }
+    safeStorageReady = Boolean(await storage.isAsyncEncryptionAvailable());
+  } catch {
+    safeStorageReady = false;
+  }
+}
+
 // safeStorage 异步加密适配（审计与记忆共用）：不可用 / linux basic_text 时返回 null，由调用方按各自策略处理。
 function createSafeStorageAdapter() {
   try {
+    if (safeStorageReady !== true) return null;
     const electron = require('electron');
     const storage = electron?.safeStorage;
     if (!storage ||
       typeof storage.encryptStringAsync !== 'function' ||
-      typeof storage.decryptStringAsync !== 'function' ||
-      typeof storage.isEncryptionAvailable !== 'function') {
+      typeof storage.decryptStringAsync !== 'function') {
       return null;
     }
-    if (!storage.isEncryptionAvailable()) return null;
     if (process.platform === 'linux' &&
       typeof storage.getSelectedStorageBackend === 'function' &&
       storage.getSelectedStorageBackend() === 'basic_text') {
@@ -4170,8 +4185,10 @@ function showMainWindow() {
   schedulePrewarm();
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (!primaryInstance) return;
+  // 先异步探测 safeStorage 可用性（Electron 已弃用同步 isEncryptionAvailable），再创建窗口与注册 IPC。
+  await probeSafeStorage();
   if (process.platform === 'win32') app.setAppUserModelId('com.petrel.browser');
   if (isMac) Menu.setApplicationMenu(buildApplicationMenu());
   i18n.initLanguage(app.getPath('userData'), app.getLocale());
