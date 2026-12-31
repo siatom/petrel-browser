@@ -1269,5 +1269,15 @@
   "agent.error.screenshotUnavailable": "Screenshots are not available in the current environment.",
   "agent.error.screenshotFailed": "Screenshot failed",
   "agent.error.screenshotTooLarge": "The screenshot exceeds the size limit and was not sent.",
-  "agent.error.invalidRuntimeMode": "Invalid runtime mode; supported values: {modes}"
+  "agent.error.invalidRuntimeMode": "Invalid runtime mode; supported values: {modes}",
+  "agent.selection.ask": "Ask Petrel",
+  "agent.selection.summarize": "Summarize selection",
+  "agent.selection.explain": "Explain selection",
+  "agent.selection.translate": "Translate selection",
+  "agent.selection.close": "Close",
+  "agent.selection.ariaLabel": "Selection quick actions",
+  "agent.entry.ask": "Ask Petrel",
+  "agent.entry.summarize": "Summarize selection",
+  "agent.entry.explain": "Explain selection",
+  "agent.entry.translate": "Translate selection"
 }
