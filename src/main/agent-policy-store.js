@@ -16,12 +16,14 @@
 //     },
 //     "budgets": { "taskMaxInputTokens": 300000 },
 //     "performance": { "performanceFirst": false, "autoCollection": false },
+//     "degrade": { "eventLoopDelaySustainedMs": 20, "sustainedSamples": 3 },
 //     "updatedAt": 0
 //   }
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { TOKEN_BUDGET, TOKEN_BUDGET_BOUNDS } = require('../shared/agent-budget');
+const { PERF_BUDGET } = require('../shared/agent-perf-budget');
 const { L2_CATEGORIES, POLICY_MODES, POLICY_MODE_LIST, CONFIRM_SCOPES } = require('../shared/agent-policy');
 const { isKnownTool } = require('../shared/agent-tool-meta');
 const { normalizeOrigin } = require('./agent-policy');
@@ -31,6 +33,11 @@ const POLICY_LOAD_ERROR_MESSAGE = 'AI 权限策略配置读取失败，已回退
 const ACTION_DECISION_VALUES = Object.freeze(['allow', 'confirm', 'deny']);
 const EGRESS_DECISION_VALUES = Object.freeze(['allow', 'confirm']);
 const SESSION_GRANT_SCOPES = Object.freeze([CONFIRM_SCOPES.SESSION_SITE, CONFIRM_SCOPES.SITE_RULE]);
+// 自动降级阈值可配范围（S13 性能开关）：默认值取自 PERF_BUDGET.degrade（20ms / 连续 3 次采样）。
+const DEGRADE_BOUNDS = Object.freeze({
+  eventLoopDelaySustainedMs: Object.freeze({ min: 5, max: 200 }),
+  sustainedSamples: Object.freeze({ min: 1, max: 20 }),
+});
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -55,6 +62,10 @@ function defaultPolicySettings() {
     siteRules: {},
     budgets: { taskMaxInputTokens: TOKEN_BUDGET.task.defaultMaxInputTokens },
     performance: { performanceFirst: false, autoCollection: false },
+    degrade: {
+      eventLoopDelaySustainedMs: PERF_BUDGET.degrade.eventLoopDelaySustainedMs,
+      sustainedSamples: PERF_BUDGET.degrade.sustainedSamples,
+    },
     updatedAt: 0,
   };
 }
@@ -133,6 +144,17 @@ function normalizePolicySettings(value) {
     autoCollection: typeof sourcePerf.autoCollection === 'boolean' ? sourcePerf.autoCollection : base.performance.autoCollection,
   };
 
+  // degrade：自动降级阈值，整数且在范围内才保留，否则逐项回退默认（取自 PERF_BUDGET.degrade）。
+  const sourceDegrade = isPlainObject(value.degrade) ? value.degrade : {};
+  const degrade = {};
+  for (const key of Object.keys(DEGRADE_BOUNDS)) {
+    const bounds = DEGRADE_BOUNDS[key];
+    const raw = sourceDegrade[key];
+    degrade[key] = typeof raw === 'number' && Number.isInteger(raw) && raw >= bounds.min && raw <= bounds.max
+      ? raw
+      : base.degrade[key];
+  }
+
   const updatedAt = typeof value.updatedAt === 'number' && Number.isFinite(value.updatedAt) && value.updatedAt >= 0
     ? value.updatedAt
     : 0;
@@ -144,6 +166,7 @@ function normalizePolicySettings(value) {
     siteRules,
     budgets: { taskMaxInputTokens },
     performance,
+    degrade,
     updatedAt,
   };
 }
@@ -347,6 +370,7 @@ function createSessionGrantStore() {
 module.exports = {
   POLICY_SETTINGS_VERSION,
   POLICY_LOAD_ERROR_MESSAGE,
+  DEGRADE_BOUNDS,
   defaultPolicySettings,
   normalizePolicySettings,
   loadPolicySettings,

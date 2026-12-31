@@ -262,6 +262,85 @@ export type AgentRuntimeMode = 'readonly' | 'standard' | 'agent';
 export interface AgentPolicyState {
   mode: AgentPolicyMode;
   runtimeMode: AgentRuntimeMode;
+  siteRules?: number;
+  warning?: string;
+}
+
+// S13 权限中心：策略持久化配置（与 src/main/agent-policy-store.js 的归一化输出一致）。
+export interface AgentSiteRule {
+  action: 'allow' | 'confirm' | 'deny' | null;
+  tools: Record<string, 'allow' | 'confirm' | 'deny'>;
+  egress: 'allow' | 'confirm' | null;
+}
+
+export interface AgentPolicySettings {
+  version: number;
+  mode: AgentPolicyMode;
+  switches: Record<string, boolean>;
+  siteRules: Record<string, AgentSiteRule>;
+  budgets: { taskMaxInputTokens: number };
+  performance: { performanceFirst: boolean; autoCollection: boolean };
+  degrade: { eventLoopDelaySustainedMs: number; sustainedSamples: number };
+  updatedAt: number;
+}
+
+// policy-state 一并返回的契约边界（供设置页校验与展示，避免在前端重复硬编码）
+export interface AgentPolicyContract {
+  categories: string[];
+  modes: AgentPolicyMode[];
+  tokenBounds: { min: number; max: number };
+  defaultTaskMaxInputTokens: number;
+  degradeBounds: {
+    eventLoopDelaySustainedMs: { min: number; max: number };
+    sustainedSamples: { min: number; max: number };
+  };
+  defaultDegrade: { eventLoopDelaySustainedMs: number; sustainedSamples: number };
+}
+
+export interface AgentAuditEntry {
+  id: number;
+  ts: number;
+  kind: string;
+  tool?: string;
+  risk?: string;
+  dataLevel?: string;
+  egressLevel?: string;
+  categories?: string[];
+  origin?: string;
+  decision?: string;
+  reason?: string;
+  outcome?: string;
+  grantScope?: string;
+  durationMs?: number;
+  tokens?: { input?: number; output?: number; estimated?: boolean };
+  error?: string;
+  summary?: string;
+}
+
+export interface AgentAuditPage {
+  total: number;
+  items: AgentAuditEntry[];
+}
+
+export interface AgentAuditStats {
+  entries: number;
+  evicted: number;
+  maxEntries?: number;
+  bytes?: number;
+  storageWarning?: string;
+  persisted?: boolean;
+}
+
+export interface AgentAuditExport {
+  format: string;
+  data: string;
+  error?: string;
+}
+
+export interface AgentAuditClear {
+  cleared?: boolean;
+  stats?: AgentAuditStats;
+  error?: string;
 }
 
 export interface AgentDelta {
@@ -302,8 +381,11 @@ export interface AgentManageResult {
   state?: AgentState;
   error?: string;
   policy?: Record<string, unknown>;
-  audit?: unknown;
-  stats?: unknown;
+  settings?: AgentPolicySettings;
+  contract?: AgentPolicyContract;
+  removed?: number | boolean;
+  audit?: AgentAuditPage | AgentAuditExport | AgentAuditClear | AgentAuditStats;
+  stats?: AgentAuditStats;
 }
 
 export interface BrowserState {
