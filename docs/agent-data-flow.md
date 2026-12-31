@@ -1,5 +1,7 @@
 # 海燕 Agent 外发通道与敏感数据盘点（S1）
 
+> **阅读提示（交付后更新）**：本文件 §1–§6 是 S1 阶段对**改造前代码**的基线盘点（当时 36 个工具、无出站闸门/审计/预算），保留作为对照与交接记录；**改造后的实际通道、模块与工具数以 §7 为准**。工具清单的单一事实来源是 `src/shared/agent-tool-meta.js` 与 `src/main/agent-tools.js` 的 `TOOLS`（P3 懒加载后已从 `agent.js` 拆出），当前 38 个，A4/A11 接线波次合入后为 44 个。
+
 - 任务：S1 盘点外发通道与敏感数据（`agent-todo.md` §4 S1）
 - 契约依据：`docs/agent-adr.md`（D1–D6）、`src/shared/agent-policy.js`（数据等级 L0–L3、动作风险 R0–R3）、`src/shared/agent-tool-meta.js`（36 个工具元数据）
 - 代码基线：分支 `feat/agent-first-class`，盘点对象为当前 `src/main/agent.js`、`ai.js`、`network-capture.js`、`agent-store.js`、`passwords.js`、`index.js` 的 `agentBrowser`/`createAgent` 装配。
@@ -153,7 +155,7 @@ TOOL_NAMES=36, documented=36, missing=[], risk/dataLevel mismatch=[]
 ### 5.2 `agent.js` 的 `TOOLS` 与 `TOOL_NAMES` 双向比对
 
 ```bash
-node -e 'const fs=require("fs");const src=fs.readFileSync("src/main/agent.js","utf8");const names=[...src.slice(src.indexOf("const TOOLS = ["),src.indexOf("const CONFIRM_TOOLS")).matchAll(/name: '\''([a-z_]+)'\'',/g)].map(m=>m[1]);const meta=require("./src/shared/agent-tool-meta.js");const miss=names.filter(n=>!meta.isKnownTool(n));const extra=meta.TOOL_NAMES.filter(n=>!names.includes(n));console.log("TOOLS="+names.length+", TOOL_NAMES="+meta.TOOL_NAMES.length+", onlyInTOOLS="+JSON.stringify(miss)+", onlyInMeta="+JSON.stringify(extra));process.exit(miss.length||extra.length?1:0);'
+node -e 'const fs=require("fs");const src=fs.readFileSync("src/main/agent-tools.js","utf8");const names=[...src.slice(src.indexOf("const TOOLS = ["),src.indexOf("module.exports")).matchAll(/name: '\''([a-z_]+)'\'',/g)].map(m=>m[1]);const meta=require("./src/shared/agent-tool-meta.js");const miss=names.filter(n=>!meta.isKnownTool(n));const extra=meta.TOOL_NAMES.filter(n=>!names.includes(n));console.log("TOOLS="+names.length+", TOOL_NAMES="+meta.TOOL_NAMES.length+", onlyInTOOLS="+JSON.stringify(miss)+", onlyInMeta="+JSON.stringify(extra));process.exit(miss.length||extra.length?1:0);'
 ```
 
 实际执行结果（退出码 0）：
@@ -191,3 +193,19 @@ TOOLS=36, TOOL_NAMES=36, onlyInTOOLS=[], onlyInMeta=[]
 12. **非 Agent 模型通道旁路**：`translation.js:23` 走的 `ai.translate` → `requestAI`（以及 `generate`/`test`）不经过 `chatAI`，当前无出站检测；S10 需明确其范围或在后续加固。
 13. **A 线新数据源尚未接入**：截图、控制台、存储、下载、后台标签页、长期记忆、artifact 展开当前均无代码与通道；按 `agent-todo.md` 强制原则 1，接入前必须先过 S11 出站闸门、C1 预算与 P1/P2 性能上限，并在 `agent-tool-meta.js` 登记 `risk`/`dataLevel`/`outputProfile`，否则按未知工具拒绝。
 14. **存储与敏感落盘现状可接受项**：`passwords.bin`、`agent/conversations/*.bin`、`agent/skills.bin`、`ai.bin`、`translation.bin` 均由 `safeStorage` 加密；`agent-model.json` 与 `agent-settings.json` 为明文（仅模型选择与步数/窗口，不含密钥或用户内容），记录备查。
+
+
+---
+
+## 7. 交付后数据流（当前实现，替代 §4 的缺口说明）
+
+§4 的"现状缺口"已在阶段 1–3、阶段 4–6 中逐项关闭，改造后的真实链路如下：
+
+1. **唯一模型出口与出站闸门**：`agent.js` `buildRequest()` 组装请求后，经 `ai.js` 的 `request.beforeSend`（`createEgressGate`，`agent-egress.js`）统一扫描 `system/messages/tools`：L3 命中脱敏为占位符并阻断、L2 命中进入确认队列（`confirm` 事件 + 侧栏外发预览，超时/拒绝即止、`deniedKeys` 记忆拒绝），其余放行；`ai.js` 仅在 `beforeSend` 之后发起 `fetch`，不会旁路。
+2. **预算与路由（C1/C2/C3）**：`planBudget` 分配分段预算（systemSkills 2500 / toolSchemas 3000 / autoContext 1200 / toolResult 800；history ≤ 窗口 30%；request ≤ 窗口 50%），`selectTools` 按意图与最近工具最多选 15 个 schema，`trimToBudget` 按保留优先级裁剪；单次工具结果超过 800 tokens 由 `externalizeToolResult` 外置为 artifact（会话级 ≤20 条 / ≤2MB），消息中只留外置 JSON，模型按需调用 `get_tool_output` 分段读取；稳定前缀 + `systemCachePrefix` 支撑 Anthropic 缓存断点，`cachedTokens` 三协议归一。
+3. **会话压缩（A6）**：历史超过历史预算 0.9 阈值时，`agent-compact.js` 保留最近 2 轮并把更早轮次折叠为结构化摘要（每运行最多 2 次摘要、20s 超时、失败回退 `fallbackTrim`），摘要经脱敏与 `beforeSend` 闸门后调用模型，并持久化到会话（`agent-store.js` 白名单校验）。
+4. **自动上下文（A2/A3）**：当前页快照摘要与标签页摘要经 `agent-context-assembly.js` 注入系统提示动态段（默认 ≤1.2k tokens，只读模式 600），无痕标签不注入，内容先经统一脱敏。
+5. **常驻数据源与记忆（A4/A11）**：控制台/存储/网络/标签/下载由 `context/providers/*` 在 `agentEvents` 事件总线上按需采集（默认 `autoActivate=false`，侧栏打开且未降级时启动、关闭即停，环形缓冲 + ≥250ms 合批）；长期记忆 `agent-memory.js` 入库前脱敏、加密落盘（`userData/agent/memory.bin`），召回每次最多 2 条 ≤120 tokens 并计入预算、经出站闸门；无痕模式不读不写。
+6. **截图与视觉（A5）**：`capture_screenshot` 属 R1/L2，必须经出站/动作确认；压缩后 ≤300KB、≤1280 宽，图像块按固定估值计 token，模型不支持视觉时自动降级为文本说明。
+7. **运行模式（A8）与降级（P4）**：`RUNTIME_MODE_CAPS` 在 `buildRequest`/`runTool` 裁剪工具集、autoContext 预算、采集与截图能力；`createDegradeController` 依据电量/事件循环延迟/性能优先开关停止采集、缩短缓冲并暴露 `degrade` 状态，硬规则不受降级影响（`hardRulesIntact: true`）。
+8. **可观测性（A9）与门禁（P4/C4）**：`agent-trace.js` 记录每任务步骤/决策/token/耗时（脱敏摘要，不落原文）；`tests/evals/` 5 个回归任务 + `baseline.json` 产出 token 与耗时基线，`tests/evals/c4-gate.cjs` 与 `tests/perf/gate.cjs` 分别作为 token 与性能门禁；证据汇总见 `docs/agent-verification.md`、`docs/agent-cost.md` 与 `docs/agent-performance.md`。
