@@ -562,6 +562,7 @@ export interface AIModelSelection {
 export interface AISettings {
   providers: AIProvider[];
   translation: AIModelSelection | null;
+  presetOrder?: string[];
 }
 
 export interface TranslationSettings {

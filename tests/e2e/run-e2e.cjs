@@ -300,11 +300,15 @@ async function manageAgent(action, value) {
 const aiStub = {
   providers: [],
   translation: null,
+  presetOrder: null,
   reorderCalls: [],
+  reorderPresetCalls: [],
 };
 
 function aiStubResult() {
-  return { settings: { providers: aiStub.providers, translation: aiStub.translation } };
+  const settings = { providers: aiStub.providers, translation: aiStub.translation };
+  if (aiStub.presetOrder) settings.presetOrder = aiStub.presetOrder;
+  return { settings };
 }
 
 function handleAiSettings(action, value) {
@@ -315,6 +319,13 @@ function handleAiSettings(action, value) {
     const byId = new Map(aiStub.providers.map(item => [item.id, item]));
     if (!Array.isArray(ids) || ids.length !== aiStub.providers.length || ids.some(id => !byId.has(id))) return { error: 'invalid reorder' };
     aiStub.providers = ids.map(id => byId.get(id));
+    return aiStubResult();
+  }
+  if (action === 'reorder-presets') {
+    const ids = value && Array.isArray(value.ids) ? value.ids.slice() : value;
+    aiStub.reorderPresetCalls.push(ids);
+    if (!Array.isArray(ids) || ids.length !== 9 || new Set(ids).size !== 9 || ids.includes('custom')) return { error: 'invalid reorder' };
+    aiStub.presetOrder = ids;
     return aiStubResult();
   }
   if (action === 'toggle-provider') {
@@ -328,6 +339,7 @@ function handleAiSettings(action, value) {
   if (action === 'save') {
     aiStub.providers = Array.isArray(value?.providers) ? value.providers : [];
     aiStub.translation = value?.translation ?? null;
+    aiStub.presetOrder = null;
     return aiStubResult();
   }
   if (action === 'save-provider') {
@@ -1114,7 +1126,7 @@ async function runTests() {
     assert.equal(auditInSecurity, false, '权限中心页签内不应再包含审计日志');
   });
 
-  await test('模型提供商：已配置的始终置顶（按持久化顺序），仅已配置卡片有拖动手柄，拖动重排调用 reorder-providers 并持久化新顺序', async () => {
+  await test('模型提供商：已配置的始终置顶（按持久化顺序），已配置与未配置卡片均可拖动排序，分别调用 reorder-providers / reorder-presets 并持久化新顺序', async () => {
     // 注入 3 个已配置提供商（含一个自定义接口），随后切回「模型」页签触发重新读取。
     const configured = [
       { id: 'p-deepseek', preset: 'deepseek', name: 'DeepSeek', protocol: 'openai', endpoint: 'https://api.deepseek.com/v1/chat/completions', key: 'sk-test', models: ['deepseek-chat'], enabled: true },
@@ -1122,7 +1134,9 @@ async function runTests() {
       { id: 'p-custom', preset: 'custom', name: '内网网关', protocol: 'openai', endpoint: 'https://ai.internal/v1/chat/completions', key: '', models: ['gw-model'], enabled: true },
     ];
     aiStub.providers = configured.map(item => ({ ...item }));
+    aiStub.presetOrder = null;
     aiStub.reorderCalls.length = 0;
+    aiStub.reorderPresetCalls.length = 0;
     await clickAiTab('model');
     await waitFor('已配置提供商置顶渲染', async () => (await pageEval(`document.querySelectorAll('#settings-section-ai #settings-ai-pane-model .ai-provider-card[data-provider]:not([data-provider=""])').length`)) === 3, 10000);
     await sleep(120);
@@ -1148,12 +1162,13 @@ async function runTests() {
     assert.deepEqual(
       layout.presets.slice(3),
       ['qwen', 'moonshot', 'zhipu', 'siliconflow', 'anthropic', 'gemini', 'ollama', 'custom'],
-      '未配置预设按固定顺序排在已配置之后，自定义入口固定最后',
+      '未配置预设按默认顺序排在已配置之后，自定义入口固定最后',
     );
     assert.deepEqual(layout.handles.slice(0, 3), [true, true, true], '已配置卡片应带拖动手柄');
-    assert.equal(layout.handles.slice(3).some(Boolean), false, '未配置卡片与自定义入口不应有拖动手柄');
-    assert.deepEqual(layout.spacers.slice(0, 3), [false, false, false], '已配置卡片不应有占位符');
-    assert.equal(layout.spacers.slice(3).every(Boolean), true, '未配置卡片应保留占位符对齐');
+    assert.deepEqual(layout.handles.slice(3, 10), [true, true, true, true, true, true, true], '未配置预设卡片也应带拖动手柄');
+    assert.equal(layout.handles[10], false, '自定义入口不应有拖动手柄');
+    assert.deepEqual(layout.spacers.slice(0, 10), [false, false, false, false, false, false, false, false, false, false], '可拖动卡片不应有占位符');
+    assert.equal(layout.spacers[10], true, '自定义入口应保留占位符对齐');
     assert.match(layout.firstHandleLabel, /拖动排序 DeepSeek/, '拖动手柄应有无障碍标签，实际 ' + layout.firstHandleLabel);
     assert.equal(layout.switchCount, 10, '除自定义入口外每个卡片均带 switch（3 个已配置 + 7 个未配置预设）');
     assert.deepEqual(layout.configuredSwitchStates, ['true', 'false', 'true'], '已配置卡片的 switch 应反映启停状态');
@@ -1194,9 +1209,77 @@ async function runTests() {
     assert.equal(afterDrag.dropMarks, 0, '放置完成后应清除插入指示');
     assert.equal(afterDrag.dragging, 0, '拖动结束后应清除拖动中状态');
 
+    // 未配置预设拖动：把第一个未配置预设（qwen）拖到第三个未配置预设（zhipu）之后。
+    const presetDrag = await pageEval(`(() => {
+      const pane = document.querySelector('#settings-section-ai #settings-ai-pane-model');
+      const cards = Array.from(pane.querySelectorAll('.ai-provider-card[data-key^="preset:"]:not(.is-add)'));
+      const sourceCard = cards[0];
+      const targetCard = cards[2];
+      const handle = sourceCard ? sourceCard.querySelector('.ai-drag-handle') : null;
+      if (!handle || !targetCard) return { ok: false };
+      const dt = new DataTransfer();
+      handle.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      const rect = targetCard.getBoundingClientRect();
+      const clientY = rect.top + rect.height - 2;
+      targetCard.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientY }));
+      const drop = targetCard.dataset.drop || '';
+      targetCard.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientY }));
+      handle.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      return { ok: true, source: sourceCard.getAttribute('data-preset'), target: targetCard.getAttribute('data-preset'), drop };
+    })()`);
+    assert.equal(presetDrag.ok, true, '应找到未配置预设的拖动源与目标卡片');
+    assert.equal(presetDrag.source, 'qwen');
+    assert.equal(presetDrag.target, 'zhipu');
+    assert.equal(presetDrag.drop, 'after', '拖到未配置卡片下半区应显示 after 插入指示');
+
+    const expectedPresetOrder = ['openai', 'deepseek', 'moonshot', 'zhipu', 'qwen', 'siliconflow', 'anthropic', 'gemini', 'ollama'];
+    await waitFor('预设排序请求已发送', async () => aiStub.reorderPresetCalls.length === 1, 5000);
+    assert.deepEqual(aiStub.reorderPresetCalls[0], expectedPresetOrder, '应提交完整预设顺序，并保持已配置预设的位置不变');
+    assert.deepEqual(aiStub.presetOrder, expectedPresetOrder, '预设新顺序应持久化到设置');
+    await waitFor('预设拖动后 DOM 顺序更新', async () => (await pageEval(`Array.from(document.querySelectorAll('#settings-section-ai #settings-ai-pane-model .ai-provider-card[data-key^="preset:"]:not(.is-add)')).map(el => el.getAttribute('data-preset')).join(',')`)) === 'moonshot,zhipu,qwen,siliconflow,anthropic,gemini,ollama', 5000);
+    const afterPresetDrag = await pageEval(`(() => {
+      const pane = document.querySelector('#settings-section-ai #settings-ai-pane-model');
+      const cards = Array.from(pane.querySelectorAll('.ai-provider-card'));
+      return {
+        providers: cards.filter(el => el.getAttribute('data-provider')).map(el => el.getAttribute('data-provider')),
+        presets: cards.filter(el => el.getAttribute('data-key').startsWith('preset:') && !el.classList.contains('is-add')).map(el => el.getAttribute('data-preset')),
+        lastKey: cards.length ? cards[cards.length - 1].getAttribute('data-key') : '',
+        dropMarks: cards.filter(el => el.hasAttribute('data-drop')).length,
+      };
+    })()`);
+    assert.deepEqual(afterPresetDrag.providers, ['p-openai', 'p-custom', 'p-deepseek'], '预设排序后已配置提供商仍应置顶且顺序不变');
+    assert.deepEqual(afterPresetDrag.presets, ['moonshot', 'zhipu', 'qwen', 'siliconflow', 'anthropic', 'gemini', 'ollama'], '未配置预设应按新顺序展示');
+    assert.equal(afterPresetDrag.lastKey, 'preset:custom', '自定义入口仍固定最后');
+    assert.equal(afterPresetDrag.dropMarks, 0, '预设放置完成后应清除插入指示');
+
+    // 跨组拖动应被忽略：未配置预设拖到已配置卡片上不触发任何重排请求。
+    const crossGroup = await pageEval(`(() => {
+      const pane = document.querySelector('#settings-section-ai #settings-ai-pane-model');
+      const sourceCard = pane.querySelector('.ai-provider-card[data-key^="preset:"]:not(.is-add)');
+      const targetCard = pane.querySelector('.ai-provider-card[data-provider]:not([data-provider=""])');
+      const handle = sourceCard ? sourceCard.querySelector('.ai-drag-handle') : null;
+      if (!handle || !targetCard) return { ok: false };
+      const dt = new DataTransfer();
+      handle.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      const rect = targetCard.getBoundingClientRect();
+      const clientY = rect.top + rect.height - 2;
+      targetCard.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientY }));
+      const drop = targetCard.dataset.drop || '';
+      targetCard.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientY }));
+      handle.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      return { ok: true, drop };
+    })()`);
+    assert.equal(crossGroup.ok, true, '应找到跨组拖动源与目标卡片');
+    assert.equal(crossGroup.drop, '', '跨组拖动不应出现插入指示');
+    await sleep(100);
+    assert.equal(aiStub.reorderCalls.length, 1, '跨组拖动不应触发 reorder-providers');
+    assert.equal(aiStub.reorderPresetCalls.length, 1, '跨组拖动不应触发 reorder-presets');
+
     // 还原桩状态并切回「隐私与权限」页签，避免影响后续用例。
     aiStub.providers = [];
+    aiStub.presetOrder = null;
     aiStub.reorderCalls.length = 0;
+    aiStub.reorderPresetCalls.length = 0;
     await clickAiTab('security');
     await waitSecurityReady();
   });

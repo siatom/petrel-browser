@@ -1,13 +1,15 @@
 'use strict';
 
-// 模型提供商拖动排序纯函数单测（src/main/ai.js reorderProvidersById）：
+// 模型提供商与未配置预设拖动排序纯函数单测（src/main/ai.js reorderProvidersById / reorderPresetsById）：
 // 1) 合法排列：按 ids 重排、不修改入参、保留对象引用；
 // 2) 空列表：[] 对 [] 合法；
 // 3) 非法输入：非数组、长度不符、重复 id、非字符串 id → invalidProviderAction；
-// 4) 未知 id → providerRemoved，且不会产生部分排序。
+// 4) 未知 id → providerRemoved，且不会产生部分排序；
+// 5) 未配置预设顺序：必须恰好是全部非自定义预设 id 的完整排列，否则 invalidProviderAction。
 
 const assert = require('node:assert');
-const { reorderProvidersById } = require('../src/main/ai');
+const { reorderProvidersById, reorderPresetsById } = require('../src/main/ai');
+const presets = require('../src/shared/ai-providers.json');
 const { t } = require('../src/main/i18n');
 
 const providers = [
@@ -52,5 +54,34 @@ assert.throws(
   () => reorderProvidersById(providers, ['a', 'x', 'c']),
   error => error instanceof Error && error.message === t('ai.error.providerRemoved')
 );
+
+// 5) 未配置预设顺序
+const presetIds = presets.filter(item => item.id !== 'custom').map(item => item.id);
+const reversedPresets = [...presetIds].reverse();
+const presetResult = reorderPresetsById(reversedPresets);
+assert.deepStrictEqual(presetResult, reversedPresets, '合法排列应按原样返回');
+assert.notStrictEqual(presetResult, reversedPresets, '应返回新数组，避免共享入参引用');
+assert.deepStrictEqual(presetIds, presets.filter(item => item.id !== 'custom').map(item => item.id), '不应修改预设定义');
+assert.deepStrictEqual(reorderPresetsById(presetIds), presetIds, '默认顺序应合法');
+
+const invalidPresets = [
+  undefined,
+  null,
+  'openai,deepseek',
+  presetIds.slice(1),
+  [...presetIds, 'custom'],
+  presetIds.map((id, index) => index === 0 ? 'custom' : id),
+  presetIds.map((id, index) => index === 0 ? presetIds[1] : id),
+  presetIds.map((id, index) => index === 0 ? 'unknown' : id),
+  presetIds.map((id, index) => index === 0 ? 1 : id),
+  presetIds.map((id, index) => index === 0 ? '' : id),
+];
+for (const ids of invalidPresets) {
+  assert.throws(
+    () => reorderPresetsById(ids),
+    error => error instanceof Error && error.message === t('ai.error.invalidProviderAction'),
+    `应拒绝非法预设顺序: ${JSON.stringify(ids)}`
+  );
+}
 
 console.log('ai-provider-reorder: ok');

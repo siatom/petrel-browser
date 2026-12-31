@@ -84,7 +84,9 @@ const statusKind = ref('');
 const pendingRemove = ref<AIProvider | null>(null);
 const pendingReset = ref(false);
 const providerDragType = 'application/x-petrel-ai-provider';
-const draggingId = ref('');
+const presetDragType = 'application/x-petrel-ai-preset';
+const draggingKey = ref('');
+const presetOrder = ref<string[]>([]);
 
 const resetDialog = computed(() => {
   if (!pendingReset.value) return null;
@@ -124,8 +126,22 @@ const editorTitle = computed(() => {
   return t('aiPanel.editor.addTitle');
 });
 
-// 已配置的提供商始终置顶（按持久化的 providers 顺序，可拖动排序）；未配置的主流预设按固定顺序排在下方；
-// 自定义接口入口固定在最后。
+const presetById = new Map(providerPresets.map(item => [item.id, item]));
+const defaultPresetIds = providerPresets.filter(item => item.id !== 'custom').map(item => item.id);
+
+// 全量预设顺序（不含自定义入口）：持久化的 presetOrder 在前，缺失/非法项按默认顺序补齐。
+function orderedPresetIds(): string[] {
+  const result: string[] = [];
+  const push = (id: string) => {
+    if (typeof id === 'string' && id !== 'custom' && presetById.has(id) && !result.includes(id)) result.push(id);
+  };
+  for (const id of presetOrder.value) push(id);
+  for (const id of defaultPresetIds) push(id);
+  return result;
+}
+
+// 已配置的提供商始终置顶（按持久化的 providers 顺序，可拖动排序）；未配置的主流预设按持久化预设顺序排在下方
+// （同样支持拖动排序）；自定义接口入口固定在最后。
 const tiles = computed<ProviderTile[]>(() => {
   const list = providersList.value;
   const result: ProviderTile[] = list.map(provider => ({
@@ -138,11 +154,13 @@ const tiles = computed<ProviderTile[]>(() => {
     provider,
   }));
   const configuredPresets = new Set(list.map(item => item.preset));
-  for (const preset of providerPresets) {
-    if (preset.id === 'custom' || configuredPresets.has(preset.id)) continue;
+  for (const id of orderedPresetIds()) {
+    if (configuredPresets.has(id)) continue;
+    const preset = presetById.get(id);
+    if (!preset) continue;
     result.push({
-      key: 'preset:' + preset.id,
-      preset: preset.id,
+      key: 'preset:' + id,
+      preset: id,
       name: presetName(preset),
       protocol: preset.protocol as AIProtocol,
       endpoint: preset.endpoint,
@@ -176,6 +194,7 @@ function tileInitial(tile: ProviderTile): string {
 function applySettings(settings: AISettings): void {
   providersList.value = Array.isArray(settings.providers) ? settings.providers : [];
   translation.value = settings.translation ?? null;
+  presetOrder.value = Array.isArray(settings.presetOrder) ? settings.presetOrder : [];
 }
 
 function protocolLabel(value: string): string {
@@ -265,23 +284,32 @@ function removeTile(tile: ProviderTile): void {
   if (tile.provider) removeProvider(tile.provider);
 }
 
-// 拖动排序（参考搜索引擎设置页）：仅已配置提供商可拖动，且只在已配置分组内重排。
+// 拖动排序（参考搜索引擎设置页）：已配置提供商与未配置预设分别可在各自分组内重排；
+// 已配置的始终置顶，因此不允许跨组放置，自定义入口（新增）固定在最后不可拖动。
+function dragTypeOf(tile: ProviderTile): string {
+  return tile.provider ? providerDragType : presetDragType;
+}
+
+function dragIdOf(tile: ProviderTile): string {
+  return tile.provider ? tile.provider.id : tile.preset;
+}
+
 function onDragStart(event: DragEvent, tile: ProviderTile): void {
-  if (!tile.provider || busy.value || !ready.value) {
+  if (tile.add || busy.value || !ready.value) {
     event.preventDefault();
     return;
   }
-  draggingId.value = tile.provider.id;
-  event.dataTransfer?.setData(providerDragType, tile.provider.id);
+  draggingKey.value = tile.key;
+  event.dataTransfer?.setData(dragTypeOf(tile), dragIdOf(tile));
   if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
 }
 
 function onDragOver(event: DragEvent, tile: ProviderTile): void {
-  if (!tile.provider || !event.dataTransfer?.types.includes(providerDragType)) return;
+  if (tile.add || !event.dataTransfer?.types.includes(dragTypeOf(tile))) return;
   event.preventDefault();
   event.dataTransfer.dropEffect = 'move';
   const element = event.currentTarget as HTMLElement;
-  if (draggingId.value === tile.provider.id) {
+  if (draggingKey.value === tile.key) {
     delete element.dataset.drop;
     return;
   }
@@ -296,16 +324,18 @@ function onDragLeave(event: DragEvent): void {
 
 function onDrop(event: DragEvent, tile: ProviderTile): void {
   const element = event.currentTarget as HTMLElement;
-  const source = event.dataTransfer?.getData(providerDragType) || '';
   const position = element.dataset.drop;
   delete element.dataset.drop;
-  if (!source || !position || !tile.provider) return;
+  if (!position || tile.add) return;
+  const source = event.dataTransfer?.getData(dragTypeOf(tile)) || '';
+  if (!source) return;
   event.preventDefault();
-  void moveProvider(source, tile.provider.id, position as 'before' | 'after');
+  if (tile.provider) void moveProvider(source, tile.provider.id, position as 'before' | 'after');
+  else void movePreset(source, tile.preset, position as 'before' | 'after');
 }
 
 function clearDrop(): void {
-  draggingId.value = '';
+  draggingKey.value = '';
   for (const element of document.querySelectorAll<HTMLElement>('.ai-provider-card[data-drop]')) delete element.dataset.drop;
 }
 
@@ -323,6 +353,38 @@ async function moveProvider(sourceId: string, targetId: string, position: 'befor
   busy.value = 'reorder';
   try {
     const result = await bridge.manageAI('reorder-providers', { ids });
+    if (result.error) {
+      status.value = result.error;
+      statusKind.value = 'error';
+      return;
+    }
+    if (result.settings) applySettings(result.settings);
+  } catch {
+    status.value = t('common.actionFailed');
+    statusKind.value = 'error';
+  } finally {
+    if (busy.value === 'reorder') busy.value = '';
+  }
+}
+
+async function movePreset(sourceId: string, targetId: string, position: 'before' | 'after'): Promise<void> {
+  if (busy.value || !ready.value || sourceId === targetId) return;
+  const visible = tiles.value.filter(item => !item.provider && !item.add).map(item => item.preset);
+  const from = visible.indexOf(sourceId);
+  if (from < 0) return;
+  visible.splice(from, 1);
+  const target = visible.indexOf(targetId);
+  if (target < 0) return;
+  visible.splice(position === 'before' ? target : target + 1, 0, sourceId);
+  // 保持已配置预设在全量预设顺序中的位置不变，仅替换未配置预设槽位的顺序。
+  const pending = new Set(visible);
+  let cursor = 0;
+  const ids = orderedPresetIds().map(id => pending.has(id) ? visible[cursor++] : id);
+  status.value = '';
+  statusKind.value = '';
+  busy.value = 'reorder';
+  try {
+    const result = await bridge.manageAI('reorder-presets', { ids });
     if (result.error) {
       status.value = result.error;
       statusKind.value = 'error';
@@ -391,7 +453,7 @@ watch(() => [props.active, state.translationStatus] as const, async () => {
   providersList.value = [];
   translation.value = null;
   previousFocus = null;
-  draggingId.value = '';
+  draggingKey.value = '';
   if (!props.active) return;
   busy.value = 'read';
   try {
@@ -575,7 +637,7 @@ async function confirmRemoveProvider(): Promise<void> {
             v-for="tile in tiles"
             :key="tile.key"
             class="ai-provider-card"
-            :class="{ 'is-enabled': tile.provider?.enabled, 'is-off': Boolean(tile.provider) && !tile.provider?.enabled, 'is-unconfigured': !tile.provider, 'is-add': tile.add, 'is-dragging': Boolean(tile.provider) && draggingId === tile.provider?.id }"
+            :class="{ 'is-enabled': tile.provider?.enabled, 'is-off': Boolean(tile.provider) && !tile.provider?.enabled, 'is-unconfigured': !tile.provider, 'is-add': tile.add, 'is-dragging': !tile.add && draggingKey === tile.key }"
             :data-preset="tile.preset"
             :data-key="tile.key"
             :data-provider="tile.provider ? tile.provider.id : ''"
@@ -584,7 +646,7 @@ async function confirmRemoveProvider(): Promise<void> {
             @drop="onDrop($event, tile)"
           >
             <button
-              v-if="tile.provider"
+              v-if="!tile.add"
               type="button"
               class="ai-drag-handle"
               draggable="true"

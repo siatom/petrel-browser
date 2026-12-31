@@ -22,6 +22,28 @@ const localHosts = ['localhost', '127.0.0.1', '[::1]'];
 const maxProviders = 64;
 const maxModels = 100;
 
+// 未配置预设的默认顺序（不含自定义入口；custom 始终作为新增入口固定在最后）。
+const presetOrderIds = presets.filter(item => item.id !== 'custom').map(item => item.id);
+
+function defaultPresetOrder() {
+  return [...presetOrderIds];
+}
+
+// 宽松归一化持久化的预设顺序：保留合法且去重的预设 id，缺失的预设按默认顺序补齐；
+// 用于兼容旧设置文件与预设列表变化（新增预设自动追加到末尾）。
+function normalizePresetOrder(value) {
+  const result = [];
+  if (Array.isArray(value)) {
+    for (const id of value) {
+      if (typeof id === 'string' && presetOrderIds.includes(id) && !result.includes(id)) result.push(id);
+    }
+  }
+  for (const id of presetOrderIds) {
+    if (!result.includes(id)) result.push(id);
+  }
+  return result;
+}
+
 // ---------------------------------------------------------------------------
 // A5 视觉能力：模型能力判定 + 多模态内容块映射
 // ---------------------------------------------------------------------------
@@ -199,7 +221,7 @@ function normalizeStore(value) {
       ids.add(id);
       return normalizeProvider(item, id);
     });
-    return { providers, translation: normalizeSelection(value.translation) };
+    return { providers, translation: normalizeSelection(value.translation), presetOrder: normalizePresetOrder(value.presetOrder) };
   }
   if (value && typeof value === 'object' && ['provider', 'protocol', 'endpoint', 'key', 'model'].some(key => key in value)) {
     const legacy = normalizeLegacyAI(value);
@@ -217,10 +239,11 @@ function normalizeStore(value) {
         enabled: true,
       }],
       translation: { providerId: id, model: legacy.model },
+      presetOrder: defaultPresetOrder(),
       migrated: true,
     };
   }
-  return { providers: [], translation: null };
+  return { providers: [], translation: null, presetOrder: defaultPresetOrder() };
 }
 
 function selectionError(state, selection) {
@@ -796,6 +819,25 @@ function reorderProvidersById(providers, ids) {
   return ordered;
 }
 
+/**
+ * 校验未配置预设的新顺序（纯函数，供拖动排序使用）。
+ * ids 必须恰好是全部非自定义预设 id 的一个排列，否则抛错。
+ * @param {string[]} ids
+ * @returns {string[]}
+ */
+function reorderPresetsById(ids) {
+  if (!Array.isArray(ids) || ids.length !== presetOrderIds.length) {
+    throw new Error(t('ai.error.invalidProviderAction'));
+  }
+  const known = new Set(presetOrderIds);
+  const seen = new Set();
+  for (const id of ids) {
+    if (typeof id !== 'string' || !known.has(id) || seen.has(id)) throw new Error(t('ai.error.invalidProviderAction'));
+    seen.add(id);
+  }
+  return [...ids];
+}
+
 async function openAI(file, legacyFile) {
   const store = await openEncryptedSettings(file, normalizeStore);
   const initial = store.read();
@@ -824,10 +866,11 @@ async function openAI(file, legacyFile) {
     }
   }
 
-  const raw = () => store.read() ?? { providers: [], translation: null };
+  const raw = () => store.read() ?? { providers: [], translation: null, presetOrder: defaultPresetOrder() };
   const publicState = value => ({
     providers: value.providers.map(provider => ({ ...provider, models: [...provider.models] })),
     translation: value.translation ? { ...value.translation } : null,
+    presetOrder: normalizePresetOrder(value.presetOrder),
   });
   let queue = Promise.resolve();
   function mutate(apply) {
@@ -836,6 +879,7 @@ async function openAI(file, legacyFile) {
       const draft = {
         providers: current.providers.map(provider => ({ ...provider, models: [...provider.models] })),
         translation: current.translation ? { ...current.translation } : null,
+        presetOrder: normalizePresetOrder(current.presetOrder),
       };
       const next = await apply(draft);
       await store.save(next);
@@ -850,7 +894,7 @@ async function openAI(file, legacyFile) {
     save(value) {
       if (value && typeof value === 'object' && Array.isArray(value.providers)) {
         const next = normalizeStore(value);
-        return mutate(() => ({ providers: next.providers, translation: next.translation }));
+        return mutate(() => ({ providers: next.providers, translation: next.translation, presetOrder: next.presetOrder }));
       }
       const legacy = normalizeLegacyAI(value);
       return mutate(state => {
@@ -922,6 +966,14 @@ async function openAI(file, legacyFile) {
         return state;
       });
     },
+    reorderPresets(value) {
+      const ids = value?.ids;
+      if (!Array.isArray(ids)) throw new Error(t('ai.error.invalidProviderAction'));
+      return mutate(state => {
+        state.presetOrder = reorderPresetsById(ids);
+        return state;
+      });
+    },
     setTranslation(value) {
       const selection = value ? normalizeSelection(value) : null;
       return mutate(state => {
@@ -980,4 +1032,4 @@ async function openAI(file, legacyFile) {
   };
 }
 
-module.exports = { openAI, chatAI, supportsVision, reorderProvidersById };
+module.exports = { openAI, chatAI, supportsVision, reorderProvidersById, reorderPresetsById };

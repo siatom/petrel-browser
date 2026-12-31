@@ -235,6 +235,7 @@ async function aiSettings(event, action, value) {
     else if (action === 'toggle-provider') result = { settings: await ai.setProviderEnabled(value) };
     else if (action === 'remove-provider') result = { settings: await ai.removeProvider(value) };
     else if (action === 'reorder-providers') result = { settings: await ai.reorderProviders(value) };
+    else if (action === 'reorder-presets') result = { settings: await ai.reorderPresets(value) };
     else if (action === 'test') {
       if (aiTesting) return { error: t('ai.error.testing') };
       aiTesting = true;

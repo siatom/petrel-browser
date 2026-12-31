@@ -104,8 +104,8 @@ test('懒加载：require ai.js 顶层不加载 encrypted-settings（含 electro
       vision: [mod.supportsVision('openai', 'gpt-4o'), mod.supportsVision('anthropic'), mod.supportsVision('ollama', 'llava'), mod.supportsVision('ollama', 'qwen2')],
     }));
   `);
-  assert.deepEqual(out.exports, ['chatAI', 'openAI', 'reorderProvidersById', 'supportsVision'], 'ai.js 导出必须保持不变');
-  assert.deepEqual(out.types, { chatAI: 'function', openAI: 'function', reorderProvidersById: 'function', supportsVision: 'function' });
+  assert.deepEqual(out.exports, ['chatAI', 'openAI', 'reorderPresetsById', 'reorderProvidersById', 'supportsVision'], 'ai.js 导出必须保持不变');
+  assert.deepEqual(out.types, { chatAI: 'function', openAI: 'function', reorderPresetsById: 'function', reorderProvidersById: 'function', supportsVision: 'function' });
   assert.deepEqual(out.vision, [true, true, true, false], 'supportsVision 行为不应受懒加载影响');
   for (const heavy of ['src/main/encrypted-settings.js', 'src/main/i18n.js']) {
     assert.ok(!out.loaded.includes(heavy), 'require(ai.js) 不应连带加载 ' + heavy + '（实际加载：' + out.loaded.join(', ') + '）');
