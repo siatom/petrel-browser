@@ -470,3 +470,11 @@ startup.aiModuleColdLoadMs: 相对基线劣化 +64.9%（容差 10.0%）；启动
 
 - 未修改：`src/main/agent.js`、`src/main/index.js`、`src/main/agent-policy-store.js`、`src/renderer/**`、`src/preload/**`、`src/shared/i18n/**`、`src/shared/agent-tool-meta.js`、`package.json`、`tests/perf/baseline.json` 及任何既有 `tests/*.test.cjs`；仅 `.gitignore` 追加 `tests/perf/last-gate.json`。
 - 无新增依赖；新增代码均为 CommonJS、中文注释；`src/main/context/runtime-mode.js` 无定时器/监听（空闲零开销，单测以子进程计数验证）。
+
+## 11. S14 安全集成测试与 Electron E2E（交叉引用）
+
+§10.9 中「留待集成/E2E 波次」的完整应用驱动入口已由 S14 补齐（仅测试与文档，不改主链路，不采集性能基线指标）：
+
+- `pnpm test`：`tests/security-matrix.test.cjs`（纯 Node，真实 `createAgent` + 假模型）覆盖出站零泄漏、L2 外发确认、策略优先级、确认拒绝与首拒即止、脱敏占位符一致性、设置生效、审计完整性七组安全矩阵。
+- `pnpm test:e2e`（`tests/e2e/run-e2e.cjs`，需先 `pnpm build`）：真实 Electron 主进程 + 真实渲染层与 preload，在离屏隐藏窗口、临时 `userData`、不访问外网下验证确认条交互、外发预览（`kind: 'egress'`）与权限中心设置生效，详见 `tests/e2e/README.md`。
+- 若后续要把 `sidebar-open` / `single-task` 等场景指标接入门禁，可复用 `tests/e2e/run-e2e.cjs` 的真实窗口与 `service.payloads` 捕获点，在用例内读取 `agent.snapshot().budget` / `context` 等可观测字段。
