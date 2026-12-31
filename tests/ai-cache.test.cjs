@@ -676,6 +676,229 @@ async function testBeforeSendCompat() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// 5. systemCachePrefix：Anthropic 仅在稳定前缀上打缓存断点
+// ---------------------------------------------------------------------------
+
+async function testSystemCachePrefix() {
+  const PREFIX = '你是海燕助手，遵守规则。\n工具使用说明：……';
+  const DYNAMIC = '\n[当前页面] 标题：示例站点；时间：2027-01-01 10:00:00';
+  const fullSystem = PREFIX + DYNAMIC;
+
+  // ---- 前缀匹配：拆成两块，首块带 cache_control，第二块不带；tools 断点逻辑不变 ----
+  {
+    const mock = installFetchMock(async () => jsonResponse({ content: [{ type: 'text', text: 'ok' }] }));
+    const result = await chatAI(ANTHROPIC_SETTINGS, {
+      system: fullSystem,
+      systemCachePrefix: PREFIX,
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [WAIT_TOOL, READ_TOOL],
+    });
+    assert.strictEqual(mock.calls.length, 1);
+    const body = mock.calls[0].body;
+    assert.deepStrictEqual(body.system, [
+      { type: 'text', text: PREFIX, cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: DYNAMIC },
+    ]);
+    assert.strictEqual(body.system.length, 2);
+    assert.deepStrictEqual(body.system[0].cache_control, { type: 'ephemeral' });
+    assert.ok(!('cache_control' in body.system[1]), '动态尾部块不得带 cache_control');
+    // 工具断点逻辑不变：仅最后一个工具带 cache_control，总断点数 ≤ 2
+    assert.ok(!('cache_control' in body.tools[0]));
+    assert.deepStrictEqual(body.tools[1].cache_control, { type: 'ephemeral' });
+    const breakpoints = body.system.filter(block => block.cache_control).length +
+      body.tools.filter(tool => tool.cache_control).length;
+    assert.strictEqual(breakpoints, 2, '总断点数应为 2（system 前缀 + 最后一个工具）');
+    // systemCachePrefix 不得泄漏进请求体
+    assert.ok(!mock.calls[0].init.body.includes('systemCachePrefix'), '请求体不得包含 systemCachePrefix');
+    assert.strictEqual('systemCachePrefix' in body, false);
+    assert.strictEqual(result.content, 'ok');
+    mock.restore();
+  }
+
+  // ---- 前缀等于整个 system：维持单块带标记 ----
+  {
+    const mock = installFetchMock(async () => jsonResponse({ content: [{ type: 'text', text: 'ok' }] }));
+    await chatAI(ANTHROPIC_SETTINGS, {
+      system: PREFIX,
+      systemCachePrefix: PREFIX,
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    const body = mock.calls[0].body;
+    assert.deepStrictEqual(body.system, [{ type: 'text', text: PREFIX, cache_control: { type: 'ephemeral' } }]);
+    mock.restore();
+  }
+
+  // ---- 前缀不匹配 / 前缀为空 / 未传：退回单块带标记 ----
+  for (const systemCachePrefix of ['别的前缀', '', undefined, PREFIX + '不存在的后缀']) {
+    const mock = installFetchMock(async () => jsonResponse({ content: [{ type: 'text', text: 'ok' }] }));
+    await chatAI(ANTHROPIC_SETTINGS, {
+      system: fullSystem,
+      systemCachePrefix,
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    const body = mock.calls[0].body;
+    assert.deepStrictEqual(body.system, [{ type: 'text', text: fullSystem, cache_control: { type: 'ephemeral' } }]);
+    assert.ok(!mock.calls[0].init.body.includes('systemCachePrefix'));
+    mock.restore();
+  }
+
+  // ---- system 为空：不输出 system 字段（即使给了前缀） ----
+  {
+    const mock = installFetchMock(async () => jsonResponse({ content: [{ type: 'text', text: 'ok' }] }));
+    await chatAI(ANTHROPIC_SETTINGS, {
+      system: '',
+      systemCachePrefix: PREFIX,
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    const body = mock.calls[0].body;
+    assert.strictEqual('system' in body, false);
+    mock.restore();
+  }
+
+  // ---- Anthropic 流式：前缀拆分同样生效 ----
+  {
+    const mock = installFetchMock(async () => streamResponse([
+      sseLine({ type: 'message_start', message: { usage: { input_tokens: 10, output_tokens: 1 } } }),
+      sseLine({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }),
+      sseLine({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'ok' } }),
+      sseLine({ type: 'message_delta', usage: { output_tokens: 2 } }),
+      sseLine({ type: 'message_stop' }),
+    ]));
+    const result = await chatAI(ANTHROPIC_SETTINGS, {
+      system: fullSystem,
+      systemCachePrefix: PREFIX,
+      messages: [{ role: 'user', content: 'hi' }],
+    }, undefined, () => {});
+    const body = mock.calls[0].body;
+    assert.strictEqual(body.stream, true);
+    assert.deepStrictEqual(body.system, [
+      { type: 'text', text: PREFIX, cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: DYNAMIC },
+    ]);
+    assert.strictEqual(result.content, 'ok');
+    mock.restore();
+  }
+
+  // ---- OpenAI 兼容：忽略 systemCachePrefix，body 使用完整 system 且不泄漏字段 ----
+  {
+    const mock = installFetchMock(async () => jsonResponse({ choices: [{ message: { content: 'ok' } }] }));
+    await chatAI(OPENAI_SETTINGS, {
+      system: fullSystem,
+      systemCachePrefix: PREFIX,
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [WAIT_TOOL],
+    });
+    const body = mock.calls[0].body;
+    assert.deepStrictEqual(body.messages[0], { role: 'system', content: fullSystem });
+    assert.strictEqual('systemCachePrefix' in body, false);
+    assert.strictEqual('system' in body, false);
+    assert.ok(!mock.calls[0].init.body.includes('systemCachePrefix'));
+    assert.ok(!mock.calls[0].init.body.includes('cache_control'));
+    mock.restore();
+
+    // 流式 OpenAI 同样忽略
+    const mockStream = installFetchMock(async () => streamResponse([
+      sseLine({ choices: [{ delta: { content: 'ok' } }] }),
+      sseLine('[DONE]'),
+    ]));
+    await chatAI(OPENAI_SETTINGS, {
+      system: fullSystem,
+      systemCachePrefix: PREFIX,
+      messages: [{ role: 'user', content: 'hi' }],
+    }, undefined, () => {});
+    const streamBody = mockStream.calls[0].body;
+    assert.deepStrictEqual(streamBody.messages[0], { role: 'system', content: fullSystem });
+    assert.deepStrictEqual(streamBody.stream_options, { include_usage: true });
+    assert.strictEqual('systemCachePrefix' in streamBody, false);
+    assert.ok(!mockStream.calls[0].init.body.includes('systemCachePrefix'));
+    mockStream.restore();
+  }
+
+  // ---- Gemini：忽略 systemCachePrefix，systemInstruction 使用完整 system 且不泄漏字段 ----
+  {
+    const mock = installFetchMock(async () => jsonResponse({
+      candidates: [{ content: { parts: [{ text: 'ok' }] } }],
+      usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2 },
+    }));
+    await chatAI(GEMINI_SETTINGS, {
+      system: fullSystem,
+      systemCachePrefix: PREFIX,
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    const body = mock.calls[0].body;
+    assert.deepStrictEqual(body.systemInstruction, { parts: [{ text: fullSystem }] });
+    assert.strictEqual('systemCachePrefix' in body, false);
+    assert.ok(!mock.calls[0].init.body.includes('systemCachePrefix'));
+    assert.ok(!mock.calls[0].init.body.includes('cache_control'));
+    mock.restore();
+  }
+
+  // ---- Ollama：忽略 systemCachePrefix（system 消息仍为完整文本） ----
+  {
+    const mock = installFetchMock(async () => jsonResponse({ message: { content: 'ok' }, prompt_eval_count: 5, eval_count: 1 }));
+    await chatAI(OLLAMA_SETTINGS, {
+      system: fullSystem,
+      systemCachePrefix: PREFIX,
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    const body = mock.calls[0].body;
+    assert.deepStrictEqual(body.messages[0], { role: 'system', content: fullSystem });
+    assert.ok(!mock.calls[0].init.body.includes('systemCachePrefix'));
+    mock.restore();
+  }
+
+  // ---- beforeSend：视图不含 systemCachePrefix；钩子改写 system 导致前缀失效时退回单块且不报错 ----
+  {
+    const mock = installFetchMock(async () => jsonResponse({ content: [{ type: 'text', text: 'ok' }] }));
+    let seenView = null;
+    let seenKeys = null;
+    const hookMessage = '改写后的系统提示，前缀已变化';
+    const result = await chatAI(ANTHROPIC_SETTINGS, {
+      system: fullSystem,
+      systemCachePrefix: PREFIX,
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [WAIT_TOOL],
+      beforeSend: view => {
+        seenView = view;
+        seenKeys = Object.keys(view).sort();
+        return { payload: { system: hookMessage, messages: view.messages, tools: view.tools } };
+      },
+    });
+    assert.deepStrictEqual(seenKeys, ['messages', 'system', 'tools'], 'beforeSend 视图只含 system/messages/tools');
+    assert.strictEqual('systemCachePrefix' in seenView, false);
+    assert.strictEqual(seenView.system, fullSystem);
+    assert.strictEqual(mock.calls.length, 1);
+    const body = mock.calls[0].body;
+    assert.deepStrictEqual(body.system, [{ type: 'text', text: hookMessage, cache_control: { type: 'ephemeral' } }]);
+    assert.ok(body.tools[0].cache_control && body.tools[0].cache_control.type === 'ephemeral');
+    assert.ok(!mock.calls[0].init.body.includes('systemCachePrefix'));
+    assert.strictEqual(result.content, 'ok');
+    mock.restore();
+  }
+
+  // ---- beforeSend：改写后的 system 仍以前缀开头时继续拆分 ----
+  {
+    const mock = installFetchMock(async () => jsonResponse({ content: [{ type: 'text', text: 'ok' }] }));
+    const newDynamic = ' [改写后的动态上下文]';
+    const result = await chatAI(ANTHROPIC_SETTINGS, {
+      system: fullSystem,
+      systemCachePrefix: PREFIX,
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [],
+      beforeSend: () => ({ payload: { system: PREFIX + newDynamic, messages: [{ role: 'user', content: 'hi' }], tools: [] } }),
+    });
+    const body = mock.calls[0].body;
+    assert.deepStrictEqual(body.system, [
+      { type: 'text', text: PREFIX, cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: newDynamic },
+    ]);
+    assert.strictEqual('tools' in body, false);
+    assert.strictEqual(result.content, 'ok');
+    mock.restore();
+  }
+}
+
 async function main() {
   const originalFetch = globalThis.fetch;
   try {
@@ -687,6 +910,7 @@ async function main() {
       ['gemini usage normalization', testGeminiUsage],
       ['ollama usage unchanged', testOllamaUsage],
       ['beforeSend compatibility', testBeforeSendCompat],
+      ['systemCachePrefix split (anthropic only)', testSystemCachePrefix],
     ];
     for (const [name, fn] of tests) {
       await fn();
