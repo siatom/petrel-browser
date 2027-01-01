@@ -4254,6 +4254,11 @@ app.whenReady().then(async () => {
   iconDark = nativeTheme.shouldUseDarkColors;
   iconLoader = createIconLoader(profile, httpUrl);
   profile.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, '../preload/icon.js'), matches: ['http://*/*', 'https://*/*'] });
+  profile.registerPreloadScript({
+    type: 'frame',
+    filePath: path.join(__dirname, '../preload/x.js'),
+    matches: ['https://x.com/*', 'https://*.x.com/*', 'https://twitter.com/*', 'https://*.twitter.com/*'],
+  });
   profile.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, '../preload/translation.js'), matches: ['http://*/*', 'https://*/*'] });
   profile.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, '../preload/reader.js'), matches: ['http://*/*', 'https://*/*'] });
   applyPagePermissionPolicy(profile);
