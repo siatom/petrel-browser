@@ -461,6 +461,8 @@ function createUpdater({ onChange, aria2Command }) {
   }
 
   function start() {
+    // 开发态运行源码，不做后台更新检查，避免启动时向 GitHub 发起请求。
+    if (!app.isPackaged) return;
     if (autoInitialTimer || autoTimer) return;
     cleanupStaleDirs();
     autoInitialTimer = setTimeout(() => {
