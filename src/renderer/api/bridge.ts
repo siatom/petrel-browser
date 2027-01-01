@@ -3,10 +3,12 @@
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type BookmarkBarMode = 'home' | 'always' | 'never';
 export type UiFontSize = 'small' | 'standard' | 'large';
+export type TabBarPosition = 'top' | 'left';
 
 export interface UiAppearance {
   font: string;
   size: UiFontSize;
+  tabBarPosition: TabBarPosition;
 }
 
 export interface ThemeState {
@@ -686,6 +688,32 @@ export interface ToolsMenuState {
   ui?: UiAppearance;
 }
 
+export interface TabMenuState {
+  tabBarPosition: TabBarPosition;
+  hasTab: boolean;
+  canRestore: boolean;
+  canReload: boolean;
+  muted: boolean;
+  sleeping: boolean;
+  canMute: boolean;
+  canSleep: boolean;
+  canCloseOthers: boolean;
+  canCloseRight: boolean;
+  dark: boolean;
+  language?: string;
+  ui?: UiAppearance;
+}
+
+export interface BookmarkMenuState {
+  bookmarkBarMode: BookmarkBarMode;
+  hasItem: boolean;
+  hasUrl: boolean;
+  canAddCurrent: boolean;
+  dark: boolean;
+  language?: string;
+  ui?: UiAppearance;
+}
+
 export interface AdblockRuleState {
   id: string;
   name: string;
@@ -799,6 +827,14 @@ declare global {
     };
     toolsMenu: {
       onState(callback: (state: ToolsMenuState) => void): void;
+      act(action: string, value?: unknown): void;
+    };
+    tabMenu: {
+      onState(callback: (state: TabMenuState) => void): void;
+      act(action: string, value?: unknown): void;
+    };
+    bookmarkMenu: {
+      onState(callback: (state: BookmarkMenuState) => void): void;
       act(action: string, value?: unknown): void;
     };
     siteControls: {

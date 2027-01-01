@@ -39,6 +39,7 @@
   --shortcut-border: light-dark(#9bab99, #789581);
   --kbd: light-dark(#d9ded0, #48584b);
   --star: light-dark(#80621f, #e1be6b);
+  --star-active: light-dark(#7b8178, #ffffff);
   --warning: light-dark(#f8efe2, #392e26);
   --danger-bg: light-dark(#f1dfd4, #50352e);
   --danger: light-dark(#773c2f, #efb09c);

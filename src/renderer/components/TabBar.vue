@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { act, state } from '../store/browser';
 import type { TabState } from '../api/bridge';
 import defaultTabIcon from '../../../assets/icons/default-bookmark.svg';
@@ -9,6 +9,7 @@ import { shortcutLabel } from '../utils/platform';
 import { t } from '../i18n';
 
 const tabsRef = ref<HTMLElement>();
+const vertical = computed(() => state.ui.tabBarPosition === 'left');
 
 function selectTab(id: number): void {
   act('select', id);
@@ -70,35 +71,37 @@ watch(() => [state.active, state.tabs.length] as const, async () => {
 
 <template>
   <div class="top">
-    <div id="tabs" ref="tabsRef" role="tablist" :aria-label="t('tabbar.list')" @contextmenu="onStripContext">
-      <div
-        v-for="tab in state.tabs"
-        :key="tab.id"
-        class="tab"
-        :class="{ active: tab.id === state.active, incognito: tab.incognito, sleeping: tab.sleeping }"
-        :data-tab-id="tab.id"
-        @contextmenu="onTabContext($event, tab.id)"
-        @auxclick="onTabAux($event, tab.id)"
-      >
-        <button
-          type="button"
-          class="tab-title"
-          role="tab"
-          :aria-label="(tab.incognito ? t('tabbar.incognitoPrefix') : '') + tab.title"
-          :aria-selected="tab.id === state.active"
-          :title="tabTooltip(tab)"
-          @click="selectTab(tab.id)"
+    <div class="tabs-scroll">
+      <div id="tabs" ref="tabsRef" role="tablist" :aria-label="t('tabbar.list')" :aria-orientation="vertical ? 'vertical' : 'horizontal'" @contextmenu="onStripContext">
+        <div
+          v-for="tab in state.tabs"
+          :key="tab.id"
+          class="tab"
+          :class="{ active: tab.id === state.active, incognito: tab.incognito, sleeping: tab.sleeping }"
+          :data-tab-id="tab.id"
+          @contextmenu="onTabContext($event, tab.id)"
+          @auxclick="onTabAux($event, tab.id)"
         >
-          <img class="tab-favicon" :src="tabFavicon(tab)" alt="" @error="onFaviconError">
-          <span>{{ tab.title }}</span>
-        </button>
-        <button type="button" class="tab-close" :aria-label="t('tabs.close')" @click="closeTab(tab.id)">
-          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
-        </button>
+          <button
+            type="button"
+            class="tab-title"
+            role="tab"
+            :aria-label="(tab.incognito ? t('tabbar.incognitoPrefix') : '') + tab.title"
+            :aria-selected="tab.id === state.active"
+            :title="tabTooltip(tab)"
+            @click="selectTab(tab.id)"
+          >
+            <img class="tab-favicon" :src="tabFavicon(tab)" alt="" @error="onFaviconError">
+            <span>{{ tab.title }}</span>
+          </button>
+          <button type="button" class="tab-close" :aria-label="t('tabs.close')" @click="closeTab(tab.id)">
+            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
       </div>
+      <button id="new" class="icon" :title="t('tabbar.newTabTitle', { shortcut: shortcutLabel('Ctrl+T') })" :aria-label="t('tabbar.newTab')" @click="act('new')" @contextmenu="onStripContext">
+        <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
     </div>
-    <button id="new" class="icon" :title="t('tabbar.newTabTitle', { shortcut: shortcutLabel('Ctrl+T') })" :aria-label="t('tabbar.newTab')" @click="act('new')" @contextmenu="onStripContext">
-      <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-    </button>
   </div>
 </template>

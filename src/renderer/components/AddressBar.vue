@@ -13,6 +13,7 @@ const selected = ref(-1);
 const focused = ref(false);
 let request = 0;
 let suggestTimer: number | undefined;
+let copyTimer: number | undefined;
 let composing = false;
 let previousTab: number | undefined;
 let previousPanel: string | null | undefined;
@@ -60,6 +61,16 @@ const readerDisabled = computed(() => starDisabled.value || Boolean(state.panel)
 const readerVisible = computed(() => readerActive.value || !readerDisabled.value);
 const readerLabel = computed(() => readerActive.value ? t('address.readerExit') : t('address.reader'));
 const readerTitle = computed(() => readerActive.value ? t('address.readerTitleExit') : t('address.readerTitle'));
+const copyVisible = computed(() => Boolean(url.value) && !tab.value?.error);
+const copied = ref(false);
+const copyLabel = computed(() => copied.value ? t('address.copied') : t('address.copy'));
+function copyAddress(): void {
+  if (!url.value) return;
+  act('copy-address');
+  copied.value = true;
+  window.clearTimeout(copyTimer);
+  copyTimer = window.setTimeout(() => { copied.value = false; }, 1600);
+}
 
 function syncAddress(): void {
   const input = inputRef.value;
@@ -122,6 +133,7 @@ function scheduleSuggest(query: string): void {
 
 onBeforeUnmount(() => {
   window.clearTimeout(suggestTimer);
+  window.clearTimeout(copyTimer);
 });
 
 function closeSuggestions(): void {
@@ -280,6 +292,21 @@ function restore(): void {
       <div v-for="(row, index) in suggestions" :id="'address-option-' + index" :key="row.url" role="option" :aria-selected="selected === index">{{ row.title }}{{ t('address.suggestionSeparator') }}{{ row.url }}</div>
     </div>
     <button
+      v-if="copyVisible"
+      type="button"
+      class="icon address-copy"
+      id="address-copy"
+      :aria-label="copyLabel"
+      :title="copyLabel"
+      @click="copyAddress"
+    >
+      <svg v-if="copied" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+      <svg v-else class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <rect width="14" height="14" x="8" y="8" rx="2" ry="2"/>
+        <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
+      </svg>
+    </button>
+    <button
       v-if="adblockVisible"
       type="button"
       id="adblock-status"
@@ -324,6 +351,12 @@ function restore(): void {
 .reader-toggle .lucide-icon { width: 16px; height: 16px; }
 .reader-toggle:not(:disabled):hover { background: var(--hover); color: var(--green); }
 .reader-toggle[aria-pressed="true"] { color: var(--green); background: var(--subtle); }
+.address-copy { width: 28px; height: 26px; margin-right: -6px; color: var(--muted); opacity: 0; visibility: hidden; transition: opacity .15s, color .15s, background .15s; }
+.address-copy .lucide-icon { width: 16px; height: 16px; }
+#address-form:hover .address-copy, #address-form:focus-within .address-copy { opacity: 1; visibility: visible; }
+.address-copy:hover { background: var(--hover); color: var(--green); }
+.address-copy:active { background: var(--pressed); }
+@media (prefers-reduced-motion: reduce) { .address-copy { transition: none; } }
 .engine-picker {
   position: relative;
   display: grid;

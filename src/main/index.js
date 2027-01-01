@@ -20,6 +20,8 @@ const { menuItem, menuIconDataUrl } = require('./menu-icons');
 const { createPageControls } = require('./page-controls');
 const { createAddressSuggestions } = require('./address-suggestions');
 const { createToolsMenu } = require('./tools-menu');
+const { createTabMenu } = require('./tab-menu');
+const { createBookmarkMenu } = require('./bookmark-menu');
 const { createPrintDialog } = require('./print-dialog');
 const { createSiteControls } = require('./site-controls');
 const { createAdblockPopup } = require('./adblock-popup');
@@ -99,7 +101,9 @@ const windowIcon = path.join(__dirname, process.platform === 'win32'
   ? '../../assets/branding/petrel.ico'
   : '../../assets/branding/petrel-icon.png');
 const tabBarHeight = 42;
-const chromeHeight = tabBarHeight + 46;
+const toolbarHeight = 46;
+const chromeHeight = tabBarHeight + toolbarHeight;
+const tabBarWidth = 224;
 const bookmarkBarHeight = 33;
 const tabs = new Map();
 const closedTabs = [];
@@ -144,6 +148,10 @@ let bookmarkRenaming = false;
 let toolsOpen = false;
 let pageControls;
 let toolsMenu;
+let tabMenu;
+let tabMenuTargetId = null;
+let bookmarkMenu;
+let bookmarkMenuTargetKey = null;
 let printDialog;
 let aboutUpdater;
 let siteControls;
@@ -1149,6 +1157,57 @@ async function refreshPageIcon(tab, sources) {
   }
 }
 
+function bookmarkMenuTarget() {
+  if (bookmarkMenuTargetKey === null) return null;
+  return bookmarks.find(entry => (entry.id ?? entry.url) === bookmarkMenuTargetKey) ?? null;
+}
+
+function bookmarkMenuState() {
+  const item = bookmarkMenuTarget();
+  const page = tabs.get(active)?.view?.webContents;
+  return {
+    bookmarkBarMode,
+    hasItem: Boolean(item),
+    hasUrl: Boolean(item?.url),
+    canAddCurrent: Boolean(httpUrl(page?.getURL())),
+    dark: nativeTheme.shouldUseDarkColors,
+    language: i18n.getLanguage(),
+    ui: uiAppearanceSnapshot(),
+  };
+}
+
+function runBookmarkMenuAction(action, value) {
+  const item = bookmarkMenuTarget();
+  switch (action) {
+    case 'open-new': if (item?.url) createTab(item.url, false); break;
+    case 'open-current': if (item?.url) navigate(tabs.get(active), item.url); break;
+    case 'copy-url': if (item?.url) clipboard.writeText(item.url); break;
+    case 'rename': {
+      if (!item) break;
+      bookmarkRenaming = true;
+      window.webContents.focus();
+      send('browser:bookmark-command', { action: 'rename', key: item.id ?? item.url });
+      break;
+    }
+    case 'edit': if (item) bookmarkCommand('edit', item); break;
+    case 'move': if (item) bookmarkCommand('move', item); break;
+    case 'delete': if (item) deleteBookmark(item); break;
+    case 'add-current': {
+      const tab = tabs.get(active);
+      const page = tab?.view?.webContents;
+      const url = httpUrl(page?.getURL());
+      if (!url) break;
+      const existing = bookmarks.find(entry => entry.url === url);
+      if (existing) bookmarkCommand('edit', existing);
+      else saveBookmarks([{ url, title: page.getTitle() || url, favicon: tab.favicon, parentId: item?.id ?? item?.parentId }, ...bookmarks]);
+      break;
+    }
+    case 'new-folder': bookmarkCommand('folder', item); break;
+    case 'manager': togglePanel('bookmarks', true); break;
+    case 'bookmark-bar-mode': if (typeof value === 'string') setBookmarkBarMode(value); break;
+  }
+}
+
 function buildBookmarkFolderMenu(id, icons, start) {
   const children = new Map();
   for (const item of bookmarks) {
@@ -1175,16 +1234,32 @@ function buildBookmarkFolderMenu(id, icons, start) {
   return Menu.buildFromTemplate(items(id));
 }
 
+function verticalTabBar() {
+  return uiSettings.tabBarPosition === 'left';
+}
+
+function setTabBarPosition(position) {
+  if (!['top', 'left'].includes(position) || uiSettings.tabBarPosition === position) return;
+  setUiSettings({ tabBarPosition: position });
+}
+
+function chromeTop() {
+  return verticalTabBar() ? toolbarHeight : chromeHeight;
+}
+
 function layout() {
   if (!window || window.isDestroyed()) return;
   const [width, height] = window.getContentSize();
   // 网页全屏（HTML Fullscreen）时页面视图铺满整个窗口，不保留浏览器界面与海燕侧栏占位。
   const htmlFullscreen = Boolean(htmlFullscreenTab && htmlFullscreenTab.id === active);
-  const top = htmlFullscreen || window.isFullScreen() ? 0 : chromeHeight + (passwordOffer ? 48 : 0) + (showBookmarkBar() ? bookmarkBarHeight : 1);
+  const fullscreen = htmlFullscreen || window.isFullScreen();
+  const top = fullscreen ? 0 : chromeTop() + (passwordOffer ? 48 : 0) + (showBookmarkBar() ? bookmarkBarHeight : 1);
+  // 垂直标签栏位于左侧边栏；全屏时与浏览器顶部栏一起隐藏。
+  const rail = fullscreen ? 0 : verticalTabBar() ? tabBarWidth : 0;
   // 海燕侧栏可停靠左右两侧，网页视图让出侧栏宽度以保持并排可见。
   const sidebar = htmlFullscreen ? 0 : agentSidebarWidth(width);
-  const pageWidth = Math.max(0, width - sidebar);
-  const pageX = !htmlFullscreen && agentPosition === 'left' ? sidebar : 0;
+  const pageWidth = Math.max(0, width - rail - sidebar);
+  const pageX = rail + (htmlFullscreen || agentPosition !== 'left' ? 0 : sidebar);
   for (const tab of tabs.values()) {
     const { id, view, home, error } = tab;
     if (!view) continue;
@@ -1377,7 +1452,7 @@ function findPopupState() {
 // 弹窗悬浮在页面右上角：位于工具栏（含密码提示条与书签栏）下方，全屏时贴近顶部。
 function findPopupTop() {
   if (window.isFullScreen()) return 8;
-  return chromeHeight + (passwordOffer ? 48 : 0) + (showBookmarkBar() ? bookmarkBarHeight : 1) + 6;
+  return chromeTop() + (passwordOffer ? 48 : 0) + (showBookmarkBar() ? bookmarkBarHeight : 1) + 6;
 }
 
 function syncFindPopup() {
@@ -1435,6 +1510,15 @@ function buildTabMenu(id) {
     menuItem('panel-top', { id: 'tab-new', label: t('tabs.newTab'), accelerator: 'CommandOrControl+T', click: () => createTab() }),
     privateTabItem(),
     menuItem('undo-2', { id: 'tab-restore', label: t('tabs.restore'), accelerator: 'CommandOrControl+Shift+T', enabled: closedTabs.length > 0, click: restoreTab }),
+    { type: 'separator' },
+    menuItem('panel-top', {
+      id: 'tab-bar-top', label: t('settings.tabBar.top'), type: 'radio', checked: !verticalTabBar(),
+      click: () => setTabBarPosition('top'),
+    }),
+    menuItem('panel-top', {
+      id: 'tab-bar-left', label: t('settings.tabBar.left'), type: 'radio', checked: verticalTabBar(),
+      click: () => setTabBarPosition('left'),
+    }),
   ];
   if (!tab) return Menu.buildFromTemplate(entries);
   const ids = [...tabs.keys()];
@@ -1488,14 +1572,85 @@ function bookmarkCommand(action, item) {
   send('browser:bookmark-command', { action, key: item?.id ?? item?.url, parentId: item?.id ?? item?.parentId });
 }
 
+function tabMenuState() {
+  const id = tabMenuTargetId;
+  const tab = id === null ? null : tabs.get(id);
+  const ids = [...tabs.keys()];
+  const right = tab ? ids.slice(ids.indexOf(id) + 1) : [];
+  const page = tab?.view?.webContents;
+  const muted = page ? page.isAudioMuted() : false;
+  const sleeping = Boolean(tab?.sleeping);
+  return {
+    tabBarPosition: uiSettings.tabBarPosition,
+    hasTab: Boolean(tab),
+    canRestore: closedTabs.length > 0,
+    canReload: Boolean(tab && !tab.home && !tab.panel),
+    muted,
+    sleeping,
+    canMute: Boolean(tab && !sleeping),
+    canSleep: Boolean(tab && (sleeping || canSleepTab(tabSleepInfo(tab), active))),
+    canCloseOthers: Boolean(tab && ids.length > 1),
+    canCloseRight: Boolean(tab && right.length > 0),
+    dark: nativeTheme.shouldUseDarkColors,
+    language: i18n.getLanguage(),
+    ui: uiAppearanceSnapshot(),
+  };
+}
+
+function showTabContextMenu(value) {
+  const { id, x, y } = value ?? {};
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  if (id !== undefined && id !== null && !tabs.has(id)) return;
+  tabMenuTargetId = id === undefined || id === null ? null : id;
+  tabMenu?.open({ x, y });
+}
+
+function runTabMenuAction(action, value) {
+  const id = tabMenuTargetId;
+  const tab = id === null ? null : tabs.get(id);
+  switch (action) {
+    case 'new': createTab(); break;
+    case 'private': createTab(undefined, true, true); break;
+    case 'restore': restoreTab(); break;
+    case 'reload': if (tab) reloadTab(tab, false); break;
+    case 'duplicate': if (tab) createTab(tabAddress(tab), true, tab.incognito); break;
+    case 'mute': {
+      if (!tab || !tabs.has(id) || !tab.view) break;
+      tab.view.webContents.setAudioMuted(!tab.view.webContents.isAudioMuted());
+      touchTab(tab);
+      publish();
+      break;
+    }
+    case 'sleep': {
+      if (!tab || !tabs.has(id)) break;
+      const changed = tab.sleeping ? (wakeTab(tab), true) : sleepTab(tab);
+      if (changed) publish();
+      break;
+    }
+    case 'close': if (tab) close(id); break;
+    case 'close-others': {
+      if (!tab) break;
+      const ids = [...tabs.keys()];
+      select(id);
+      for (const other of ids.filter(entry => entry !== id)) close(other);
+      break;
+    }
+    case 'close-right': {
+      if (!tab) break;
+      const ids = [...tabs.keys()];
+      for (const other of ids.slice(ids.indexOf(id) + 1)) close(other);
+      break;
+    }
+    case 'tab-bar-position': if (typeof value === 'string') setTabBarPosition(value); break;
+  }
+}
+
 function buildBookmarkMenu(key, onRename, onDelete) {
   const item = bookmarks.find(entry => (entry.id ?? entry.url) === key);
-  const folders = new Map(bookmarks.filter(entry => entry.id).map(entry => [entry.id, entry]));
-  const pages = item?.url ? [item] : bookmarks.filter(entry => entry.url && (!item || ancestors(folders, entry.parentId)?.some(folder => folder.id === item.id)));
   const entries = [];
-  if (pages.length) entries.push(menuItem('external-link', {
-    id: 'bookmark-open-new', label: item?.url ? t('bookmark.menu.openNew') : t('bookmark.menu.openAllNew'),
-    click: () => { for (const page of pages) createTab(page.url, false); },
+  if (item?.url) entries.push(menuItem('external-link', {
+    id: 'bookmark-open-new', label: t('bookmark.menu.openNew'),
+    click: () => createTab(item.url, false),
   }));
   if (item?.url) entries.push(
     menuItem('panel-top', { id: 'bookmark-open-current', label: t('bookmark.menu.openCurrent'), click: () => navigate(tabs.get(active), item.url) }),
@@ -1558,14 +1713,12 @@ function renameBookmark(value) {
 }
 
 function showBookmarkContextMenu(value) {
-  let rename;
-  const menu = buildBookmarkMenu(value?.key, item => { rename = item; });
-  popupMenu(menu, value, () => {
-    if (!rename || window.isDestroyed()) return;
-    bookmarkRenaming = true;
-    window.webContents.focus();
-    send('browser:bookmark-command', { action: 'rename', key: rename.id ?? rename.url });
-  });
+  const { key, x, y } = value ?? {};
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  if (key !== undefined && key !== null && typeof key !== 'string') return;
+  if (typeof key === 'string' && !bookmarks.some(entry => (entry.id ?? entry.url) === key)) return;
+  bookmarkMenuTargetKey = typeof key === 'string' ? key : null;
+  bookmarkMenu?.open({ x, y });
 }
 
 function reorderBookmark(value) {
@@ -1635,6 +1788,16 @@ function showBookmarkPopup(value) {
   });
 }
 
+function titleBarOverlay() {
+  const dark = nativeTheme.shouldUseDarkColors;
+  const vertical = verticalTabBar();
+  return {
+    color: vertical ? (dark ? '#1d2320' : '#f5f4ee') : (dark ? '#171d1a' : '#eae9e1'),
+    symbolColor: dark ? '#e4ebe4' : '#353c32',
+    height: tabBarHeight,
+  };
+}
+
 function applyTheme() {
   if (!window || window.isDestroyed()) return;
   const dark = nativeTheme.shouldUseDarkColors;
@@ -1645,7 +1808,7 @@ function applyTheme() {
   }
   window.setBackgroundColor(dark ? '#1d2320' : '#f5f4ee');
   for (const { view } of tabs.values()) view?.setBackgroundColor(dark ? '#1d2320' : '#f5f4ee');
-  if (!isMac) window.setTitleBarOverlay({ color: dark ? '#171d1a' : '#eae9e1', symbolColor: dark ? '#e4ebe4' : '#353c32', height: tabBarHeight });
+  if (!isMac) window.setTitleBarOverlay(titleBarOverlay());
   touchTabs();
   publish();
 }
@@ -1724,7 +1887,12 @@ function setUiSettings(value) {
   } catch {
     uiMessage = t('uiFont.error.saveFailed');
   }
+  const tabBarChanged = next.tabBarPosition !== uiSettings.tabBarPosition;
   uiSettings = next;
+  if (tabBarChanged) {
+    if (!isMac && window && !window.isDestroyed()) window.setTitleBarOverlay(titleBarOverlay());
+    layout();
+  }
   publish();
 }
 
@@ -2223,7 +2391,8 @@ function panelForward(tab) {
 
 function agentSidebarWidth(winWidth) {
   if (!agentOpen) return 0;
-  const max = Math.max(agentMinWidth, Math.min(agentMaxWidth, winWidth - agentMinPageWidth));
+  const rail = verticalTabBar() && !window?.isFullScreen() ? tabBarWidth : 0;
+  const max = Math.max(agentMinWidth, Math.min(agentMaxWidth, winWidth - rail - agentMinPageWidth));
   return Math.min(Math.max(agentWidth, agentMinWidth), max);
 }
 
@@ -2264,7 +2433,8 @@ function setAgentWidth(value) {
   const width = Number(value);
   if (!Number.isFinite(width)) return;
   const [winWidth] = window.getContentSize();
-  const max = Math.max(agentMinWidth, Math.min(agentMaxWidth, winWidth - agentMinPageWidth));
+  const rail = verticalTabBar() && !window.isFullScreen() ? tabBarWidth : 0;
+  const max = Math.max(agentMinWidth, Math.min(agentMaxWidth, winWidth - rail - agentMinPageWidth));
   const next = Math.min(Math.max(Math.round(width), agentMinWidth), max);
   if (next === agentWidth) return;
   agentWidth = next;
@@ -3310,7 +3480,7 @@ function openToolsMenu() {
   if (toolsMenu.isOpen()) return;
   addressSuggestions.close('dismiss');
   const width = window.getContentSize()[0];
-  toolsMenu.open({ x: width - 13 - 300, y: chromeHeight - 2 });
+  toolsMenu.open({ x: width - 13 - 300, y: chromeTop() - 2 });
 }
 
 function openSiteControls(value) {
@@ -3940,7 +4110,7 @@ function handle(event, action, value) {
     case 'select': select(value); break;
     case 'find': findInTab(value?.query, value?.forward !== false, value?.next === true); break;
     case 'find-close': closeFind(); break;
-    case 'tab-context-menu': popupMenu(buildTabMenu(value?.id), value); break;
+    case 'tab-context-menu': showTabContextMenu(value); break;
     case 'bookmark-context-menu': showBookmarkContextMenu(value); break;
     case 'site-controls': openSiteControls(value); break;
     case 'adblock-popup': openAdblockPopup(value); break;
@@ -4067,6 +4237,11 @@ function handle(event, action, value) {
     }
     case 'bookmark-toggle': toggleBookmark(tab); break;
     case 'reader-toggle': toggleReader(); break;
+    case 'copy-address': {
+      const address = tab ? tabAddress(tab) || tab.view?.webContents.getURL() || '' : '';
+      if (address) clipboard.writeText(address);
+      break;
+    }
     case 'bookmark-folder-menu':
       showBookmarkPopup(value);
       break;
@@ -4154,6 +4329,8 @@ function schedulePrewarm() {
   const steps = [
     [300, () => addressSuggestions?.prewarm()],
     [550, () => toolsMenu?.prewarm()],
+    [700, () => tabMenu?.prewarm()],
+    [850, () => bookmarkMenu?.prewarm()],
     [800, () => siteControls?.prewarm()],
     [1050, () => fullscreenExit?.prewarm()],
     [1300, () => adblockPopup?.prewarm()],
@@ -4290,7 +4467,7 @@ app.whenReady().then(async () => {
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1d2320' : '#f5f4ee', titleBarStyle: 'hidden',
     ...(isMac
       ? { trafficLightPosition: { x: 14, y: 15 } }
-      : { titleBarOverlay: { color: nativeTheme.shouldUseDarkColors ? '#171d1a' : '#eae9e1', symbolColor: nativeTheme.shouldUseDarkColors ? '#e4ebe4' : '#353c32', height: tabBarHeight } }),
+      : { titleBarOverlay: titleBarOverlay() }),
     webPreferences: { preload: path.join(__dirname, '../preload/shell.js'), sandbox: true },
   });
   window.once('ready-to-show', () => {
@@ -4351,6 +4528,18 @@ app.whenReady().then(async () => {
       toolsOpen = open;
       publish();
     },
+  });
+  tabMenu = createTabMenu({
+    owner: window,
+    rendererUrl: popupRendererUrl('tab-menu.html'),
+    getState: tabMenuState,
+    onAction: runTabMenuAction,
+  });
+  bookmarkMenu = createBookmarkMenu({
+    owner: window,
+    rendererUrl: popupRendererUrl('bookmark-menu.html'),
+    getState: bookmarkMenuState,
+    onAction: runBookmarkMenuAction,
   });
   aboutUpdater = createUpdater({ onChange: () => publish(), aria2Command });
   aboutUpdater.start();

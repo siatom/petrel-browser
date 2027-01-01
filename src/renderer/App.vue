@@ -41,6 +41,7 @@ const agentWidth = computed(() => {
   return Math.min(Math.max(raw, 280), Math.max(280, Math.min(680, windowWidth.value - 360)));
 });
 const agentPosition = computed<'left' | 'right'>(() => state.agent?.position === 'left' ? 'left' : 'right');
+const verticalTabs = computed(() => state.ui.tabBarPosition === 'left');
 const mainStyle = computed(() => {
   if (!agentOpen.value) return undefined;
   const pad = agentWidth.value + 'px';
@@ -49,24 +50,28 @@ const mainStyle = computed(() => {
 </script>
 
 <template>
-  <header v-show="!state.pageControls.fullScreen">
-    <TabBar />
-    <Toolbar />
-    <PasswordOffer />
-    <BookmarkBar />
-  </header>
-  <main :style="mainStyle">
-    <TranslationPanel v-if="opened.translation" />
-    <AIPanel v-if="opened.ai" />
-    <HomePage />
-    <ErrorPage />
-    <DownloadsPanel v-if="opened.downloads" />
-    <BookmarksPanel v-if="opened.bookmarks" />
-    <PasswordsPanel v-if="opened.passwords" />
-    <HistoryPanel v-if="opened.history" />
-    <SettingsPanel v-if="opened.settings" />
-    <EnginesPanel v-if="opened.engines" />
-    <AboutPanel v-if="opened.about" />
-    <AgentSidebar v-if="opened.agent" v-show="agentOpen" :width="agentWidth" :position="agentPosition" />
-  </main>
+  <div id="browser-shell" :class="{ 'tab-bar-left': verticalTabs }">
+    <TabBar v-show="!state.pageControls.fullScreen" />
+    <div class="browser-workspace">
+      <header v-show="!state.pageControls.fullScreen">
+        <Toolbar />
+        <PasswordOffer />
+        <BookmarkBar />
+      </header>
+      <main :style="mainStyle">
+        <TranslationPanel v-if="opened.translation" />
+        <AIPanel v-if="opened.ai" />
+        <HomePage />
+        <ErrorPage />
+        <DownloadsPanel v-if="opened.downloads" />
+        <BookmarksPanel v-if="opened.bookmarks" />
+        <PasswordsPanel v-if="opened.passwords" />
+        <HistoryPanel v-if="opened.history" />
+        <SettingsPanel v-if="opened.settings" />
+        <EnginesPanel v-if="opened.engines" />
+        <AboutPanel v-if="opened.about" />
+        <AgentSidebar v-if="opened.agent" v-show="agentOpen" :width="agentWidth" :position="agentPosition" />
+      </main>
+    </div>
+  </div>
 </template>

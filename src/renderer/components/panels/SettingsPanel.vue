@@ -8,7 +8,7 @@ import PerformanceSettings from './PerformanceSettings.vue';
 import SecuritySettings from './SecuritySettings.vue';
 import PageWidthToggle from '../PageWidthToggle.vue';
 import { bridge } from '../../api/bridge';
-import type { BookmarkBarMode, ThemeMode, UiFontSize } from '../../api/bridge';
+import type { BookmarkBarMode, TabBarPosition, ThemeMode, UiFontSize } from '../../api/bridge';
 import { LANGUAGES, language, t } from '../../i18n';
 
 import AISettingsTabs from './AISettingsTabs.vue';
@@ -56,6 +56,7 @@ function resetAppearance(): void {
   act('theme-set', 'system');
   act('language-set', 'system');
   act('bookmark-bar-mode', 'home');
+  act('ui-set', { tabBarPosition: 'top' });
 }
 function resetFont(): void {
   closeFontDropdown();
@@ -110,6 +111,10 @@ const barModes = computed<{ value: BookmarkBarMode; label: string }[]>(() => [
   { value: 'home', label: t('settings.bookmarkBar.home') },
   { value: 'always', label: t('settings.bookmarkBar.always') },
   { value: 'never', label: t('settings.bookmarkBar.never') },
+]);
+const tabBarPositions = computed<{ value: TabBarPosition; label: string }[]>(() => [
+  { value: 'top', label: t('settings.tabBar.top') },
+  { value: 'left', label: t('settings.tabBar.left') },
 ]);
 const fontSizes = computed(() => [
   { value: 9, label: t('settings.font.size.xs') }, { value: 12, label: t('settings.font.size.sm') },
@@ -517,6 +522,15 @@ function applyCustomUrls(): void {
                 </label>
               </div>
               <p v-if="state.languageMessage" class="settings-meta" role="status">{{ state.languageMessage }}</p>
+            </div>
+            <div class="settings-card">
+              <h2>{{ t('settings.tabBar.section') }}</h2>
+              <p>{{ t('settings.tabBar.description') }}</p>
+              <div class="settings-options" role="radiogroup" :aria-label="t('settings.tabBar.section')">
+                <label v-for="option in tabBarPositions" :key="option.value" class="settings-option">
+                  <input type="radio" name="tab-bar-position" :value="option.value" :checked="state.ui.tabBarPosition === option.value" @change="act('ui-set', { tabBarPosition: option.value })">{{ option.label }}
+                </label>
+              </div>
             </div>
             <div class="settings-card">
               <h2>{{ t('settings.bookmarkBar.section') }}</h2>

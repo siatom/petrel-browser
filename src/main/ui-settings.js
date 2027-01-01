@@ -2,10 +2,11 @@ const fs = require('node:fs');
 const { t } = require('./i18n');
 
 const UI_FONT_SIZES = ['small', 'standard', 'large'];
+const TAB_BAR_POSITIONS = ['top', 'left'];
 const MAX_FONT_NAME = 120;
 
 function defaultUiSettings() {
-  return { font: '', size: 'standard' };
+  return { font: '', size: 'standard', tabBarPosition: 'top' };
 }
 
 // 字体名会写入 CSS 自定义属性并加引号使用，清理控制字符并限制长度，避免异常样式注入。
@@ -21,6 +22,7 @@ function normalizeUiSettings(value) {
   return {
     font: cleanFontFamily(source.font),
     size: UI_FONT_SIZES.includes(source.size) ? source.size : base.size,
+    tabBarPosition: TAB_BAR_POSITIONS.includes(source.tabBarPosition) ? source.tabBarPosition : base.tabBarPosition,
   };
 }
 
@@ -40,4 +42,4 @@ function saveUiSettings(file, settings) {
   fs.renameSync(file + '.tmp', file);
 }
 
-module.exports = { UI_FONT_SIZES, defaultUiSettings, normalizeUiSettings, loadUiSettings, saveUiSettings };
+module.exports = { UI_FONT_SIZES, TAB_BAR_POSITIONS, defaultUiSettings, normalizeUiSettings, loadUiSettings, saveUiSettings };
