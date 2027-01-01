@@ -4102,14 +4102,11 @@ function buildApplicationMenu() {
   ]);
 }
 
+// 仅预热高频弹层（地址建议、工具菜单），其余弹层按需在首次打开时创建，避免启动后常驻多个隐藏渲染进程。
 function schedulePrewarm() {
   const steps = [
     [300, () => addressSuggestions?.prewarm()],
     [550, () => toolsMenu?.prewarm()],
-    [800, () => siteControls?.prewarm()],
-    [1050, () => fullscreenExit?.prewarm()],
-    [1300, () => adblockPopup?.prewarm()],
-    [1550, () => findPopup?.prewarm()],
   ];
   for (const [delay, run] of steps) {
     const timer = setTimeout(() => {
@@ -4347,6 +4344,8 @@ app.whenReady().then(async () => {
     addressSuggestions.close('dismiss');
     layout();
     startFullscreenWatch();
+    // 全屏退出弹层在进入全屏时才预热，避免平时常驻隐藏渲染进程。
+    fullscreenExit?.prewarm?.();
     const tab = tabs.get(active);
     if (tab && !panel && !tab.home && !tab.error && tab.view) tab.view.webContents.focus();
   });
