@@ -26,6 +26,7 @@ const { createAdblockPopup } = require('./adblock-popup');
 const { createFindPopup } = require('./find-popup');
 const { createAdBlock } = require('./adblock');
 const { createFullscreenExit } = require('./fullscreen-exit');
+const { applyPagePermissionPolicy, isDocumentPictureInPictureRequest } = require('./page-capabilities');
 const { readerState, canReadPage } = require('./reader');
 const { defaultFontSettings, isDefaultFontSettings, normalizeFontSettings, loadFontSettings, saveFontSettings, fontWebPreferences, cdpFontSizes, cdpFontFamilies } = require('./font-settings');
 const { listSystemFonts } = require('./font-list');
@@ -122,6 +123,7 @@ let downloads;
 let active;
 let nextId = 0;
 let panel = null;
+let htmlFullscreenTab = null;
 let dataWindow = null;
 let dataTarget = null;
 let clearingData = false;
@@ -1175,11 +1177,13 @@ function buildBookmarkFolderMenu(id, icons, start) {
 function layout() {
   if (!window || window.isDestroyed()) return;
   const [width, height] = window.getContentSize();
-  const top = window.isFullScreen() ? 0 : chromeHeight + (passwordOffer ? 48 : 0) + (showBookmarkBar() ? bookmarkBarHeight : 1);
+  // 网页全屏（HTML Fullscreen）时页面视图铺满整个窗口，不保留浏览器界面与海燕侧栏占位。
+  const htmlFullscreen = Boolean(htmlFullscreenTab && htmlFullscreenTab.id === active);
+  const top = htmlFullscreen || window.isFullScreen() ? 0 : chromeHeight + (passwordOffer ? 48 : 0) + (showBookmarkBar() ? bookmarkBarHeight : 1);
   // 海燕侧栏可停靠左右两侧，网页视图让出侧栏宽度以保持并排可见。
-  const sidebar = agentSidebarWidth(width);
+  const sidebar = htmlFullscreen ? 0 : agentSidebarWidth(width);
   const pageWidth = Math.max(0, width - sidebar);
-  const pageX = agentPosition === 'left' ? sidebar : 0;
+  const pageX = !htmlFullscreen && agentPosition === 'left' ? sidebar : 0;
   for (const tab of tabs.values()) {
     const { id, view, home, error } = tab;
     if (!view) continue;
@@ -1194,8 +1198,18 @@ function layout() {
   findPopup?.reposition();
 }
 
+function exitHtmlFullscreen() {
+  const tab = htmlFullscreenTab;
+  if (!tab) return;
+  htmlFullscreenTab = null;
+  const page = tab.view?.webContents;
+  if (page && !page.isDestroyed()) void page.executeJavaScript('document.exitFullscreen().catch(() => {})').catch(() => {});
+  layout();
+}
+
 function select(id) {
   if (!tabs.has(id)) return;
+  if (htmlFullscreenTab && htmlFullscreenTab.id !== id) exitHtmlFullscreen();
   addressSuggestions.close('dismiss');
   if (active !== id) clearOffer();
   const previous = tabs.get(active);
@@ -1217,6 +1231,7 @@ function select(id) {
 
 function navigate(tab, url) {
   if (!tab || !url) return;
+  if (htmlFullscreenTab === tab) exitHtmlFullscreen();
   addressSuggestions.close('dismiss');
   touchTab(tab);
   tab.httpsOriginal = '';
@@ -1293,6 +1308,7 @@ function fallbackHttpsLoad(tab, failedUrl) {
 }
 
 function disposeTab(tab) {
+  if (htmlFullscreenTab === tab) htmlFullscreenTab = null;
   if (tab.iconTimer) {
     clearTimeout(tab.iconTimer);
     tab.iconTimer = undefined;
@@ -1304,6 +1320,7 @@ function disposeTab(tab) {
 function close(id) {
   const tab = tabs.get(id);
   if (!tab) return;
+  if (htmlFullscreenTab === tab) exitHtmlFullscreen();
   const ids = [...tabs.keys()];
   if (!tab.incognito) closedTabs.push({
     closedAt: Date.now(), url: tabAddress(tab), index: ids.indexOf(id),
@@ -1345,7 +1362,7 @@ function reloadTab(tab, bypassCache) {
 
 function findPopupState() {
   const tab = tabs.get(active);
-  if (panel || !tab?.findOpen || !tab.view || tab.home || tab.error) return null;
+  if (htmlFullscreenTab || panel || !tab?.findOpen || !tab.view || tab.home || tab.error) return null;
   return {
     query: tab.findQuery,
     activeMatchOrdinal: tab.findResult.activeMatchOrdinal,
@@ -3374,7 +3391,7 @@ function openAdblockPopup(value) {
 }
 
 function updateFullscreenExit() {
-  if (!window || window.isDestroyed() || !window.isFullScreen() || !window.isFocused()) {
+  if (!window || window.isDestroyed() || !window.isFullScreen() || !window.isFocused() || htmlFullscreenTab) {
     fullscreenExit?.hide();
     return;
   }
@@ -3625,10 +3642,30 @@ function ensureView(tab) {
       // 发布异常不影响页面主流程
     }
   });
-  page.setWindowOpenHandler(({ url, disposition }) => {
-    const target = httpUrl(url);
-    if (target) createTab(target, disposition !== 'background-tab', tab.incognito);
+  page.on('enter-html-full-screen', () => {
+    if (tab.view?.webContents !== page) return;
+    htmlFullscreenTab = tab;
+    if (!window.isFullScreen()) window.setFullScreen(true);
+    addressSuggestions?.close('dismiss');
+    findPopup?.hide();
+    layout();
+    publish();
+  });
+  page.on('leave-html-full-screen', () => {
+    if (htmlFullscreenTab === tab) htmlFullscreenTab = null;
+    layout();
+    publish();
+  });
+  page.setWindowOpenHandler(details => {
+    // 文档画中画由 Chromium 以 about:blank、disposition: 'other' 请求内部窗口，放行后由 Chromium 自行承载。
+    if (isDocumentPictureInPictureRequest(details)) return { action: 'allow' };
+    const target = httpUrl(details.url);
+    if (target) createTab(target, details.disposition !== 'background-tab', tab.incognito);
     return { action: 'deny' };
+  });
+  // 放行请求若被误用于普通弹窗，Electron 会创建子窗口并触发本事件；文档画中画不创建 BrowserWindow。
+  page.on('did-create-window', child => {
+    if (!child.isDestroyed()) child.destroy();
   });
   page.on('will-navigate', (event, url) => {
     if (!httpUrl(url) && !internalPage(url)) {
@@ -3764,6 +3801,7 @@ function ensureView(tab) {
     if (sources.length && !tab.iconSources?.sources.length) void refreshPageIcon(tab, sources);
   });
   page.on('destroyed', () => {
+    if (htmlFullscreenTab === tab) htmlFullscreenTab = null;
     // 休眠时会主动销毁旧视图，忽略其销毁事件，避免影响随后重建的新视图。
     if (tab.view?.webContents !== page) return;
     tab.iconRequest = undefined;
@@ -4208,8 +4246,7 @@ app.whenReady().then(async () => {
   profile.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, '../preload/icon.js'), matches: ['http://*/*', 'https://*/*'] });
   profile.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, '../preload/translation.js'), matches: ['http://*/*', 'https://*/*'] });
   profile.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, '../preload/reader.js'), matches: ['http://*/*', 'https://*/*'] });
-  profile.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  profile.setPermissionCheckHandler(() => false);
+  applyPagePermissionPolicy(profile);
   adBlocker = createAdBlock({
     cacheFile: path.join(app.getPath('userData'), 'adblock-engine.bin'),
     settingsFile: path.join(app.getPath('userData'), 'adblock-settings.json'),
@@ -4351,6 +4388,7 @@ app.whenReady().then(async () => {
     if (tab && !panel && !tab.home && !tab.error && tab.view) tab.view.webContents.focus();
   });
   window.on('leave-full-screen', () => {
+    htmlFullscreenTab = null;
     stopFullscreenWatch();
     fullscreenExit?.hide();
     layout();
