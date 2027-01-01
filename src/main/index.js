@@ -26,7 +26,7 @@ const { createAdblockPopup } = require('./adblock-popup');
 const { createFindPopup } = require('./find-popup');
 const { createAdBlock } = require('./adblock');
 const { createFullscreenExit } = require('./fullscreen-exit');
-const { applyPagePermissionPolicy, isDocumentPictureInPictureRequest } = require('./page-capabilities');
+const { applyPagePermissionPolicy } = require('./page-capabilities');
 const { readerState, canReadPage } = require('./reader');
 const { defaultFontSettings, isDefaultFontSettings, normalizeFontSettings, loadFontSettings, saveFontSettings, fontWebPreferences, cdpFontSizes, cdpFontFamilies } = require('./font-settings');
 const { listSystemFonts } = require('./font-list');
@@ -58,6 +58,8 @@ const {
 const { t } = i18n;
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'petrel', privileges: { standard: true, secure: true } }]);
+// Electron 尚不支持承载 Document Picture-in-Picture 窗口，关闭该 API 让站点回退到原生视频画中画（requestPictureInPicture）。
+app.commandLine.appendSwitch('disable-features', 'DocumentPictureInPictureAPI');
 
 const isMac = process.platform === 'darwin';
 const pendingExternalUrls = [];
@@ -3656,16 +3658,10 @@ function ensureView(tab) {
     layout();
     publish();
   });
-  page.setWindowOpenHandler(details => {
-    // 文档画中画由 Chromium 以 about:blank、disposition: 'other' 请求内部窗口，放行后由 Chromium 自行承载。
-    if (isDocumentPictureInPictureRequest(details)) return { action: 'allow' };
-    const target = httpUrl(details.url);
-    if (target) createTab(target, details.disposition !== 'background-tab', tab.incognito);
+  page.setWindowOpenHandler(({ url, disposition }) => {
+    const target = httpUrl(url);
+    if (target) createTab(target, disposition !== 'background-tab', tab.incognito);
     return { action: 'deny' };
-  });
-  // 放行请求若被误用于普通弹窗，Electron 会创建子窗口并触发本事件；文档画中画不创建 BrowserWindow。
-  page.on('did-create-window', child => {
-    if (!child.isDestroyed()) child.destroy();
   });
   page.on('will-navigate', (event, url) => {
     if (!httpUrl(url) && !internalPage(url)) {
@@ -4254,6 +4250,9 @@ app.whenReady().then(async () => {
     onChange: () => publish(),
   });
   adBlocker.init(profile);
+  ipcMain.on('adblock:page-enabled', event => {
+    event.returnValue = Boolean(adBlocker?.state().enabled);
+  });
   security = createSecurity({
     settingsFile: path.join(app.getPath('userData'), 'security-settings.json'),
     onChange: () => {

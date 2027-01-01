@@ -4,7 +4,6 @@ const {
   allowPagePermission,
   pagePermissionRequestHandler,
   applyPagePermissionPolicy,
-  isDocumentPictureInPictureRequest,
 } = require('../src/main/page-capabilities');
 
 // 仅放行用户手势触发的网页全屏，其余页面权限保持拒绝。
@@ -35,14 +34,5 @@ handlers.request(null, 'fullscreen', value => { granted = value; });
 assert.equal(granted, true);
 handlers.request(null, 'media', value => { granted = value; });
 assert.equal(granted, false);
-
-// 文档画中画：about:blank、disposition 'other'、无 features。
-assert.equal(isDocumentPictureInPictureRequest({ url: 'about:blank', disposition: 'other', features: '' }), true);
-assert.equal(isDocumentPictureInPictureRequest({ url: 'about:blank', disposition: 'other' }), true);
-assert.equal(isDocumentPictureInPictureRequest({ url: 'about:blank', disposition: 'other', features: 'width=300' }), false);
-assert.equal(isDocumentPictureInPictureRequest({ url: 'https://example.com', disposition: 'other', features: '' }), false);
-assert.equal(isDocumentPictureInPictureRequest({ url: 'about:blank', disposition: 'foreground-tab', features: '' }), false);
-assert.equal(isDocumentPictureInPictureRequest({ url: 'about:blank', disposition: 'new-window', features: '' }), false);
-assert.equal(isDocumentPictureInPictureRequest(), false);
 
 console.log('page-capabilities tests passed');

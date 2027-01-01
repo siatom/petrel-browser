@@ -296,6 +296,13 @@ function createAdBlock({ cacheFile, settingsFile, onRequest, onChange }) {
         session.registerPreloadScript({ type: 'frame', filePath: preloadPath, matches: resourcePatterns });
       } catch {}
     }
+    try {
+      session.registerPreloadScript({
+        type: 'frame',
+        filePath: path.join(__dirname, '../preload/youtube.js'),
+        matches: ['https://youtube.com/*', 'https://*.youtube.com/*'],
+      });
+    } catch {}
   }
 
   function loadSettings() {
