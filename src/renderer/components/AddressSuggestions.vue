@@ -4,11 +4,18 @@ import type { AddressSuggestion, AddressSuggestionState } from '../api/bridge';
 import { t } from '../i18n';
 import { applyWindowAppearance } from '../bootstrap';
 
-const state = reactive<AddressSuggestionState>({ query: '', rows: [], selected: -1, dark: false });
+const state = reactive<AddressSuggestionState>({ query: '', rows: [], selected: -1, mode: '', dark: false });
 const labels = computed<Record<string, string>>(() => ({
   input: t('suggestions.type.input'), history: t('suggestions.type.history'),
   bookmark: t('suggestions.type.bookmark'), page: t('suggestions.type.page'),
+  search: t('suggestions.type.search'), tab: t('suggestions.type.tab'),
+  command: t('suggestions.type.command'),
 }));
+const heading = computed(() => {
+  if (state.mode === 'tabs') return t('suggestions.tabsHeading');
+  if (state.mode === 'commands') return t('suggestions.commandsHeading');
+  return state.query.trim() ? t('suggestions.matched') : t('suggestions.recent');
+});
 
 function choose(index: number): void {
   window.addressSuggestions.act('choose', index);
@@ -31,6 +38,7 @@ function parts(text: string): { text: string; match: boolean }[] {
 }
 
 function subtitle(row: AddressSuggestion): string {
+  if (row.type === 'command') return row.subtitle ?? '';
   if (row.type === 'input' && row.url.startsWith('https://www.bing.com/search?')) return t('suggestions.searchBing');
   if (row.type === 'input' && row.url.startsWith('https://www.google.com/search?')) return t('suggestions.searchGoogle');
   return row.url;
@@ -43,7 +51,7 @@ watch(() => state.selected, () => {
 
 <template>
   <section class="suggestions" :aria-label="t('suggestions.region')">
-    <div class="suggestions-heading">{{ state.query.trim() ? t('suggestions.matched') : t('suggestions.recent') }}</div>
+    <div class="suggestions-heading">{{ heading }}</div>
     <div class="suggestions-list" role="listbox" :aria-label="t('suggestions.list')">
       <button
         v-for="(row, index) in state.rows" :key="row.type + row.url"
@@ -55,6 +63,9 @@ watch(() => state.selected, () => {
           <svg v-if="row.type === 'history'" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.5 7M3 4v7h7m2-4v5l3 2"/></svg>
           <svg v-else-if="row.type === 'bookmark'" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg>
           <svg v-else-if="row.type === 'page'" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18m-13 5h8"/></svg>
+          <svg v-else-if="row.type === 'tab'" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M7 9h10M7 13h6"/></svg>
+          <svg v-else-if="row.type === 'command'" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></svg>
+          <svg v-else-if="row.type === 'search'" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
           <svg v-else viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
         </span>
         <span class="suggestion-copy">
@@ -81,6 +92,7 @@ watch(() => state.selected, () => {
 .suggestion-icon { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 7px; background: var(--field); color: var(--muted); }
 .suggestion-icon[data-type=bookmark] { color: var(--star); }
 .suggestion-icon[data-type=page] { color: var(--green); }
+.suggestion-icon[data-type=search], .suggestion-icon[data-type=command] { color: var(--green); }
 svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .suggestion-copy { flex: 1; min-width: 0; display: grid; gap: 3px; }
 .suggestion-title, .suggestion-url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

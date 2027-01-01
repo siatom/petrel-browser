@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { act, state } from '../store/browser';
+import { act, shortcutText, state } from '../store/browser';
 import {
   bridge,
   onAgentEntry,
@@ -13,7 +13,6 @@ import {
   type AgentUsage,
   type AgentMessage,
 } from '../api/bridge';
-import { shortcutLabel } from '../utils/platform';
 import { renderMarkdown } from '../utils/markdown';
 import {
   composeEntryPrompt,
@@ -850,7 +849,7 @@ onBeforeUnmount(() => {
         <button type="button" class="icon" :disabled="session.running" :title="t('agent.newChat')" :aria-label="t('agent.newChat')" @click="newChat">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         </button>
-        <button type="button" class="icon" :title="t('agent.closeTitle', { shortcut: shortcutLabel('F8') })" :aria-label="t('agent.close')" aria-keyshortcuts="F8" @click="act('agent-toggle', false)">
+        <button type="button" class="icon" :title="t('agent.closeTitle', { shortcut: shortcutText('agent', 'F8') })" :aria-label="t('agent.close')" @click="act('agent-toggle', false)">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>
       </div>

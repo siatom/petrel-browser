@@ -25,6 +25,7 @@ export default defineConfig({
     toolsMenu: fileURLToPath(new URL('./src/renderer/tools-menu.html', import.meta.url)),
     tabMenu: fileURLToPath(new URL('./src/renderer/tab-menu.html', import.meta.url)),
     bookmarkMenu: fileURLToPath(new URL('./src/renderer/bookmark-menu.html', import.meta.url)),
+    bookmarkQuick: fileURLToPath(new URL('./src/renderer/bookmark-quick.html', import.meta.url)),
     siteControls: fileURLToPath(new URL('./src/renderer/site-controls.html', import.meta.url)),
     adblockPopup: fileURLToPath(new URL('./src/renderer/adblock-popup.html', import.meta.url)),
     findPopup: fileURLToPath(new URL('./src/renderer/find-popup.html', import.meta.url)),

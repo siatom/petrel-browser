@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { state } from '../../store/browser';
+import { act, state } from '../../store/browser';
 import { t } from '../../i18n';
 import { bridge } from '../../api/bridge';
 import petrelIcon from '../../../../assets/branding/petrel-icon-160.png';
@@ -9,6 +9,21 @@ const props = withDefaults(defineProps<{ resetToken?: number }>(), { resetToken:
 const busy = computed(() => ['checking', 'downloading', 'installing'].includes(state.about.status));
 const checkDisabled = computed(() => busy.value || state.about.status === 'ready');
 const statusText = computed(() => state.about.message || (state.about.status === 'idle' ? t('about.statusIdle') : ''));
+const defaultBrowserBadge = computed(() => {
+  const browser = state.defaultBrowser;
+  if (!browser.ready) return t('settings.defaultBrowser.badge.checking');
+  if (!browser.supported) return t('settings.defaultBrowser.badge.unsupported');
+  return browser.isDefault ? t('settings.defaultBrowser.badge.isDefault') : t('settings.defaultBrowser.badge.notDefault');
+});
+const defaultBrowserDetail = computed(() => {
+  const browser = state.defaultBrowser;
+  if (!browser.ready) return t('settings.defaultBrowser.detail.checking');
+  if (!browser.supported) return t('settings.defaultBrowser.detail.unsupported');
+  if (browser.isDefault) return t('settings.defaultBrowser.detail.isDefault');
+  if (browser.readonly) return t('settings.defaultBrowser.detail.readonly');
+  if (browser.registered) return t('settings.defaultBrowser.detail.registered');
+  return t('settings.defaultBrowser.detail.unregistered');
+});
 const error = ref('');
 
 async function manage(action: string, value?: unknown): Promise<void> {
@@ -40,6 +55,42 @@ watch(() => props.resetToken, () => {
         <h2>Petrel</h2>
         <p>{{ t('about.subtitle') }}</p>
       </div>
+    </div>
+    <div class="settings-card">
+      <h2>{{ t('settings.defaultBrowser.section') }}</h2>
+      <p>{{ t('settings.defaultBrowser.description') }}</p>
+      <div
+        class="default-browser-status"
+        :class="{ 'is-default': state.defaultBrowser.ready && state.defaultBrowser.supported && state.defaultBrowser.isDefault }"
+        role="status"
+        aria-live="polite"
+      >
+        <span class="default-browser-badge">
+          <svg v-if="!state.defaultBrowser.ready" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
+          </svg>
+          <svg v-else-if="state.defaultBrowser.supported && state.defaultBrowser.isDefault" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21.801 10A10 10 0 1 1 17 3.335"/>
+            <path d="m9 11 3 3L22 4"/>
+          </svg>
+          <svg v-else class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"/>
+            <path d="M12 16v-4"/>
+            <path d="M12 8h.01"/>
+          </svg>
+          <span>{{ defaultBrowserBadge }}</span>
+        </span>
+        <p>{{ defaultBrowserDetail }}</p>
+        <p v-if="state.defaultBrowser.ready && state.defaultBrowser.supported && !state.defaultBrowser.isDefault && !state.defaultBrowser.readonly && state.defaultBrowser.registered" class="default-browser-registered">
+          {{ t('settings.defaultBrowser.registeredNote') }}
+        </p>
+        <button
+          v-if="state.defaultBrowser.ready && state.defaultBrowser.supported && !state.defaultBrowser.isDefault && !state.defaultBrowser.readonly"
+          class="settings-link"
+          @click="act('default-browser-set')"
+        >{{ t('settings.defaultBrowser.setDefault') }}</button>
+      </div>
+      <p v-if="state.defaultBrowser.message" class="settings-meta" role="status">{{ state.defaultBrowser.message }}</p>
     </div>
     <div class="settings-card">
       <h2>{{ t('about.versionSection') }}</h2>

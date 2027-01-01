@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { activeEngine, defaultGoogleTemplate, engineSpecOf, placeholder } from '../store/engine';
-import { act, activeTab, focusAddressInput, state, tabUrl } from '../store/browser';
+import { act, activeTab, focusAddressInput, shortcutText, state, tabUrl } from '../store/browser';
 import type { TopSite } from '../api/bridge';
 import petrelIcon from '../../../assets/branding/petrel-icon-160.png';
-import { shortcutLabel } from '../utils/platform';
 import { t } from '../i18n';
 
 const queryRef = ref<HTMLInputElement>();
@@ -93,6 +92,6 @@ function submit(): void {
         </button>
       </div>
     </div>
-    <div class="home-footer"><kbd>{{ shortcutLabel('Ctrl') }}</kbd> <kbd>L</kbd> <span>{{ t('home.focusAddress') }}</span></div>
+    <div class="home-footer"><kbd>{{ shortcutText('focus-address', 'Ctrl+L') }}</kbd> <span>{{ t('home.focusAddress') }}</span></div>
   </section>
 </template>

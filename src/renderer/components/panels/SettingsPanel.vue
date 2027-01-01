@@ -6,6 +6,7 @@ import DownloadSettings from './DownloadSettings.vue';
 import EngineSettings from './EngineSettings.vue';
 import PerformanceSettings from './PerformanceSettings.vue';
 import SecuritySettings from './SecuritySettings.vue';
+import ShortcutSettings from './ShortcutSettings.vue';
 import PageWidthToggle from '../PageWidthToggle.vue';
 import { bridge } from '../../api/bridge';
 import type { BookmarkBarMode, TabBarPosition, ThemeMode, UiFontSize } from '../../api/bridge';
@@ -27,7 +28,7 @@ const categories = computed<{ id: CategoryId; label: string }[]>(() => [
   { id: 'engines', label: t('settings.category.engines') },
   { id: 'adblock', label: t('settings.category.adblock') },
   { id: 'downloads', label: t('settings.category.downloads') },
-  { id: 'defaultBrowser', label: t('settings.category.defaultBrowser') },
+  { id: 'shortcuts', label: t('settings.category.shortcuts') },
   { id: 'about', label: t('settings.category.about') },
 ]);
 const activeCategory = computed<CategoryId>({
@@ -41,14 +42,13 @@ const translationVisited = ref(false);
 // 每个分类页右上角共享同一个「恢复默认」图标按钮（位于关闭按钮左侧）：直接处理内置分类，
 // 其余分类通过递增重置令牌通知对应子组件执行默认值恢复（子组件仅在自身激活时响应）。
 const resetTokens = reactive<Record<CategoryId, number>>({
-  appearance: 0, font: 0, security: 0, performance: 0, ai: 0, translation: 0,
-  engines: 0, adblock: 0, downloads: 0, defaultBrowser: 0, about: 0,
+  appearance: 0, shortcuts: 0, font: 0, security: 0, performance: 0, ai: 0, translation: 0,
+  engines: 0, adblock: 0, downloads: 0, about: 0,
 });
 // AI 分类内四个页签共用同一分区，恢复默认按当前页签生效；审计日志页没有默认项可恢复。
 type AiTab = 'model' | 'agent' | 'security' | 'audit';
 const aiTab = ref<AiTab>('model');
-const canReset = computed(() => activeCategory.value !== 'defaultBrowser'
-  && !(activeCategory.value === 'ai' && aiTab.value === 'audit'));
+const canReset = computed(() => !(activeCategory.value === 'ai' && aiTab.value === 'audit'));
 function bumpReset(category: CategoryId): void {
   resetTokens[category] += 1;
 }
@@ -78,7 +78,7 @@ function resetActiveCategory(): void {
   if (category === 'appearance') resetAppearance();
   else if (category === 'font') resetFont();
   else if (category === 'adblock') resetAdblock();
-  else if (category !== 'defaultBrowser') bumpReset(category);
+  else bumpReset(category);
 }
 function onAiTabChange(tab: AiTab): void {
   aiTab.value = tab;
@@ -356,21 +356,6 @@ watch(activeCategory, value => {
   if (value === 'font') void loadSystemFonts();
 }, { immediate: true });
 onBeforeUnmount(closeFontDropdown);
-const defaultBrowserBadge = computed(() => {
-  const browser = state.defaultBrowser;
-  if (!browser.ready) return t('settings.defaultBrowser.badge.checking');
-  if (!browser.supported) return t('settings.defaultBrowser.badge.unsupported');
-  return browser.isDefault ? t('settings.defaultBrowser.badge.isDefault') : t('settings.defaultBrowser.badge.notDefault');
-});
-const defaultBrowserDetail = computed(() => {
-  const browser = state.defaultBrowser;
-  if (!browser.ready) return t('settings.defaultBrowser.detail.checking');
-  if (!browser.supported) return t('settings.defaultBrowser.detail.unsupported');
-  if (browser.isDefault) return t('settings.defaultBrowser.detail.isDefault');
-  if (browser.readonly) return t('settings.defaultBrowser.detail.readonly');
-  if (browser.registered) return t('settings.defaultBrowser.detail.registered');
-  return t('settings.defaultBrowser.detail.unregistered');
-});
 const customDraft = ref(state.adblock.customUrls.join('\n'));
 const savedCustomText = computed(() => state.adblock.customUrls.join('\n'));
 const normalizedCustomDraft = computed(() => customDraft.value.split(/\r?\n/).map(item => item.trim()).filter(Boolean).join('\n'));
@@ -446,6 +431,10 @@ function applyCustomUrls(): void {
               <circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/>
               <circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/>
               <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>
+            </svg>
+            <svg v-else-if="item.id === 'shortcuts'" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <rect width="20" height="16" x="2" y="4" rx="2"/>
+              <path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/>
             </svg>
             <svg v-else-if="item.id === 'font'" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M4 7V4h16v3"/>
@@ -766,44 +755,7 @@ function applyCustomUrls(): void {
             </div>
           </div>
           <DownloadSettings v-show="activeCategory === 'downloads'" :active="activeCategory === 'downloads'" :reset-token="resetTokens.downloads" />
-          <div v-show="activeCategory === 'defaultBrowser'" id="settings-section-defaultBrowser" class="settings-section" role="tabpanel" :aria-label="t('settings.category.defaultBrowser')">
-            <div class="settings-card">
-              <h2>{{ t('settings.defaultBrowser.section') }}</h2>
-              <p>{{ t('settings.defaultBrowser.description') }}</p>
-              <div
-                class="default-browser-status"
-                :class="{ 'is-default': state.defaultBrowser.ready && state.defaultBrowser.supported && state.defaultBrowser.isDefault }"
-                role="status"
-                aria-live="polite"
-              >
-                <span class="default-browser-badge">
-                  <svg v-if="!state.defaultBrowser.ready" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
-                  </svg>
-                  <svg v-else-if="state.defaultBrowser.supported && state.defaultBrowser.isDefault" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M21.801 10A10 10 0 1 1 17 3.335"/>
-                    <path d="m9 11 3 3L22 4"/>
-                  </svg>
-                  <svg v-else class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <circle cx="12" cy="12" r="10"/>
-                    <path d="M12 16v-4"/>
-                    <path d="M12 8h.01"/>
-                  </svg>
-                  <span>{{ defaultBrowserBadge }}</span>
-                </span>
-                <p>{{ defaultBrowserDetail }}</p>
-                <p v-if="state.defaultBrowser.ready && state.defaultBrowser.supported && !state.defaultBrowser.isDefault && !state.defaultBrowser.readonly && state.defaultBrowser.registered" class="default-browser-registered">
-                  {{ t('settings.defaultBrowser.registeredNote') }}
-                </p>
-                <button
-                  v-if="state.defaultBrowser.ready && state.defaultBrowser.supported && !state.defaultBrowser.isDefault && !state.defaultBrowser.readonly"
-                  class="settings-link"
-                  @click="act('default-browser-set')"
-                >{{ t('settings.defaultBrowser.setDefault') }}</button>
-              </div>
-              <p v-if="state.defaultBrowser.message" class="settings-meta" role="status">{{ state.defaultBrowser.message }}</p>
-            </div>
-          </div>
+          <ShortcutSettings v-show="activeCategory === 'shortcuts'" :active="panelOpen && activeCategory === 'shortcuts'" :reset-token="resetTokens.shortcuts" />
           <div v-show="activeCategory === 'about'" id="settings-section-about" class="settings-section" role="tabpanel" :aria-label="t('settings.category.about')">
             <AboutSettings :reset-token="resetTokens.about" />
           </div>

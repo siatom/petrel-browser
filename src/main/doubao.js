@@ -32,7 +32,7 @@ async function sendDoubao(page, prompt) {
     message: t('doubao.dialog.message'),
     buttons: [t('doubao.dialog.copy'), t('common.cancel')], cancelId: 1,
   });
-  if (response === 0) clipboard.writeText(prompt);
+  if (response === 0) await clipboard.writeText(prompt).catch(() => {});
 }
 
 module.exports = { sendDoubao };

@@ -11,6 +11,7 @@ const inputRef = ref<HTMLInputElement>();
 const suggestions = ref<AddressSuggestion[]>([]);
 const selected = ref(-1);
 const focused = ref(false);
+const inputValue = ref('');
 let request = 0;
 let suggestTimer: number | undefined;
 let copyTimer: number | undefined;
@@ -62,6 +63,42 @@ const readerVisible = computed(() => readerActive.value || !readerDisabled.value
 const readerLabel = computed(() => readerActive.value ? t('address.readerExit') : t('address.reader'));
 const readerTitle = computed(() => readerActive.value ? t('address.readerTitleExit') : t('address.readerTitle'));
 const copyVisible = computed(() => Boolean(url.value) && !tab.value?.error);
+const clearVisible = computed(() => focused.value && inputValue.value.length > 0);
+const zoomPercent = computed(() => Math.round((state.pageControls?.zoomFactor ?? 1) * 100));
+const zoomVisible = computed(() => zoomPercent.value !== 100 && !state.panel);
+const zoomTitle = computed(() => t('address.zoomBadge', { percent: zoomPercent.value }));
+function openZoomMenu(event: MouseEvent): void {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  act('zoom-menu', { x: rect.left, y: rect.bottom + 4 });
+}
+function clearInput(): void {
+  const input = inputRef.value;
+  if (!input) return;
+  input.value = '';
+  inputValue.value = '';
+  input.focus();
+  void suggest('');
+}
+function onFormContextMenu(event: MouseEvent): void {
+  const target = event.target;
+  if (target instanceof Element && target.closest('button, select, option')) return;
+  event.preventDefault();
+  const input = inputRef.value;
+  if (!input) return;
+  if (document.activeElement !== input) input.focus();
+  closeSuggestions();
+  const start = input.selectionStart ?? 0;
+  const end = input.selectionEnd ?? 0;
+  act('address-context-menu', {
+    x: event.clientX,
+    y: event.clientY,
+    value: input.value,
+    selection: end > start ? input.value.slice(start, end) : '',
+    pageUrl: url.value,
+    title: tab.value?.title ?? '',
+    engine: engineSpecOf(activeEngine.value),
+  });
+}
 const copied = ref(false);
 const copyLabel = computed(() => copied.value ? t('address.copied') : t('address.copy'));
 function copyAddress(): void {
@@ -79,6 +116,7 @@ function syncAddress(): void {
   if (previousTab !== state.active || previousPanel !== state.panel) closeSuggestions();
   if (previousTab !== state.active || previousPanel !== state.panel || document.activeElement !== input) {
     input.value = value;
+    if (document.activeElement !== input) inputValue.value = value;
   }
   previousTab = state.active;
   previousPanel = state.panel;
@@ -97,6 +135,7 @@ onMounted(() => {
     if (!input) return;
     input.focus();
     input.value = value.value;
+    inputValue.value = value.value;
     input.setSelectionRange(value.selectionStart, value.selectionEnd, value.selectionDirection);
     void suggest(value.value);
   });
@@ -165,13 +204,15 @@ async function suggest(query: string): Promise<void> {
 
 function onInput(event: Event): void {
   if (composing || (event as InputEvent).isComposing) return;
-  scheduleSuggest(inputRef.value?.value ?? '');
+  inputValue.value = inputRef.value?.value ?? '';
+  scheduleSuggest(inputValue.value);
 }
 
 function onInputFocus(): void {
   focused.value = true;
   const input = inputRef.value;
   if (input && input.value === displayUrl.value) input.value = url.value;
+  inputValue.value = input?.value ?? '';
   void suggest('');
 }
 
@@ -223,7 +264,13 @@ async function onKeydown(event: KeyboardEvent): Promise<void> {
 function submit(): void {
   const input = inputRef.value;
   if (!input || composing) return;
-  const target = suggestions.value[selected.value]?.url ?? input.value;
+  const chosen = suggestions.value[selected.value];
+  if (chosen && (chosen.type === 'tab' || chosen.type === 'command')) {
+    bridge.addressCommand('choose', selected.value);
+    input.blur();
+    return;
+  }
+  const target = chosen?.url ?? input.value;
   if (!target.trim()) return;
   closeSuggestions();
   previousAddress = target;
@@ -235,12 +282,15 @@ function submit(): void {
 }
 
 function restore(): void {
-  if (inputRef.value) inputRef.value.value = previousAddress;
+  if (inputRef.value) {
+    inputRef.value.value = previousAddress;
+    inputValue.value = previousAddress;
+  }
 }
 </script>
 
 <template>
-  <form id="address-form" class="field" @submit.prevent="submit">
+  <form id="address-form" class="field" @submit.prevent="submit" @contextmenu="onFormContextMenu">
     <label v-if="blank" class="engine-picker" @pointerdown="closeSuggestions">
       <img :src="activeEngine.icon" width="16" height="16" alt="" draggable="false">
       <select id="engine" v-model="engine" :title="t('address.switchEngineTitle', { engine: engineLabel })" :aria-label="t('address.switchEngineLabel', { engine: engineLabel })" @change="changeEngine">
@@ -291,6 +341,27 @@ function restore(): void {
     <div id="address-options" class="sr-only" role="listbox" :aria-label="t('address.suggestions')" :hidden="!suggestions.length">
       <div v-for="(row, index) in suggestions" :id="'address-option-' + index" :key="row.url" role="option" :aria-selected="selected === index">{{ row.title }}{{ t('address.suggestionSeparator') }}{{ row.url }}</div>
     </div>
+    <button
+      v-if="clearVisible"
+      type="button"
+      class="icon address-clear"
+      id="address-clear"
+      :aria-label="t('address.clear')"
+      :title="t('address.clear')"
+      @mousedown.prevent
+      @click="clearInput"
+    >
+      <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
+    <button
+      v-if="zoomVisible"
+      type="button"
+      class="zoom-badge"
+      id="zoom-badge"
+      :aria-label="zoomTitle"
+      :title="zoomTitle"
+      @click="openZoomMenu"
+    >{{ zoomPercent }}%</button>
     <button
       v-if="copyVisible"
       type="button"
@@ -351,6 +422,16 @@ function restore(): void {
 .reader-toggle .lucide-icon { width: 16px; height: 16px; }
 .reader-toggle:not(:disabled):hover { background: var(--hover); color: var(--green); }
 .reader-toggle[aria-pressed="true"] { color: var(--green); background: var(--subtle); }
+.address-clear { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-right: -6px; border-radius: 6px; color: var(--muted); }
+.address-clear .lucide-icon { width: 14px; height: 14px; }
+.address-clear:hover { background: var(--hover); color: var(--text); }
+.zoom-badge {
+  flex: none; min-width: 40px; height: 24px; padding: 0 6px; border-radius: 6px;
+  color: var(--muted); font-size: calc(11px * var(--ui-font-scale, 1)); font-weight: 600;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+  transition: background .15s ease, color .15s ease;
+}
+.zoom-badge:hover { background: var(--hover); color: var(--text); }
 .address-copy { width: 28px; height: 26px; margin-right: -6px; color: var(--muted); opacity: 0; visibility: hidden; transition: opacity .15s, color .15s, background .15s; }
 .address-copy .lucide-icon { width: 16px; height: 16px; }
 #address-form:hover .address-copy, #address-form:focus-within .address-copy { opacity: 1; visibility: visible; }

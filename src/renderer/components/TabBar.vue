@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
-import { act, state } from '../store/browser';
+import { act, shortcutText, state } from '../store/browser';
 import type { TabState } from '../api/bridge';
 import defaultTabIcon from '../../../assets/icons/default-bookmark.svg';
 import privateTabIcon from '../../../assets/icons/private-ghost.svg';
 import petrelIcon from '../../../assets/branding/petrel-icon-32.png';
-import { shortcutLabel } from '../utils/platform';
 import { t } from '../i18n';
 
 const tabsRef = ref<HTMLElement>();
@@ -99,7 +98,7 @@ watch(() => [state.active, state.tabs.length] as const, async () => {
           </button>
         </div>
       </div>
-      <button id="new" class="icon" :title="t('tabbar.newTabTitle', { shortcut: shortcutLabel('Ctrl+T') })" :aria-label="t('tabbar.newTab')" @click="act('new')" @contextmenu="onStripContext">
+      <button id="new" class="icon" :title="t('tabbar.newTabTitle', { shortcut: shortcutText('new-tab', 'Ctrl+T') })" :aria-label="t('tabbar.newTab')" @click="act('new')" @contextmenu="onStripContext">
         <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
       </button>
     </div>

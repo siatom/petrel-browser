@@ -74,6 +74,11 @@ function createSiteControls({ owner, rendererUrl, getState, onAction }) {
     if (action === 'site-data') {
       close(true);
       onAction(action);
+      return;
+    }
+    if (['zoom-in', 'zoom-out', 'zoom-reset'].includes(action)) {
+      onAction(action);
+      update();
     }
   }
 

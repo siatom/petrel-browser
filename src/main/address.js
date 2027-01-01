@@ -28,4 +28,17 @@ function address(value, engine) {
   return (engine === 'Bing' ? 'https://www.bing.com/search?q=' : 'https://www.google.com/search?q=') + query;
 }
 
-module.exports = { httpUrl, address };
+function searchUrl(value, engine) {
+  const input = typeof value === 'string' ? value.trim() : '';
+  if (!input) return null;
+  const query = encodeURIComponent(input);
+  if (engine && typeof engine === 'object' && typeof engine.template === 'string' && /^https?:\/\//i.test(engine.template)) {
+    return engine.template.includes('{query}') ? engine.template.split('{query}').join(query) : engine.template;
+  }
+  if (engine === 'ChatGPT') return 'https://chatgpt.com/?q=' + query;
+  if (engine === 'DeepSeek') return 'https://chat.deepseek.com/?autosend=1&q=' + query;
+  if (engine === '豆包') return 'https://www.doubao.com/chat/';
+  return (engine === 'Bing' ? 'https://www.bing.com/search?q=' : 'https://www.google.com/search?q=') + query;
+}
+
+module.exports = { httpUrl, address, searchUrl };

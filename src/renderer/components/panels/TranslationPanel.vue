@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { act, state } from '../../store/browser';
-import { shortcutLabel } from '../../utils/platform';
+import { act, shortcutText, state } from '../../store/browser';
 import { t } from '../../i18n';
 import TranslationSettings from './TranslationSettings.vue';
 import PageWidthToggle from '../PageWidthToggle.vue';
@@ -19,9 +18,8 @@ const panelOpen = computed(() => state.panel === 'translation');
           <button
             id="dismiss-translation"
             class="icon"
-            :title="t('translation.closeWithShortcut', { shortcut: shortcutLabel('Ctrl+Shift+Y') })"
+            :title="t('translation.closeWithShortcut', { shortcut: shortcutText('translation', 'Ctrl+Shift+Y') })"
             :aria-label="t('translation.close')"
-            aria-keyshortcuts="Control+Shift+Y"
             @click="act('translation')"
           >
             <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>

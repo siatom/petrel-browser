@@ -3,7 +3,7 @@ import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import type { BookmarkBarMode, BookmarkMenuState } from '../api/bridge';
 import iconsAtlas from '../../../assets/menu/icons.png';
 import bookmarkIconsAtlas from '../../../assets/menu/bookmarks.png';
-import { shortcutLabel } from '../utils/platform';
+import { formatShortcut } from '../utils/platform';
 import { t } from '../i18n';
 import { applyWindowAppearance } from '../bootstrap';
 
@@ -136,7 +136,7 @@ onBeforeUnmount(() => {
       <button class="menu-item" type="button" role="menuitem" @click="run('manager')">
         <span class="menu-icon" aria-hidden="true" :style="iconStyle('library')"></span>
         <span class="menu-label">{{ t('bookmark.menu.manager') }}</span>
-        <span class="menu-shortcut">{{ shortcutLabel('Ctrl+Shift+O') }}</span>
+        <span class="menu-shortcut">{{ formatShortcut(state.shortcuts?.['bookmarks'], 'Ctrl+Shift+O') }}</span>
       </button>
       <div class="menu-separator" role="separator"></div>
       <div class="display-row">

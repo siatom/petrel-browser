@@ -2,6 +2,9 @@ const { ipcMain, nativeTheme } = require('electron');
 const { t, getLanguage } = require('./i18n');
 const { createPopupWindow, isTrustedPopupEvent } = require('./popup-window');
 const { onOwnerClosed } = require('./owner-lifecycle');
+const { matchAddressCommands } = require('./address-commands');
+
+const suggestionTimeoutMs = 350;
 
 function matchAddressSuggestions({ query, history, bookmarks, internalPages, resolveAddress }) {
   const term = query.trim().toLocaleLowerCase();
@@ -33,10 +36,64 @@ function matchAddressSuggestions({ query, history, bookmarks, internalPages, res
   return results;
 }
 
-function createAddressSuggestions({ owner, getHistory, getBookmarks, internalPages, resolveAddress, navigate, rendererUrl, getUi }) {
+function tabSearchMode(query) {
+  const trimmed = query.trim();
+  if (/^@tab(?=\s|$)/i.test(trimmed)) return { active: true, term: trimmed.replace(/^@tab/i, '').trim() };
+  if (trimmed.startsWith('%')) return { active: true, term: trimmed.slice(1).trim() };
+  return { active: false, term: '' };
+}
+
+function matchTabSuggestions(term, tabs) {
+  const needle = term.toLocaleLowerCase();
+  return (Array.isArray(tabs) ? tabs : [])
+    .filter(tab => !needle || tab.title.toLocaleLowerCase().includes(needle) || (tab.url ?? '').toLocaleLowerCase().includes(needle))
+    .slice(0, 8)
+    .map(tab => ({ type: 'tab', title: tab.title || tab.url || String(tab.id), url: tab.url ?? '', tabId: tab.id }));
+}
+
+function suggestionEngineKind(engine) {
+  if (!engine) return 'google';
+  if (typeof engine === 'object') {
+    if (engine.kind === 'ai') return '';
+    const label = [engine.id, engine.name, engine.template].join(' ');
+    if (/\bbing\b|bing\.com/i.test(label)) return 'bing';
+    if (/\bgoogle\b|google\.com/i.test(label)) return 'google';
+    return '';
+  }
+  return engine === 'Bing' ? 'bing' : engine === 'Google' ? 'google' : '';
+}
+
+async function fetchSearchSuggestions(kind, query, language, fetchImpl = globalThis.fetch) {
+  if (!kind || typeof fetchImpl !== 'function' || !query.trim()) return [];
+  const trimmed = query.trim();
+  const url = kind === 'bing'
+    ? 'https://api.bing.com/osjson.aspx?query=' + encodeURIComponent(trimmed)
+    : 'https://suggestqueries.google.com/complete/search?client=firefox&hl=' + encodeURIComponent(language || 'zh-CN') + '&q=' + encodeURIComponent(trimmed);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), suggestionTimeoutMs);
+  try {
+    const response = await fetchImpl(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
+    if (!response.ok) return [];
+    const data = await response.json();
+    const list = Array.isArray(data) && Array.isArray(data[1]) ? data[1] : [];
+    return [...new Set(list
+      .filter(item => typeof item === 'string' && item.trim())
+      .map(item => item.trim()))].slice(0, 7);
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function createAddressSuggestions({
+  owner, getHistory, getBookmarks, getTabs, internalPages, resolveAddress, searchAddress, navigate, selectTab, onCommand,
+  rendererUrl, getUi, getLanguage: languageProvider,
+}) {
   let popup;
   let ready = false;
   let snapshot;
+  let request = 0;
 
   const trusted = event => !owner.isDestroyed() && event.sender === owner.webContents && event.senderFrame === owner.webContents.mainFrame;
   const trustedPopup = event => isTrustedPopupEvent(popup, event);
@@ -63,29 +120,74 @@ function createAddressSuggestions({ owner, getHistory, getBookmarks, internalPag
     popup.loadURL(href).catch(() => close('dismiss'));
   }
 
-  function suggest(event, value) {
-    if (!trusted(event)) return { rows: [] };
-    const { query, bounds, engine } = value ?? {};
-    if (typeof query !== 'string' || query.length > 512 || !bounds ||
-      !['x', 'y', 'width'].every(key => Number.isFinite(bounds[key]))) return { rows: [] };
-    const spec = engine && typeof engine === 'object' && typeof engine.template === 'string' && /^https?:\/\//i.test(engine.template) ? engine : null;
-    const resolve = input => resolveAddress(input, spec ?? (engine === 'Bing' ? 'Bing' : 'Google'));
-    let rows;
-    try {
-      rows = matchAddressSuggestions({ query, history: getHistory(), bookmarks: getBookmarks(), internalPages, resolveAddress: resolve });
-    } catch {
-      rows = matchAddressSuggestions({ query, history: null, bookmarks: getBookmarks(), internalPages, resolveAddress: resolve });
-    }
-    if (!rows.length) { close('dismiss'); return { rows }; }
+  function showPopup({ query, bounds, rows, mode = '' }) {
+    if (!rows.length) { close('dismiss'); return; }
     const content = owner.getContentBounds();
     const x = Math.max(0, Math.min(content.width - 40, Math.round(bounds.x)));
     const y = Math.max(0, Math.min(content.height - 40, Math.round(bounds.y)));
     const width = Math.max(40, Math.min(content.width - x, Math.round(bounds.width)));
     const height = Math.min(content.height - y, 84 + rows.length * 54);
     ensurePopup();
-    snapshot = { query, rows, selected: -1 };
+    snapshot = { query, rows, selected: -1, mode };
     popup.setBounds({ x: content.x + x, y: content.y + y, width, height });
     update();
+  }
+
+  async function suggest(event, value) {
+    if (!trusted(event)) return { rows: [] };
+    const { query, bounds, engine } = value ?? {};
+    if (typeof query !== 'string' || query.length > 512 || !bounds ||
+      !['x', 'y', 'width'].every(key => Number.isFinite(bounds[key]))) return { rows: [] };
+    const id = ++request;
+    const spec = engine && typeof engine === 'object' && typeof engine.template === 'string' && /^https?:\/\//i.test(engine.template) ? engine : null;
+    const resolve = input => resolveAddress(input, spec ?? (engine === 'Bing' ? 'Bing' : 'Google'));
+
+    const tabsMode = tabSearchMode(query);
+    if (tabsMode.active) {
+      const rows = matchTabSuggestions(tabsMode.term, typeof getTabs === 'function' ? getTabs() : []);
+      showPopup({ query, bounds, rows, mode: 'tabs' });
+      return { rows };
+    }
+    if (query.trimStart().startsWith('>')) {
+      const term = query.trimStart().slice(1).trim();
+      const rows = matchAddressCommands(term, t).slice(0, 8).map(command => ({
+        type: 'command', title: command.title, subtitle: command.subtitle, url: '', commandId: command.id,
+      }));
+      showPopup({ query, bounds, rows, mode: 'commands' });
+      return { rows };
+    }
+
+    let rows;
+    try {
+      rows = matchAddressSuggestions({ query, history: getHistory(), bookmarks: getBookmarks(), internalPages, resolveAddress: resolve });
+    } catch {
+      rows = matchAddressSuggestions({ query, history: null, bookmarks: getBookmarks(), internalPages, resolveAddress: resolve });
+    }
+    const trimmed = query.trim();
+    const kind = suggestionEngineKind(engine ?? 'Google');
+    if (trimmed && kind) {
+      const language = typeof languageProvider === 'function' ? languageProvider() : undefined;
+      const terms = await fetchSearchSuggestions(kind, trimmed, language);
+      if (id !== request) return { rows: [] };
+      if (terms.length) {
+        const seen = new Set(rows.map(row => row.url));
+        const leading = rows[0]?.type === 'input' ? rows[0] : null;
+        const rest = leading ? rows.slice(1) : rows;
+        const extra = [];
+        for (const term of terms) {
+          const target = typeof searchAddress === 'function'
+            ? searchAddress(term, spec ?? (engine === 'Bing' ? 'Bing' : 'Google'))
+            : resolve(term);
+          if (!target || seen.has(target)) continue;
+          seen.add(target);
+          extra.push({ type: 'search', title: term, url: target });
+          if (extra.length >= 5) break;
+        }
+        if (extra.length) rows = [...(leading ? [leading] : []), ...extra, ...rest].slice(0, 8);
+      }
+    }
+    if (id !== request) return { rows: [] };
+    showPopup({ query, bounds, rows });
     return { rows };
   }
 
@@ -93,9 +195,19 @@ function createAddressSuggestions({ owner, getHistory, getBookmarks, internalPag
     if (trustedPopup(event)) {
       if (action === 'ready') { ready = true; update(); }
       if (action === 'choose' && Number.isInteger(value) && snapshot?.rows[value]) {
-        const url = snapshot.rows[value].url;
+        const row = snapshot.rows[value];
+        if (row.type === 'tab' && Number.isInteger(row.tabId)) {
+          close('chosen');
+          selectTab?.(row.tabId);
+          return;
+        }
+        if (row.type === 'command' && typeof row.commandId === 'string') {
+          close('chosen');
+          onCommand?.(row.commandId);
+          return;
+        }
         close('chosen');
-        navigate(url);
+        navigate(row.url);
       }
       return;
     }
@@ -132,4 +244,11 @@ function createAddressSuggestions({ owner, getHistory, getBookmarks, internalPag
   return { close, handleEscape, prewarm: ensurePopup };
 }
 
-module.exports = { createAddressSuggestions, matchAddressSuggestions };
+module.exports = {
+  createAddressSuggestions,
+  matchAddressSuggestions,
+  tabSearchMode,
+  matchTabSuggestions,
+  suggestionEngineKind,
+  fetchSearchSuggestions,
+};

@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { act, activeTab, downloads, state, tabUrl } from '../store/browser';
+import { act, activeTab, downloads, shortcutText, state, tabUrl } from '../store/browser';
 import AddressBar from './AddressBar.vue';
-import { isMac, shortcutLabel } from '../utils/platform';
 import { t } from '../i18n';
 
 const tab = computed(() => activeTab());
@@ -12,18 +11,26 @@ const forwardDisabled = computed(() => !tab.value?.forward);
 const loading = computed(() => Boolean(tab.value?.loading));
 const reloadDisabled = computed(() => Boolean(state.panel) || !(url.value || loading.value));
 const reloadLabel = computed(() => loading.value ? t('toolbar.stop') : t('toolbar.reload'));
-const reloadTitle = computed(() => loading.value ? t('toolbar.stopTitle') : t('toolbar.reloadTitle', { shortcut: shortcutLabel('Ctrl+R') }));
-const backTitle = computed(() => t('toolbar.backTitle', { shortcut: isMac ? '⌘[' : 'Alt+←' }));
-const forwardTitle = computed(() => t('toolbar.forwardTitle', { shortcut: isMac ? '⌘]' : 'Alt+→' }));
-const toolsTitle = computed(() => t('toolbar.toolsTitle', { shortcut: isMac ? 'F10' : 'Alt+F' }));
-const agentTitle = computed(() => t('toolbar.agentTitle', { shortcut: shortcutLabel('F8') }));
+const reloadTitle = computed(() => loading.value ? t('toolbar.stopTitle') : t('toolbar.reloadTitle', { shortcut: shortcutText('reload', 'Ctrl+R') }));
+const backTitle = computed(() => t('toolbar.backTitle', { shortcut: shortcutText('back', 'Alt+←') }));
+const forwardTitle = computed(() => t('toolbar.forwardTitle', { shortcut: shortcutText('forward', 'Alt+→') }));
+const toolsTitle = computed(() => t('toolbar.toolsTitle', { shortcut: shortcutText('tools-menu', 'Alt+F') }));
+const agentTitle = computed(() => t('toolbar.agentTitle', { shortcut: shortcutText('agent', 'F8') }));
+const themeTitle = computed(() => state.theme.dark ? t('toolbar.themeToLight') : t('toolbar.themeToDark'));
 const ongoing = computed(() => downloads.rows.filter(row => row.state === 'active' || row.state === 'paused').length);
 const toolsLabel = computed(() => ongoing.value ? t('toolbar.toolsLabelOngoing', { count: ongoing.value }) : t('toolbar.toolsLabel'));
-const bookmarked = computed(() => state.bookmarks.some(item => item.url === url.value));
+const currentBookmark = computed(() => state.bookmarks.find(item => item.url === url.value));
+const bookmarked = computed(() => Boolean(currentBookmark.value));
 const bookmarkDisabled = computed(() => !/^https?:\/\//i.test(url.value));
 const bookmarkVisible = computed(() => !bookmarkDisabled.value && !tab.value?.home);
-const bookmarkLabel = computed(() => bookmarked.value ? t('toolbar.bookmarkRemove') : t('toolbar.bookmarkAdd'));
-const bookmarkTitle = computed(() => bookmarkLabel.value + ' (' + shortcutLabel('Ctrl+D') + ')');
+const bookmarkLabel = computed(() => bookmarked.value ? t('toolbar.bookmarkEdit') : t('toolbar.bookmarkAdd'));
+const bookmarkTitle = computed(() => bookmarked.value
+  ? t('toolbar.bookmarkEditTitle', { title: currentBookmark.value?.title ?? '', shortcut: shortcutText('bookmark-current', 'Ctrl+D') })
+  : bookmarkLabel.value + ' (' + shortcutText('bookmark-current', 'Ctrl+D') + ')');
+function openBookmarkQuick(event: MouseEvent): void {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  act('bookmark-toggle', { x: rect.left, y: rect.bottom + 4 });
+}
 </script>
 
 <template>
@@ -34,7 +41,6 @@ const bookmarkTitle = computed(() => bookmarkLabel.value + ' (' + shortcutLabel(
         class="icon navigation-button"
         :title="backTitle"
         :aria-label="t('toolbar.back')"
-        :aria-keyshortcuts="isMac ? 'Meta+BracketLeft' : 'Alt+ArrowLeft'"
         :disabled="backDisabled"
         @click="act('back')"
       >
@@ -46,7 +52,6 @@ const bookmarkTitle = computed(() => bookmarkLabel.value + ' (' + shortcutLabel(
         class="icon navigation-button"
         :title="forwardTitle"
         :aria-label="t('toolbar.forward')"
-        :aria-keyshortcuts="isMac ? 'Meta+BracketRight' : 'Alt+ArrowRight'"
         :disabled="forwardDisabled"
         @click="act('forward')"
       >
@@ -59,7 +64,6 @@ const bookmarkTitle = computed(() => bookmarkLabel.value + ' (' + shortcutLabel(
         :class="{ loading }"
         :title="reloadTitle"
         :aria-label="reloadLabel"
-        aria-keyshortcuts="Control+R"
         :disabled="reloadDisabled"
         @click="act('reload')"
       >
@@ -81,7 +85,7 @@ const bookmarkTitle = computed(() => bookmarkLabel.value + ' (' + shortcutLabel(
         :aria-label="bookmarkLabel"
         :aria-pressed="bookmarked"
         :title="bookmarkTitle"
-        @click="act('bookmark-toggle')"
+        @click="openBookmarkQuick"
       >
         <svg class="lucide-icon bookmark-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>
       </button>
@@ -92,7 +96,6 @@ const bookmarkTitle = computed(() => bookmarkLabel.value + ' (' + shortcutLabel(
       class="icon"
       :title="agentTitle"
       :aria-label="t('toolbar.agent')"
-      aria-keyshortcuts="F8"
       :aria-expanded="state.agent.open"
       @click="act('agent-toggle')"
     >
@@ -100,6 +103,21 @@ const bookmarkTitle = computed(() => bookmarkLabel.value + ' (' + shortcutLabel(
         <path d="M12 8V4H8"/>
         <rect width="16" height="12" x="4" y="8" rx="2"/>
         <path d="M2 14h2M20 14h2M15 13v2M9 13v2"/>
+      </svg>
+    </button>
+    <button
+      id="theme"
+      class="icon"
+      :title="themeTitle"
+      :aria-label="themeTitle"
+      @click="act('theme-set', state.theme.dark ? 'light' : 'dark')"
+    >
+      <svg v-if="state.theme.dark" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="4"/>
+        <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
+      </svg>
+      <svg v-else class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M20.5 13A8.5 8.5 0 0 1 11 3.5 8.5 8.5 0 1 0 20.5 13Z"/>
       </svg>
     </button>
     <button

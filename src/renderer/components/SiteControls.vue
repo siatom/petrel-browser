@@ -4,14 +4,20 @@ import type { SiteControlsState } from '../api/bridge';
 import { t } from '../i18n';
 import { applyWindowAppearance } from '../bootstrap';
 
-const state = reactive<SiteControlsState>({ origin: '', host: '', secure: true, dark: false });
+const state = reactive<SiteControlsState>({
+  origin: '', host: '', secure: true,
+  zoomFactor: 1, canZoomIn: false, canZoomOut: false, canResetZoom: false,
+  dark: false,
+});
 const panelRef = ref<HTMLElement>();
 const detailsOpen = ref(false);
+const permissionsOpen = ref(false);
 let resizeObserver: ResizeObserver | undefined;
 let focused = false;
 
 const status = computed(() => state.secure ? t('site.secure') : t('site.insecure'));
 const statusDetail = computed(() => state.secure ? t('site.secureDetail') : t('site.insecureDetail'));
+const zoomPercent = computed(() => Math.round((state.zoomFactor ?? 1) * 100));
 
 function act(action: string, value?: unknown): void {
   window.siteControls.act(action, value);
@@ -29,7 +35,7 @@ function onKeydown(event: KeyboardEvent): void {
     return;
   }
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-  const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('.site-panel button'));
+  const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('.site-panel button:not(:disabled)'));
   if (!buttons.length) return;
   event.preventDefault();
   const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
@@ -41,8 +47,11 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 watch(detailsOpen, () => void nextTick(reportSize));
+watch(permissionsOpen, () => void nextTick(reportSize));
+watch(zoomPercent, () => void nextTick(reportSize));
 watch(() => state.origin, origin => {
   detailsOpen.value = false;
+  permissionsOpen.value = false;
   if (!origin) act('close');
 });
 
@@ -94,6 +103,33 @@ onBeforeUnmount(() => {
         </button>
         <p v-if="detailsOpen" class="detail">{{ statusDetail }}</p>
       </div>
+      <div class="site-section zoom-section">
+        <div class="row zoom-row">
+          <svg class="row-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3M11 8v6M8 11h6"/>
+          </svg>
+          <span class="row-label">{{ t('site.zoom') }}</span>
+          <div class="zoom-controls" role="group" :aria-label="t('site.zoom')">
+            <button class="zoom-button" type="button" :title="t('site.zoomOut')" :aria-label="t('site.zoomOut')" :disabled="!state.canZoomOut" @click="act('zoom-out')">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+            </button>
+            <button class="zoom-value" type="button" :title="t('site.zoomReset')" :aria-label="t('site.zoomReset')" :disabled="!state.canResetZoom" @click="act('zoom-reset')">{{ zoomPercent }}%</button>
+            <button class="zoom-button" type="button" :title="t('site.zoomIn')" :aria-label="t('site.zoomIn')" :disabled="!state.canZoomIn" @click="act('zoom-in')">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="site-section">
+        <button class="row" type="button" :aria-expanded="permissionsOpen" @click="permissionsOpen = !permissionsOpen">
+          <svg class="row-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/>
+          </svg>
+          <span class="row-label">{{ t('site.permissions') }}</span>
+          <svg class="chevron" :class="{ open: permissionsOpen }" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        </button>
+        <p v-if="permissionsOpen" class="detail">{{ t('site.permissionsDetail') }}</p>
+      </div>
       <div class="site-section">
         <button class="row" type="button" @click="act('site-data')">
           <svg class="row-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -133,7 +169,7 @@ onBeforeUnmount(() => {
   display: flex; align-items: center; gap: 12px; width: 100%; min-height: 42px;
   padding: 0 10px; border-radius: 8px; text-align: left;
 }
-.row:hover, .row:focus-visible { background: var(--hover); outline: none; }
+button.row:hover, button.row:focus-visible { background: var(--hover); outline: none; }
 .row-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-icon { flex: none; width: 19px; height: 19px; color: var(--muted); }
 .row.insecure .row-icon, .row.insecure .row-label { color: var(--danger); }
@@ -141,4 +177,16 @@ onBeforeUnmount(() => {
 .chevron.open { transform: rotate(90deg); }
 svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .detail { margin: 0 10px 8px 41px; color: var(--muted); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 18px; }
+.zoom-controls { display: flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--input); }
+.zoom-button, .zoom-value {
+  height: 24px; border-radius: 6px; color: var(--muted);
+  font-size: calc(12px * var(--ui-font-scale, 1)); transition: background .15s ease, color .15s ease;
+}
+.zoom-button { display: grid; place-items: center; width: 26px; }
+.zoom-value { min-width: 48px; padding: 0 4px; font-variant-numeric: tabular-nums; }
+.zoom-value:not(:disabled) { color: var(--text); }
+.zoom-button svg { width: 14px; height: 14px; }
+.zoom-button:hover:not(:disabled), .zoom-value:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.zoom-button:disabled, .zoom-value:disabled { opacity: .42; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .chevron, .zoom-button, .zoom-value { transition: none; } }
 </style>

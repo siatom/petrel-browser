@@ -22,6 +22,7 @@ const { createAddressSuggestions } = require('./address-suggestions');
 const { createToolsMenu } = require('./tools-menu');
 const { createTabMenu } = require('./tab-menu');
 const { createBookmarkMenu } = require('./bookmark-menu');
+const { createBookmarkQuick } = require('./bookmark-quick');
 const { createPrintDialog } = require('./print-dialog');
 const { createSiteControls } = require('./site-controls');
 const { createAdblockPopup } = require('./adblock-popup');
@@ -34,6 +35,10 @@ const { readerState, canReadPage } = require('./reader');
 const { defaultFontSettings, isDefaultFontSettings, normalizeFontSettings, loadFontSettings, saveFontSettings, fontWebPreferences, cdpFontSizes, cdpFontFamilies } = require('./font-settings');
 const { listSystemFonts } = require('./font-list');
 const { defaultUiSettings, normalizeUiSettings, loadUiSettings, saveUiSettings } = require('./ui-settings');
+const {
+  defaultShortcutSettings, loadShortcutSettings, saveShortcutSettings,
+  shortcutActionList, shortcutActionForInput, setShortcutSetting, resetShortcutSetting,
+} = require('./shortcut-settings');
 const { TAB_SLEEP_MINUTES, defaultPerformanceSettings, normalizePerformanceSettings, loadPerformanceSettings, savePerformanceSettings } = require('./performance-settings');
 const { defaultSecuritySettings, normalizeSecurityPatch } = require('./security-settings');
 const { createSecurity } = require('./security');
@@ -42,7 +47,8 @@ const { defaultDownloadSettings, normalizeDownloadSettings, loadDownloadSettings
 const { ancestors, updateBookmarks, mergeBookmarks, syncBookmarkIcons, bookmarkIconOrigins, associateBookmarkIcons, bookmarkFolderList, bookmarkFolderPath, resolveBookmarkFolder } = require('./bookmarks');
 const { bookmarkItems, openBookmarkPopup } = require('./bookmark-popup');
 const { hardenWindow, popupBootstrapUrl } = require('./popup-window');
-const { httpUrl, address } = require('./address');
+const { httpUrl, address, searchUrl } = require('./address');
+const { matchAddressCommands } = require('./address-commands');
 const { sendDoubao } = require('./doubao');
 const { registerInternalProtocol, updateTabLocation } = require('./internal-navigation');
 const { initializeRuntime } = require('./app-runtime');
@@ -59,6 +65,23 @@ const {
   downloadEventPayload, normalizeStorageSnapshot, setActiveTabIdResolver,
 } = require('./agent-host');
 const { t } = i18n;
+
+// Electron 45 起 clipboard.readText/writeText 为异步（返回 Promise），统一封装兜底，
+// 避免菜单模板构建等同步路径直接调用导致 `.trim is not a function` 或未处理拒绝。
+async function readClipboardText() {
+  try {
+    const text = await clipboard.readText();
+    return typeof text === 'string' ? text : '';
+  } catch {
+    return '';
+  }
+}
+
+function writeClipboardText(text) {
+  try {
+    Promise.resolve(clipboard.writeText(String(text ?? ''))).catch(() => {});
+  } catch {}
+}
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'petrel', privileges: { standard: true, secure: true } }]);
 
@@ -152,6 +175,9 @@ let tabMenu;
 let tabMenuTargetId = null;
 let bookmarkMenu;
 let bookmarkMenuTargetKey = null;
+let bookmarkQuick;
+let bookmarkQuickKey = null;
+let bookmarkQuickSession = 0;
 let printDialog;
 let aboutUpdater;
 let siteControls;
@@ -168,6 +194,10 @@ let fontSettings = defaultFontSettings();
 let fontSettingsMessage = '';
 let uiSettings = defaultUiSettings();
 let uiMessage = '';
+let shortcutSettings = defaultShortcutSettings();
+let shortcutMessage = '';
+let shortcutSnapshot = null;
+let shortcutCapture = false;
 let downloadSettings = defaultDownloadSettings();
 let downloadSettingsMessage = '';
 const fontApplyQueues = new WeakMap();
@@ -772,6 +802,7 @@ function buildStateMessage(full = false) {
     theme: { mode: nativeTheme.themeSource, dark: nativeTheme.shouldUseDarkColors, message: themeMessage },
     font: { ...fontSettings, message: fontSettingsMessage },
     ui: { ...uiSettings, message: uiMessage },
+    shortcuts: shortcutState(),
     performance: performanceSnapshot(),
     active, panel, offer,
     agent: { open: agentOpen, width: agentWidth, position: agentPosition },
@@ -837,6 +868,8 @@ function publishFull() {
   syncPerformanceMonitor();
   send('browser:state', buildStateMessage(true));
   toolsMenu?.update();
+  bookmarkMenu?.update();
+  bookmarkQuick?.update();
   siteControls?.update();
   adblockPopup?.update();
   syncFindPopup();
@@ -852,6 +885,7 @@ function publish() {
   const message = buildStateMessage(false);
   if (Object.keys(message).length) send('browser:state', message);
   toolsMenu?.update();
+  bookmarkQuick?.update();
   siteControls?.update();
   adblockPopup?.update();
   syncFindPopup();
@@ -1100,16 +1134,74 @@ async function exchangeBookmarks(action) {
   publish();
 }
 
-function toggleBookmark(tab) {
+function toggleBookmark(tab, point) {
   const page = tab?.view?.webContents;
   const url = tab && !tab.panel ? httpUrl(tab.error || page?.getURL()) : null;
   if (!url) return;
-  const existing = bookmarks.some(item => item.url === url);
-  if (existing) saveBookmarks(bookmarks.filter(item => item.url !== url));
-  else {
+  const existing = bookmarks.find(item => item.url === url);
+  const anchor = Number.isFinite(point?.x) && Number.isFinite(point?.y) ? point : null;
+  if (existing) {
+    if (anchor) openBookmarkQuick(anchor, existing.id ?? existing.url);
+    else saveBookmarks(bookmarks.filter(item => item.url !== url));
+  } else {
     const favicon = tab.favicon;
-    saveBookmarks([{ url, title: page?.getTitle() || url, ...(favicon && { favicon }) }, ...bookmarks]);
+    saveBookmarks([...bookmarks, { url, title: page?.getTitle() || url, ...(favicon && { favicon }) }]);
+    if (anchor) openBookmarkQuick(anchor, url);
   }
+}
+
+function bookmarkQuickTarget() {
+  if (bookmarkQuickKey === null) return null;
+  return bookmarks.find(item => item.url && (item.id ?? item.url) === bookmarkQuickKey) ?? null;
+}
+
+function bookmarkQuickState() {
+  const item = bookmarkQuickTarget();
+  if (!item) return null;
+  return {
+    session: bookmarkQuickSession,
+    key: bookmarkQuickKey,
+    title: item.title,
+    url: item.url ?? '',
+    parentId: item.parentId ?? '',
+    folders: bookmarkFolderList(bookmarks).map(folder => ({ id: folder.id, title: folder.title, path: folder.path })),
+    dark: nativeTheme.shouldUseDarkColors,
+    language: i18n.getLanguage(),
+    ui: uiAppearanceSnapshot(),
+  };
+}
+
+function openBookmarkQuick(point, key) {
+  if (!bookmarks.some(item => item.url && (item.id ?? item.url) === key)) return;
+  bookmarkQuickSession++;
+  bookmarkQuickKey = key;
+  addressSuggestions.close('dismiss');
+  bookmarkQuick?.open(point);
+}
+
+function saveBookmarkQuick(value) {
+  const item = bookmarkQuickTarget();
+  if (!item) return;
+  const key = item.id ?? item.url;
+  const title = typeof value?.title === 'string' ? value.title.trim().slice(0, 256) : '';
+  if (!title) return;
+  const parentId = typeof value?.parentId === 'string' && value.parentId ? value.parentId : undefined;
+  try {
+    let next = bookmarks;
+    if (title !== item.title) next = updateBookmarks(next, 'bookmark-rename', { key, title }, httpUrl);
+    if ((item.parentId ?? undefined) !== parentId) {
+      next = updateBookmarks(next, 'bookmark-move', { keys: [key], parentId }, httpUrl);
+    }
+    if (next !== bookmarks) saveBookmarks(next);
+  } catch (error) {
+    bookmarkMessage = error.message;
+    publish();
+  }
+}
+
+function removeBookmarkQuick() {
+  const item = bookmarkQuickTarget();
+  if (item) deleteBookmark(item);
 }
 
 async function refreshPageIcon(tab, sources) {
@@ -1173,6 +1265,7 @@ function bookmarkMenuState() {
     dark: nativeTheme.shouldUseDarkColors,
     language: i18n.getLanguage(),
     ui: uiAppearanceSnapshot(),
+    shortcuts: shortcutAccelerators(),
   };
 }
 
@@ -1181,7 +1274,7 @@ function runBookmarkMenuAction(action, value) {
   switch (action) {
     case 'open-new': if (item?.url) createTab(item.url, false); break;
     case 'open-current': if (item?.url) navigate(tabs.get(active), item.url); break;
-    case 'copy-url': if (item?.url) clipboard.writeText(item.url); break;
+    case 'copy-url': if (item?.url) writeClipboardText(item.url); break;
     case 'rename': {
       if (!item) break;
       bookmarkRenaming = true;
@@ -1199,7 +1292,7 @@ function runBookmarkMenuAction(action, value) {
       if (!url) break;
       const existing = bookmarks.find(entry => entry.url === url);
       if (existing) bookmarkCommand('edit', existing);
-      else saveBookmarks([{ url, title: page.getTitle() || url, favicon: tab.favicon, parentId: item?.id ?? item?.parentId }, ...bookmarks]);
+      else saveBookmarks([...bookmarks, { url, title: page.getTitle() || url, favicon: tab.favicon, parentId: item?.id ?? item?.parentId }]);
       break;
     }
     case 'new-folder': bookmarkCommand('folder', item); break;
@@ -1499,7 +1592,7 @@ function closeFind() {
 
 function privateTabItem() {
   return menuItem('ghost', {
-    id: 'tab-private', label: t('tabs.incognito'), accelerator: 'CommandOrControl+Shift+N',
+    id: 'tab-private', label: t('tabs.incognito'), accelerator: shortcutAccelerator('new-private-tab'),
     click: () => createTab(undefined, true, true),
   });
 }
@@ -1507,9 +1600,9 @@ function privateTabItem() {
 function buildTabMenu(id) {
   const tab = tabs.get(id);
   const entries = [
-    menuItem('panel-top', { id: 'tab-new', label: t('tabs.newTab'), accelerator: 'CommandOrControl+T', click: () => createTab() }),
+    menuItem('panel-top', { id: 'tab-new', label: t('tabs.newTab'), accelerator: shortcutAccelerator('new-tab'), click: () => createTab() }),
     privateTabItem(),
-    menuItem('undo-2', { id: 'tab-restore', label: t('tabs.restore'), accelerator: 'CommandOrControl+Shift+T', enabled: closedTabs.length > 0, click: restoreTab }),
+    menuItem('undo-2', { id: 'tab-restore', label: t('tabs.restore'), accelerator: shortcutAccelerator('restore-tab'), enabled: closedTabs.length > 0, click: restoreTab }),
     { type: 'separator' },
     menuItem('panel-top', {
       id: 'tab-bar-top', label: t('settings.tabBar.top'), type: 'radio', checked: !verticalTabBar(),
@@ -1543,7 +1636,7 @@ function buildTabMenu(id) {
     });
   return Menu.buildFromTemplate([
     ...entries, { type: 'separator' },
-    menuItem('rotate-cw', { id: 'tab-reload', label: t('tabs.reload'), accelerator: 'CommandOrControl+R', enabled: !tab.home && !tab.panel, click: () => reloadTab(tab, false) }),
+    menuItem('rotate-cw', { id: 'tab-reload', label: t('tabs.reload'), accelerator: shortcutAccelerator('reload'), enabled: !tab.home && !tab.panel, click: () => reloadTab(tab, false) }),
     menuItem('copy', { id: 'tab-duplicate', label: t('tabs.duplicate'), click: () => createTab(tabAddress(tab), true, tab.incognito) }),
     menuItem(muted ? 'volume-2' : 'volume-x', {
       id: 'tab-mute', label: muted ? t('tabs.unmute') : t('tabs.mute'), enabled: !tab.sleeping,
@@ -1556,7 +1649,7 @@ function buildTabMenu(id) {
     }),
     sleepEntry,
     { type: 'separator' },
-    menuItem('x', { id: 'tab-close', label: t('tabs.close'), accelerator: 'CommandOrControl+W', click: () => close(id) }),
+    menuItem('x', { id: 'tab-close', label: t('tabs.close'), accelerator: shortcutAccelerator('close-tab'), click: () => close(id) }),
     menuItem('copy-x', { id: 'tab-close-others', label: t('tabs.closeOthers'), enabled: ids.length > 1, click: () => {
       select(id);
       for (const other of ids.filter(value => value !== id)) close(other);
@@ -1594,6 +1687,7 @@ function tabMenuState() {
     dark: nativeTheme.shouldUseDarkColors,
     language: i18n.getLanguage(),
     ui: uiAppearanceSnapshot(),
+    shortcuts: shortcutAccelerators(),
   };
 }
 
@@ -1654,7 +1748,7 @@ function buildBookmarkMenu(key, onRename, onDelete) {
   }));
   if (item?.url) entries.push(
     menuItem('panel-top', { id: 'bookmark-open-current', label: t('bookmark.menu.openCurrent'), click: () => navigate(tabs.get(active), item.url) }),
-    menuItem('link', { id: 'bookmark-copy', label: t('bookmark.menu.copyUrl'), click: () => clipboard.writeText(item.url) }),
+    menuItem('link', { id: 'bookmark-copy', label: t('bookmark.menu.copyUrl'), click: () => writeClipboardText(item.url) }),
   );
   if (item && entries.length) entries.push({ type: 'separator' });
   if (item) entries.push(
@@ -1672,14 +1766,14 @@ function buildBookmarkMenu(key, onRename, onDelete) {
       if (!url) return;
       const existing = bookmarks.find(entry => entry.url === url);
       if (existing) bookmarkCommand('edit', existing);
-      else saveBookmarks([{ url, title: page.getTitle() || url, favicon: tab.favicon, parentId: item?.id ?? item?.parentId }, ...bookmarks]);
+      else saveBookmarks([...bookmarks, { url, title: page.getTitle() || url, favicon: tab.favicon, parentId: item?.id ?? item?.parentId }]);
     } }),
     menuItem('folder-plus', { id: 'bookmark-folder-new', label: t('bookmark.menu.newFolder'), click: () => bookmarkCommand('folder', item) }),
     { type: 'separator' },
-    menuItem('library', { id: 'bookmark-manager', label: t('bookmark.menu.manager'), accelerator: 'CommandOrControl+Shift+O', click: () => togglePanel('bookmarks', true) }),
+    menuItem('library', { id: 'bookmark-manager', label: t('bookmark.menu.manager'), accelerator: shortcutAccelerator('bookmarks'), click: () => togglePanel('bookmarks', true) }),
     {
       id: 'bookmark-bar-toggle', label: t('bookmark.menu.alwaysShowBar'), type: 'checkbox', checked: bookmarkBarMode === 'always',
-      accelerator: 'CommandOrControl+Shift+B', registerAccelerator: false,
+      accelerator: shortcutAccelerator('bookmark-bar'), registerAccelerator: false,
       click: item => setBookmarkBarMode(item.checked ? 'always' : 'home'),
     },
   );
@@ -1875,6 +1969,74 @@ function setFontSettings(value) {
 
 function uiAppearanceSnapshot() {
   return { ...uiSettings };
+}
+
+function shortcutState() {
+  if (!shortcutSnapshot) {
+    shortcutSnapshot = { items: shortcutActionList(shortcutSettings), message: shortcutMessage };
+  }
+  return shortcutSnapshot;
+}
+
+function shortcutAccelerator(id) {
+  const item = shortcutState().items.find(entry => entry.id === id);
+  return item ? item.accelerator : '';
+}
+
+function shortcutAccelerators() {
+  return Object.fromEntries(shortcutState().items.map(entry => [entry.id, entry.accelerator]));
+}
+
+function publishShortcutMessage(message) {
+  shortcutMessage = message;
+  shortcutSnapshot = null;
+  publish();
+}
+
+function setShortcut(id, accelerator) {
+  const result = setShortcutSetting(shortcutSettings, id, accelerator);
+  if (!result.ok) {
+    const message = result.error === 'conflict'
+      ? t('shortcut.error.conflict', { action: t('settings.shortcuts.action.' + result.conflictId) })
+      : result.error === 'reserved' ? t('shortcut.error.reserved') : t('shortcut.error.invalid');
+    publishShortcutMessage(message);
+    return;
+  }
+  const file = path.join(app.getPath('userData'), 'shortcut-settings.json');
+  let message = '';
+  try {
+    saveShortcutSettings(file, result.settings);
+  } catch {
+    message = t('shortcut.error.saveFailed');
+  }
+  shortcutSettings = result.settings;
+  publishShortcutMessage(message);
+}
+
+function resetShortcut(id) {
+  const file = path.join(app.getPath('userData'), 'shortcut-settings.json');
+  const next = resetShortcutSetting(shortcutSettings, id);
+  let message = '';
+  try {
+    saveShortcutSettings(file, next);
+  } catch {
+    message = t('shortcut.error.saveFailed');
+  }
+  shortcutSettings = next;
+  publishShortcutMessage(message);
+}
+
+function resetAllShortcuts() {
+  const file = path.join(app.getPath('userData'), 'shortcut-settings.json');
+  const next = defaultShortcutSettings();
+  let message = '';
+  try {
+    saveShortcutSettings(file, next);
+  } catch {
+    message = t('shortcut.error.saveFailed');
+  }
+  shortcutSettings = next;
+  publishShortcutMessage(message);
 }
 
 function setUiSettings(value) {
@@ -2320,6 +2482,7 @@ function togglePanel(name, open = panel !== name) {
   touchTab(tab);
   if (open) {
     if (!internalPages.has(name)) return;
+    if (tab.panel === 'settings' && name !== 'settings') shortcutCapture = false;
     if (name === 'settings') {
       void refreshDefaultBrowser(true);
       void refreshPerformanceCache();
@@ -2341,6 +2504,7 @@ function togglePanel(name, open = panel !== name) {
   }
   if (!tab.panel) return;
   if (tab.panel === 'passwords') passwordMessage = '';
+  if (tab.panel === 'settings') shortcutCapture = false;
   tab.panel = null;
   tab.panelHistory = [];
   tab.panelForward = [];
@@ -2708,7 +2872,7 @@ const agentBrowser = {
         const title = (typeof input.title === 'string' && input.title.trim().slice(0, 256)) ||
           (page && page.getURL() === url && page.getTitle()) || url;
         const favicon = page && page.getURL() === url ? tabs.get(active)?.favicon : undefined;
-        saveBookmarks([{ url, title, ...(favicon && { favicon }) }, ...bookmarks]);
+        saveBookmarks([...bookmarks, { url, title, ...(favicon && { favicon }) }]);
         return { ok: true, url, title };
       }
       case 'remove_bookmark': {
@@ -3458,6 +3622,30 @@ function toggleReader() {
   }
 }
 
+function runAddressCommand(id) {
+  switch (id) {
+    case 'open-settings': togglePanel('settings', true); break;
+    case 'open-bookmarks': togglePanel('bookmarks', true); break;
+    case 'open-downloads': togglePanel('downloads', true); break;
+    case 'open-history': togglePanel('history', true); break;
+    case 'open-passwords': togglePanel('passwords', true); break;
+    case 'open-engines': togglePanel('engines', true); break;
+    case 'open-ai': togglePanel('ai', true); break;
+    case 'toggle-theme': setTheme(nativeTheme.shouldUseDarkColors ? 'light' : 'dark'); break;
+    case 'clear-cache': void clearPerformanceCache(); break;
+    case 'new-folder': bookmarkCommand('folder'); break;
+    case 'sleep-others': {
+      for (const entry of tabs.values()) {
+        if (entry.id !== active) sleepTab(entry);
+      }
+      publish();
+      break;
+    }
+    case 'new-tab': createTab(); break;
+    case 'toggle-fullscreen': window.setFullScreen(!window.isFullScreen()); break;
+  }
+}
+
 function runToolsAction(id, value) {
   if (id === 'theme-set') { setTheme(value); return; }
   if (pageControls.act(id)) return;
@@ -3589,75 +3777,79 @@ function stopFullscreenWatch() {
   fullscreenWatcher = undefined;
 }
 
+function runShortcutAction(matched, input, page) {
+  switch (matched.id) {
+    case 'delete-data': openDataDialog(null); return true;
+    case 'find': openFind(); return true;
+    case 'find-next': {
+      const tab = tabs.get(active);
+      if (!tab?.findOpen) openFind();
+      else findInTab(tab.findQuery, matched.shift ? true : !input.shift, true);
+      return true;
+    }
+    case 'new-private-tab': createTab(undefined, true, true); return true;
+    case 'restore-tab': restoreTab(); return true;
+    case 'focus-address': window.webContents.focus(); send('browser:focus'); return true;
+    case 'new-tab': createTab(); return true;
+    case 'close-tab': close(active); return true;
+    case 'reload': reloadTab(tabs.get(active), false); return true;
+    case 'reload-hard': reloadTab(tabs.get(active), true); return true;
+    case 'downloads': togglePanel('downloads'); return true;
+    case 'settings': togglePanel('settings', true); return true;
+    case 'agent': toggleAgent(); return true;
+    case 'reader': toggleReader(); return true;
+    case 'history': togglePanel('history'); return true;
+    case 'bookmark-current': toggleBookmark(tabs.get(active)); return true;
+    case 'bookmarks': togglePanel('bookmarks'); return true;
+    case 'passwords': togglePanel('passwords'); return true;
+    case 'ai': togglePanel('ai'); return true;
+    case 'translation': toggleTranslation(); return true;
+    case 'engines': togglePanel('engines'); return true;
+    case 'bookmark-bar': setBookmarkBarMode(bookmarkBarMode === 'always' ? 'home' : 'always'); return true;
+    case 'theme': setTheme(nativeTheme.shouldUseDarkColors ? 'light' : 'dark'); return true;
+    case 'tools-menu': openToolsMenu(); return true;
+    case 'print': return pageControls.act('print');
+    case 'zoom-in': return pageControls.act('zoom-in');
+    case 'zoom-out': return pageControls.act('zoom-out');
+    case 'zoom-reset': return pageControls.act('zoom-reset');
+    case 'fullscreen': return pageControls.act('fullscreen');
+    case 'devtools': return pageControls.act('devtools');
+    case 'back': {
+      if (!(panel || page?.navigationHistory.canGoBack())) return false;
+      const tab = tabs.get(active);
+      if (tab?.panel) panelBack(tab);
+      else page.navigationHistory.goBack();
+      return true;
+    }
+    case 'forward': {
+      if (!(panel ? Boolean(tabs.get(active)?.panelForward.length) : page?.navigationHistory.canGoForward())) return false;
+      const tab = tabs.get(active);
+      if (tab?.panel) panelForward(tab);
+      else page.navigationHistory.goForward();
+      return true;
+    }
+    default: return false;
+  }
+}
+
 function shortcuts(event, input) {
   if (input.type !== 'keyDown') return;
-  const key = input.key.toLowerCase();
   if (dataWindow || printDialog?.isOpen()) return;
-  if ((input.control || input.meta) && input.shift && !input.alt && (key === 'delete' || (isMac && key === 'backspace'))) {
-    event.preventDefault();
-    openDataDialog(null);
-    return;
-  }
+  if (shortcutCapture) return;
+  const key = String(input.key || '').toLowerCase();
   if (bookmarkRenaming && key === 'escape') return;
   if (addressSuggestions.handleEscape(event, input)) return;
-  if (pageControls.shortcut(event, input)) return;
   const control = input.control || input.meta;
   const page = tabs.get(active)?.view?.webContents;
-  const plainControl = control && !input.alt && !input.shift;
-  if (plainControl && key === 'f') {
-    openFind();
-  } else if (plainControl && key === ',') {
-    togglePanel('settings', true);
-  } else if (!control && !input.alt && !input.shift && key === 'f8') {
-    toggleAgent();
-  } else if ((!control && !input.alt && key === 'f3') || (control && !input.alt && key === 'g')) {
-    const tab = tabs.get(active);
-    if (!tab?.findOpen) openFind();
-    else findInTab(tab.findQuery, !input.shift, true);
-  } else if (control && !input.alt && input.shift && key === 'n') {
-    createTab(undefined, true, true);
-  } else if (control && !input.alt && input.shift && key === 't') {
-    restoreTab();
-  } else if (control && !input.alt && (key === 'tab' || (!input.shift && ['pageup', 'pagedown'].includes(key)))) {
-    const ids = [...tabs.keys()];
-    const direction = input.shift || key === 'pageup' ? -1 : 1;
-    select(ids[(ids.indexOf(active) + direction + ids.length) % ids.length]);
-  } else if (plainControl && /^[1-9]$/.test(key)) {
-    const ids = [...tabs.keys()];
-    select(key === '9' ? ids.at(-1) : ids[Number(key) - 1]);
-  } else if (!control && !input.alt && !input.shift && key === 'f9') {
-    toggleReader();
-  } else if ((plainControl && key === 'l') || (!isMac && input.alt && !control && !input.shift && key === 'd') || (!control && !input.alt && !input.shift && key === 'f6')) {
-    window.webContents.focus();
-    send('browser:focus');
-  } else if (plainControl && key === 't') {
-    createTab();
-  } else if ((plainControl && key === 'w') || (plainControl && key === 'f4')) {
-    close(active);
-  } else if (plainControl && key === 'j') {
-    togglePanel('downloads');
-  } else if (plainControl && (isMac ? key === 'y' : key === 'h')) {
-    togglePanel('history');
-  } else if (plainControl && key === 'd') {
-    toggleBookmark(tabs.get(active));
-  } else if (control && !input.alt && input.shift && key === 'o') {
-    togglePanel('bookmarks');
-  } else if (control && !input.alt && input.shift && key === 'p') {
-    togglePanel('passwords');
-  } else if (control && !input.alt && input.shift && key === 'a') {
-    togglePanel('ai');
-  } else if (control && !input.alt && input.shift && key === 'y') {
-    toggleTranslation();
-  } else if (control && !input.alt && input.shift && key === 'e') {
-    togglePanel('engines');
-  } else if (control && !input.alt && input.shift && key === 'b') {
-    setBookmarkBarMode(bookmarkBarMode === 'always' ? 'home' : 'always');
-  } else if (isMac ? (!control && !input.alt && !input.shift && key === 'f10') : (input.alt && !control && !input.shift && key === 'f')) {
-    openToolsMenu();
-  } else if ((control && !input.alt && key === 'r') || (!input.alt && key === 'f5')) {
-    reloadTab(tabs.get(active), Boolean(input.shift || (control && key === 'f5')));
-  } else if (!control && !input.alt && !input.shift && key === 'escape') {
-    if (panel) togglePanel(panel, false);
+  const matched = shortcutActionForInput(shortcutSettings, input, isMac);
+  if (matched && runShortcutAction(matched, input, page)) {
+    event.preventDefault();
+    return;
+  }
+  if (!control && !input.alt && !input.shift && key === 'escape') {
+    if (pageControls.state().fullScreen) {
+      pageControls.act('exit-fullscreen');
+    } else if (panel) togglePanel(panel, false);
     else if (tabs.get(active)?.findOpen) closeFind();
     else if (tabs.get(active)?.readerActive) {
       touchTab(tabs.get(active));
@@ -3666,18 +3858,86 @@ function shortcuts(event, input) {
       publish();
     } else if (page?.isLoading()) page.stop();
     else return;
-  } else if (((!isMac && input.alt && !control && !input.shift && key === 'arrowleft') ||
-      (isMac && input.meta && !input.alt && !input.shift && key === '[')) && (panel || page?.navigationHistory.canGoBack())) {
-    const tab = tabs.get(active);
-    if (tab?.panel) panelBack(tab);
-    else page.navigationHistory.goBack();
-  } else if (((!isMac && input.alt && !control && !input.shift && key === 'arrowright') ||
-      (isMac && input.meta && !input.alt && !input.shift && key === ']')) && (panel ? Boolean(tabs.get(active)?.panelForward.length) : page?.navigationHistory.canGoForward())) {
-    const tab = tabs.get(active);
-    if (tab?.panel) panelForward(tab);
-    else page.navigationHistory.goForward();
+  } else if (control && !input.alt && (key === 'tab' || (!input.shift && ['pageup', 'pagedown'].includes(key)))) {
+    const ids = [...tabs.keys()];
+    const direction = input.shift || key === 'pageup' ? -1 : 1;
+    select(ids[(ids.indexOf(active) + direction + ids.length) % ids.length]);
+  } else if (control && !input.alt && !input.shift && /^[1-9]$/.test(key)) {
+    const ids = [...tabs.keys()];
+    select(key === '9' ? ids.at(-1) : ids[Number(key) - 1]);
   } else return;
   event.preventDefault();
+}
+
+async function openAddressContextMenu(value) {
+  const { x, y } = value ?? {};
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  const tab = tabs.get(active);
+  const pageUrl = httpUrl(value?.pageUrl) || httpUrl(tabAddress(tab)) || '';
+  const inputValue = typeof value?.value === 'string' ? value.value.trim().slice(0, 8192) : '';
+  const selection = typeof value?.selection === 'string' ? value.selection.trim().slice(0, 4096) : '';
+  const fallbackTitle = tab ? computeTabState(tab).title : '';
+  const title = ((typeof value?.title === 'string' && value.title.trim()) || fallbackTitle || '').trim().slice(0, 512);
+  const engine = value?.engine && typeof value.engine === 'object' ? value.engine : undefined;
+  const pasted = (await readClipboardText()).trim().slice(0, 8192);
+  const link = pageUrl || httpUrl(inputValue) || '';
+  const displayTitle = title || link;
+  const items = [];
+  if (inputValue || selection) {
+    items.push(
+      menuItem('scissors', { label: t('menu.cut'), accelerator: 'CommandOrControl+X', role: 'cut', enabled: Boolean(selection) }),
+      menuItem('copy', { label: t('menu.copy'), accelerator: 'CommandOrControl+C', role: 'copy', enabled: Boolean(selection) }),
+      menuItem('clipboard', { label: t('menu.paste'), accelerator: 'CommandOrControl+V', role: 'paste', enabled: Boolean(pasted) }),
+      menuItem('text-cursor-input', { label: t('menu.selectAll'), accelerator: 'CommandOrControl+A', role: 'selectAll', enabled: Boolean(inputValue) }),
+      { type: 'separator' },
+    );
+  }
+  if (link) {
+    items.push(
+      menuItem('link', { label: t('address.contextCopyUrl'), click: () => writeClipboardText(link) }),
+      menuItem('copy', { label: t('address.contextCopyTitleUrl'), click: () => writeClipboardText(displayTitle + '\n' + link) }),
+      menuItem('text-cursor-input', { label: t('address.contextCopyMarkdown'), click: () => writeClipboardText('[' + displayTitle.replace(/([\[\]])/g, '\\$1') + '](' + link + ')') }),
+      { type: 'separator' },
+    );
+  }
+  if (pasted) {
+    items.push(
+      menuItem('clipboard', { label: t('address.contextPasteGo'), click: () => {
+        const target = address(pasted, engine);
+        if (target) navigate(tabs.get(active), target);
+      } }),
+      menuItem('search', { label: t('address.contextPasteSearch'), click: () => {
+        const target = searchUrl(pasted, engine);
+        if (target) navigate(tabs.get(active), target);
+      } }),
+    );
+  }
+  if (selection) {
+    items.push(menuItem('search', { label: t('address.contextSearchSelection'), click: () => {
+      const target = searchUrl(selection, engine);
+      if (target) navigate(tabs.get(active), target);
+    } }));
+  }
+  if (!items.length) return;
+  const [width, height] = window.getContentSize();
+  Menu.buildFromTemplate(items).popup({
+    window,
+    x: Math.round(Math.max(0, Math.min(x, width))),
+    y: Math.round(Math.max(0, Math.min(y, height))),
+  });
+}
+
+function openZoomMenu(value) {
+  const { x, y } = value ?? {};
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  const controls = pageControls.state();
+  if (!controls.canZoomIn && !controls.canZoomOut && !controls.canResetZoom) return;
+  const [width, height] = window.getContentSize();
+  Menu.buildFromTemplate([
+    { label: t('toolsmenu.zoomOut'), accelerator: shortcutAccelerator('zoom-out'), registerAccelerator: false, enabled: controls.canZoomOut, click: () => pageControls.act('zoom-out') },
+    { label: t('toolsmenu.resetZoom'), accelerator: shortcutAccelerator('zoom-reset'), registerAccelerator: false, enabled: controls.canResetZoom, click: () => pageControls.act('zoom-reset') },
+    { label: t('toolsmenu.zoomIn'), accelerator: shortcutAccelerator('zoom-in'), registerAccelerator: false, enabled: controls.canZoomIn, click: () => pageControls.act('zoom-in') },
+  ]).popup({ window, x: Math.round(Math.max(0, Math.min(x, width))), y: Math.round(Math.max(0, Math.min(y, height))) });
 }
 
 function buildPageMenu(page, params) {
@@ -3691,7 +3951,7 @@ function buildPageMenu(page, params) {
   const playable = mediaType === 'video' || mediaType === 'audio';
   const sourceItems = mediaLabel && source ? [
     menuItem('external-link', { label: t('menu.openMediaNewTab', { type: mediaLabel }), click: () => createTab(source, false, incognito) }),
-    menuItem('link', { label: t('menu.copyMediaAddress', { type: mediaLabel }), click: () => clipboard.writeText(source) }),
+    menuItem('link', { label: t('menu.copyMediaAddress', { type: mediaLabel }), click: () => writeClipboardText(source) }),
     ...(!playable || mediaFlags.canSave ? [
       menuItem('download', { label: t('menu.saveMediaAs', { type: mediaLabel }), click: () => page.downloadURL(source) }),
     ] : []),
@@ -3713,7 +3973,7 @@ function buildPageMenu(page, params) {
   const groups = [
     link && [
       menuItem('external-link', { label: t('menu.openLinkNewTab'), click: () => createTab(link, false, incognito) }),
-      menuItem('link', { label: t('menu.copyLinkAddress'), click: () => clipboard.writeText(link) }),
+      menuItem('link', { label: t('menu.copyLinkAddress'), click: () => writeClipboardText(link) }),
       menuItem('download', { label: t('menu.saveLinkAs'), click: () => page.downloadURL(link) }),
     ],
     mediaType === 'image' && [
@@ -3751,9 +4011,9 @@ function buildPageMenu(page, params) {
       menuItem('search', { label: t('menu.searchSelection'), click: () => createTab('https://www.google.com/search?q=' + encodeURIComponent(selected), false, incognito) }),
     ],
     !isEditable && !selected && !link && !mediaLabel && [
-      menuItem('arrow-left', { label: t('menu.back'), accelerator: isMac ? 'Command+[' : 'Alt+Left', enabled: history.canGoBack(), click: () => history.goBack() }),
-      menuItem('arrow-right', { label: t('menu.forward'), accelerator: isMac ? 'Command+]' : 'Alt+Right', enabled: history.canGoForward(), click: () => history.goForward() }),
-      menuItem('rotate-cw', { label: t('menu.reload'), accelerator: 'CommandOrControl+R', click: () => page.reload() }),
+      menuItem('arrow-left', { label: t('menu.back'), accelerator: shortcutAccelerator('back'), enabled: history.canGoBack(), click: () => history.goBack() }),
+      menuItem('arrow-right', { label: t('menu.forward'), accelerator: shortcutAccelerator('forward'), enabled: history.canGoForward(), click: () => history.goForward() }),
+      menuItem('rotate-cw', { label: t('menu.reload'), accelerator: shortcutAccelerator('reload'), click: () => page.reload() }),
     ],
   ].filter(Boolean);
 
@@ -4080,6 +4340,8 @@ function handle(event, action, value) {
       if (origin) openDataDialog(origin);
       break;
     }
+    case 'address-context-menu': openAddressContextMenu(value); break;
+    case 'zoom-menu': openZoomMenu(value); break;
     case 'ready':
       publishFull();
       showMainWindow();
@@ -4088,6 +4350,19 @@ function handle(event, action, value) {
     case 'language-set': setLanguage(value); break;
     case 'font-set': setFontSettings(value); break;
     case 'ui-set': setUiSettings(value); break;
+    case 'shortcut-capture': shortcutCapture = value === true; break;
+    case 'shortcut-set':
+      shortcutCapture = false;
+      if (value && typeof value === 'object') setShortcut(value.id, value.accelerator);
+      break;
+    case 'shortcut-reset':
+      shortcutCapture = false;
+      if (typeof value === 'string') resetShortcut(value);
+      break;
+    case 'shortcut-reset-all':
+      shortcutCapture = false;
+      resetAllShortcuts();
+      break;
     case 'performance-set': setPerformanceSettings(value); break;
     case 'performance-refresh': if (panel === 'settings') void refreshPerformanceCache(); break;
     case 'performance-clear-cache': if (panel === 'settings') void clearPerformanceCache(); break;
@@ -4149,6 +4424,14 @@ function handle(event, action, value) {
       if (aiCommand.matched) {
         handleAddressAiCommand(aiCommand.query);
         break;
+      }
+      const trimmedInput = input.trim();
+      if (trimmedInput.startsWith('>')) {
+        const command = matchAddressCommands(trimmedInput.slice(1), t)[0];
+        if (command) {
+          runAddressCommand(command.id);
+          break;
+        }
       }
       const engine = value?.engine;
       const loaded = navigate(tab, address(input, engine));
@@ -4235,11 +4518,11 @@ function handle(event, action, value) {
       saveBookmarks(next, t('bookmark.status.invalidCleared', { count: keys.length }));
       break;
     }
-    case 'bookmark-toggle': toggleBookmark(tab); break;
+    case 'bookmark-toggle': toggleBookmark(tab, value); break;
     case 'reader-toggle': toggleReader(); break;
     case 'copy-address': {
       const address = tab ? tabAddress(tab) || tab.view?.webContents.getURL() || '' : '';
-      if (address) clipboard.writeText(address);
+      if (address) writeClipboardText(address);
       break;
     }
     case 'bookmark-folder-menu':
@@ -4289,7 +4572,7 @@ function handle(event, action, value) {
     }
     case 'download-copy-link': {
       const row = downloads.get(value)?.row;
-      if (row?.url) clipboard.writeText(row.url);
+      if (row?.url) writeClipboardText(row.url);
       break;
     }
     case 'download-open': {
@@ -4331,6 +4614,7 @@ function schedulePrewarm() {
     [550, () => toolsMenu?.prewarm()],
     [700, () => tabMenu?.prewarm()],
     [850, () => bookmarkMenu?.prewarm()],
+    [950, () => bookmarkQuick?.prewarm()],
     [800, () => siteControls?.prewarm()],
     [1050, () => fullscreenExit?.prewarm()],
     [1300, () => adblockPopup?.prewarm()],
@@ -4389,6 +4673,10 @@ app.whenReady().then(async () => {
   const savedUi = loadUiSettings(path.join(app.getPath('userData'), 'ui-settings.json'));
   uiSettings = savedUi.settings;
   uiMessage = savedUi.message;
+  const savedShortcuts = loadShortcutSettings(path.join(app.getPath('userData'), 'shortcut-settings.json'));
+  shortcutSettings = savedShortcuts.settings;
+  shortcutMessage = savedShortcuts.message;
+  shortcutSnapshot = null;
   const savedDownloads = loadDownloadSettings(path.join(app.getPath('userData'), 'download-settings.json'));
   downloadSettings = savedDownloads.settings;
   downloadSettingsMessage = savedDownloads.message;
@@ -4491,9 +4779,17 @@ app.whenReady().then(async () => {
     owner: window,
     getHistory: () => browsingHistory,
     getBookmarks: () => bookmarks,
+    getTabs: () => [...tabs.values()].map(tab => {
+      const state = computeTabState(tab);
+      return { id: state.id, title: state.title, url: state.url };
+    }),
     internalPages,
     resolveAddress: address,
+    searchAddress: searchUrl,
     navigate: url => navigate(tabs.get(active), url),
+    selectTab: id => { if (tabs.has(id)) select(id); },
+    onCommand: id => runAddressCommand(id),
+    getLanguage: () => i18n.getLanguage(),
     getUi: uiAppearanceSnapshot,
     rendererUrl: popupRendererUrl('address-suggestions.html'),
   });
@@ -4522,6 +4818,7 @@ app.whenReady().then(async () => {
       themeMode: nativeTheme.themeSource,
       language: i18n.getLanguage(),
       ui: uiAppearanceSnapshot(),
+      shortcuts: shortcutAccelerators(),
     }),
     onAction: runToolsAction,
     onOpenChange: open => {
@@ -4541,6 +4838,13 @@ app.whenReady().then(async () => {
     getState: bookmarkMenuState,
     onAction: runBookmarkMenuAction,
   });
+  bookmarkQuick = createBookmarkQuick({
+    owner: window,
+    rendererUrl: popupRendererUrl('bookmark-quick.html'),
+    getState: bookmarkQuickState,
+    onSave: saveBookmarkQuick,
+    onRemove: removeBookmarkQuick,
+  });
   aboutUpdater = createUpdater({ onChange: () => publish(), aria2Command });
   aboutUpdater.start();
   // P3 / PF7：Agent 实例改为按需创建（见 ensureAgent）；启动路径不再 require('./agent') 或创建实例。
@@ -4552,18 +4856,26 @@ app.whenReady().then(async () => {
       const dark = nativeTheme.shouldUseDarkColors;
       const language = i18n.getLanguage();
       const ui = uiAppearanceSnapshot();
-      if (!origin) return { origin: '', host: '', secure: true, dark, language, ui };
+      const controls = pageControls.state();
+      const zoom = {
+        zoomFactor: controls.zoomFactor, canZoomIn: controls.canZoomIn,
+        canZoomOut: controls.canZoomOut, canResetZoom: controls.canResetZoom,
+      };
+      if (!origin) return { origin: '', host: '', secure: true, ...zoom, dark, language, ui };
       try {
         const parsed = new URL(origin);
-        return { origin, host: parsed.host, secure: parsed.protocol === 'https:', dark, language, ui };
+        return { origin, host: parsed.host, secure: parsed.protocol === 'https:', ...zoom, dark, language, ui };
       } catch {
-        return { origin, host: origin, secure: false, dark, language, ui };
+        return { origin, host: origin, secure: false, ...zoom, dark, language, ui };
       }
     },
     onAction: action => {
-      if (action !== 'site-data') return;
-      const origin = currentSite();
-      if (origin) openDataDialog(origin);
+      if (action === 'site-data') {
+        const origin = currentSite();
+        if (origin) openDataDialog(origin);
+        return;
+      }
+      if (['zoom-in', 'zoom-out', 'zoom-reset'].includes(action)) pageControls.act(action);
     },
   });
   adblockPopup = createAdblockPopup({

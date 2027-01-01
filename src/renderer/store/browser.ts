@@ -9,6 +9,7 @@ import {
 } from '../api/bridge';
 import { setLanguage } from '../i18n';
 import { applyUiAppearance } from '../ui-appearance';
+import { formatShortcutParts } from '../utils/platform';
 
 export const state = reactive<BrowserState>({
   language: 'zh-CN',
@@ -20,6 +21,7 @@ export const state = reactive<BrowserState>({
   theme: { mode: 'system', dark: false, message: '' },
   font: { size: 16, standard: '', serif: '', sansSerif: '', monospace: '', math: '', message: '' },
   ui: { font: '', size: 'standard', tabBarPosition: 'top', message: '' },
+  shortcuts: { items: [], message: '' },
   performance: {
     hardwareAcceleration: true, hardwareAccelerationActive: true, backgroundThrottling: true,
     tabSleep: true, tabSleepMinutes: 15, sleepingTabs: 0, sleepingSavedMB: 0, memoryMB: 0, cpuPercent: 0, processCount: 0,
@@ -62,7 +64,7 @@ export const state = reactive<BrowserState>({
 
 export const downloads = reactive<{ rows: DownloadRow[] }>({ rows: [] });
 
-export type SettingsSection = 'appearance' | 'font' | 'security' | 'performance' | 'ai' | 'translation' | 'engines' | 'adblock' | 'downloads' | 'defaultBrowser' | 'about';
+export type SettingsSection = 'appearance' | 'shortcuts' | 'font' | 'security' | 'performance' | 'ai' | 'translation' | 'engines' | 'adblock' | 'downloads' | 'about';
 export const settingsView = reactive<{ section: SettingsSection }>({ section: 'appearance' });
 
 export function openSettings(section: SettingsSection = 'appearance'): void {
@@ -157,6 +159,11 @@ export async function initStore(): Promise<void> {
 
 export function act(action: string, value?: unknown): void {
   bridge.act(action, value);
+}
+
+export function shortcutText(id: string, fallback = ''): string {
+  const item = state.shortcuts.items.find(entry => entry.id === id);
+  return item ? formatShortcutParts(item.accelerator).join('+') : fallback;
 }
 
 export function activeTab(): TabState | undefined {

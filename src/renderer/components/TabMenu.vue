@@ -2,7 +2,7 @@
 import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import type { TabBarPosition, TabMenuState } from '../api/bridge';
 import iconsAtlas from '../../../assets/menu/icons.png';
-import { shortcutLabel } from '../utils/platform';
+import { formatShortcut } from '../utils/platform';
 import { t } from '../i18n';
 import { applyWindowAppearance } from '../bootstrap';
 
@@ -94,24 +94,24 @@ onBeforeUnmount(() => {
       <button class="menu-item" type="button" role="menuitem" @click="run('new')">
         <span class="menu-icon" aria-hidden="true" :style="iconStyle('panel-top')"></span>
         <span class="menu-label">{{ t('tabs.newTab') }}</span>
-        <span class="menu-shortcut">{{ shortcutLabel('Ctrl+T') }}</span>
+        <span class="menu-shortcut">{{ formatShortcut(state.shortcuts?.['new-tab'], 'Ctrl+T') }}</span>
       </button>
       <button class="menu-item" type="button" role="menuitem" @click="run('private')">
         <span class="menu-icon" aria-hidden="true" :style="iconStyle('ghost')"></span>
         <span class="menu-label">{{ t('tabs.incognito') }}</span>
-        <span class="menu-shortcut">{{ shortcutLabel('Ctrl+Shift+N') }}</span>
+        <span class="menu-shortcut">{{ formatShortcut(state.shortcuts?.['new-private-tab'], 'Ctrl+Shift+N') }}</span>
       </button>
       <button class="menu-item" type="button" role="menuitem" :disabled="!state.canRestore" @click="run('restore')">
         <span class="menu-icon" aria-hidden="true" :style="iconStyle('undo-2')"></span>
         <span class="menu-label">{{ t('tabs.restore') }}</span>
-        <span class="menu-shortcut">{{ shortcutLabel('Ctrl+Shift+T') }}</span>
+        <span class="menu-shortcut">{{ formatShortcut(state.shortcuts?.['restore-tab'], 'Ctrl+Shift+T') }}</span>
       </button>
       <template v-if="state.hasTab">
         <div class="menu-separator" role="separator"></div>
         <button class="menu-item" type="button" role="menuitem" :disabled="!state.canReload" @click="run('reload')">
           <span class="menu-icon" aria-hidden="true" :style="iconStyle('rotate-cw')"></span>
           <span class="menu-label">{{ t('tabs.reload') }}</span>
-          <span class="menu-shortcut">{{ shortcutLabel('Ctrl+R') }}</span>
+          <span class="menu-shortcut">{{ formatShortcut(state.shortcuts?.['reload'], 'Ctrl+R') }}</span>
         </button>
         <button class="menu-item" type="button" role="menuitem" @click="run('duplicate')">
           <span class="menu-icon" aria-hidden="true" :style="iconStyle('copy')"></span>
@@ -129,7 +129,7 @@ onBeforeUnmount(() => {
         <button class="menu-item" type="button" role="menuitem" @click="run('close')">
           <span class="menu-icon" aria-hidden="true" :style="iconStyle('x')"></span>
           <span class="menu-label">{{ t('tabs.close') }}</span>
-          <span class="menu-shortcut">{{ shortcutLabel('Ctrl+W') }}</span>
+          <span class="menu-shortcut">{{ formatShortcut(state.shortcuts?.['close-tab'], 'Ctrl+W') }}</span>
         </button>
         <button class="menu-item" type="button" role="menuitem" :disabled="!state.canCloseOthers" @click="run('close-others')">
           <span class="menu-icon" aria-hidden="true" :style="iconStyle('copy-x')"></span>

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { act, state } from '../../store/browser';
-import { shortcutLabel } from '../../utils/platform';
+import { act, shortcutText, state } from '../../store/browser';
 import { t } from '../../i18n';
 import AISettingsTabs from './AISettingsTabs.vue';
 import PageWidthToggle from '../PageWidthToggle.vue';
@@ -16,7 +15,7 @@ const panelOpen = computed(() => state.panel === 'ai');
         <h1>AI</h1>
         <div class="page-heading-actions">
           <PageWidthToggle />
-          <button id="dismiss-ai" class="icon" :title="t('aiPanel.closeWithShortcut', { shortcut: shortcutLabel('Ctrl+Shift+A') })" :aria-label="t('aiPanel.close')" aria-keyshortcuts="Control+Shift+A Meta+Shift+A" @click="act('ai')">
+          <button id="dismiss-ai" class="icon" :title="t('aiPanel.closeWithShortcut', { shortcut: shortcutText('ai', 'Ctrl+Shift+A') })" :aria-label="t('aiPanel.close')" @click="act('ai')">
             <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
           </button>
         </div>

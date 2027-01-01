@@ -29,6 +29,19 @@ export interface UiAppearanceState extends UiAppearance {
   message: string;
 }
 
+export interface ShortcutItem {
+  id: string;
+  group: string;
+  accelerator: string;
+  defaultAccelerator: string;
+  customized: boolean;
+}
+
+export interface ShortcutState {
+  items: ShortcutItem[];
+  message: string;
+}
+
 export interface PerformanceState {
   hardwareAcceleration: boolean;
   hardwareAccelerationActive: boolean;
@@ -474,6 +487,7 @@ export interface BrowserState {
   theme: ThemeState;
   font: FontState;
   ui: UiAppearanceState;
+  shortcuts: ShortcutState;
   performance: PerformanceState;
   security: SecurityState;
   defaultBrowser: DefaultBrowserState;
@@ -589,9 +603,12 @@ export interface ActionError {
 }
 
 export interface AddressSuggestion {
-  type: 'input' | 'history' | 'bookmark' | 'page';
+  type: 'input' | 'history' | 'bookmark' | 'page' | 'search' | 'tab' | 'command';
   title: string;
   url: string;
+  subtitle?: string;
+  tabId?: number;
+  commandId?: string;
 }
 
 export interface EnginePayload {
@@ -605,6 +622,7 @@ export interface AddressSuggestionState {
   query: string;
   rows: AddressSuggestion[];
   selected: number;
+  mode?: '' | 'tabs' | 'commands';
   dark: boolean;
   language?: string;
   ui?: UiAppearance;
@@ -686,6 +704,7 @@ export interface ToolsMenuState {
   themeMode: ThemeMode;
   language?: string;
   ui?: UiAppearance;
+  shortcuts?: Record<string, string>;
 }
 
 export interface TabMenuState {
@@ -702,6 +721,7 @@ export interface TabMenuState {
   dark: boolean;
   language?: string;
   ui?: UiAppearance;
+  shortcuts?: Record<string, string>;
 }
 
 export interface BookmarkMenuState {
@@ -709,6 +729,19 @@ export interface BookmarkMenuState {
   hasItem: boolean;
   hasUrl: boolean;
   canAddCurrent: boolean;
+  dark: boolean;
+  language?: string;
+  ui?: UiAppearance;
+  shortcuts?: Record<string, string>;
+}
+
+export interface BookmarkQuickState {
+  session: number;
+  key: string;
+  title: string;
+  url: string;
+  parentId: string;
+  folders: { id: string; title: string; path: string }[];
   dark: boolean;
   language?: string;
   ui?: UiAppearance;
@@ -746,6 +779,10 @@ export interface SiteControlsState {
   origin: string;
   host: string;
   secure: boolean;
+  zoomFactor: number;
+  canZoomIn: boolean;
+  canZoomOut: boolean;
+  canResetZoom: boolean;
   dark: boolean;
   language?: string;
   ui?: UiAppearance;
@@ -835,6 +872,10 @@ declare global {
     };
     bookmarkMenu: {
       onState(callback: (state: BookmarkMenuState) => void): void;
+      act(action: string, value?: unknown): void;
+    };
+    bookmarkQuick: {
+      onState(callback: (state: BookmarkQuickState) => void): void;
       act(action: string, value?: unknown): void;
     };
     siteControls: {

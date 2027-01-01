@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'v
 import type { ThemeMode, ToolsMenuState } from '../api/bridge';
 import iconsAtlas from '../../../assets/menu/icons.png';
 import bookmarkIconsAtlas from '../../../assets/menu/bookmarks.png';
-import { isMac, shortcutLabel } from '../utils/platform';
+import { formatShortcut, isMac } from '../utils/platform';
 import { t } from '../i18n';
 import { applyWindowAppearance } from '../bootstrap';
 
@@ -18,15 +18,15 @@ const iconNames = 'key-round bookmark download history panel-top pin house exter
 const bookmarkIconNames = 'bookmark-plus folder-plus library pencil folder-input trash-2 toggle-left toggle-right file-pen-line'.split(' ');
 
 const entries = computed<MenuEntry[]>(() => [
-  { id: 'passwords', label: t('toolsmenu.passwords'), icon: 'key-round', shortcut: 'Ctrl+Shift+P' },
-  { id: 'bookmarks', label: t('toolsmenu.bookmarks'), icon: 'bookmark', shortcut: 'Ctrl+Shift+O' },
-  { id: 'downloads', label: t('toolsmenu.downloads'), icon: 'download', shortcut: 'Ctrl+J' },
-  { id: 'history', label: t('toolsmenu.history'), icon: 'history', shortcut: isMac ? 'Ctrl+Y' : 'Ctrl+H' },
-  { id: 'clear-browsing-data', label: t('toolsmenu.clearData'), icon: 'trash-2', shortcut: 'Ctrl+Shift+Delete' },
-  { id: 'ai', label: t('toolsmenu.ai'), icon: 'sparkles', shortcut: 'Ctrl+Shift+A' },
-  { id: 'translation', label: t('toolsmenu.translation'), icon: 'languages', shortcut: 'Ctrl+Shift+Y' },
-  { id: 'engines', label: t('toolsmenu.engines'), icon: 'send', shortcut: 'Ctrl+Shift+E' },
-  { id: 'settings', label: t('toolsmenu.settings'), icon: 'settings-2', shortcut: 'Ctrl+,' },
+  { id: 'passwords', label: t('toolsmenu.passwords'), icon: 'key-round', shortcut: formatShortcut(state.shortcuts?.['passwords'], 'Ctrl+Shift+P') },
+  { id: 'bookmarks', label: t('toolsmenu.bookmarks'), icon: 'bookmark', shortcut: formatShortcut(state.shortcuts?.['bookmarks'], 'Ctrl+Shift+O') },
+  { id: 'downloads', label: t('toolsmenu.downloads'), icon: 'download', shortcut: formatShortcut(state.shortcuts?.['downloads'], 'Ctrl+J') },
+  { id: 'history', label: t('toolsmenu.history'), icon: 'history', shortcut: formatShortcut(state.shortcuts?.['history'], isMac ? 'Ctrl+Y' : 'Ctrl+H') },
+  { id: 'clear-browsing-data', label: t('toolsmenu.clearData'), icon: 'trash-2', shortcut: formatShortcut(state.shortcuts?.['delete-data'], 'Ctrl+Shift+Delete') },
+  { id: 'ai', label: t('toolsmenu.ai'), icon: 'sparkles', shortcut: formatShortcut(state.shortcuts?.['ai'], 'Ctrl+Shift+A') },
+  { id: 'translation', label: t('toolsmenu.translation'), icon: 'languages', shortcut: formatShortcut(state.shortcuts?.['translation'], 'Ctrl+Shift+Y') },
+  { id: 'engines', label: t('toolsmenu.engines'), icon: 'send', shortcut: formatShortcut(state.shortcuts?.['engines'], 'Ctrl+Shift+E') },
+  { id: 'settings', label: t('toolsmenu.settings'), icon: 'settings-2', shortcut: formatShortcut(state.shortcuts?.['settings'], 'Ctrl+,') },
 ]);
 
 const state = reactive<ToolsMenuState>({
@@ -52,8 +52,8 @@ const menuRef = ref<HTMLElement>();
 
 const percent = computed(() => Math.round(state.zoomFactor * 100) + '%');
 const fullscreenLabel = computed(() => state.fullScreen ? t('toolsmenu.exitFullscreen') : t('toolsmenu.fullscreen'));
-const fullscreenTitle = computed(() => fullscreenLabel.value + ' (' + (isMac ? '⌃⌘F' : 'F11') + ')');
-const devToolsShortcut = isMac ? '⌥⌘I' : 'F12';
+const fullscreenTitle = computed(() => fullscreenLabel.value + ' (' + formatShortcut(state.shortcuts?.['fullscreen'], isMac ? '⌃⌘F' : 'F11') + ')');
+const devToolsShortcut = computed(() => formatShortcut(state.shortcuts?.['devtools'], isMac ? '⌥⌘I' : 'F12'));
 
 function act(action: string, value?: unknown): void {
   window.toolsMenu.act(action, value);
@@ -130,7 +130,7 @@ onBeforeUnmount(() => {
       >
         <span class="menu-icon" aria-hidden="true" :style="iconStyle(entry.icon)"></span>
         <span class="menu-label">{{ entry.label }}</span>
-        <span class="menu-shortcut">{{ shortcutLabel(entry.shortcut) }}</span>
+        <span class="menu-shortcut">{{ entry.shortcut }}</span>
       </button>
       <div class="menu-separator" role="separator"></div>
 
@@ -176,7 +176,7 @@ onBeforeUnmount(() => {
         <button
           class="zoom-button"
           type="button"
-          :title="t('toolsmenu.zoomOutTitle', { shortcut: shortcutLabel('Ctrl+-') })"
+          :title="t('toolsmenu.zoomOutTitle', { shortcut: formatShortcut(state.shortcuts?.['zoom-out'], 'Ctrl+-') })"
           :aria-label="t('toolsmenu.zoomOut')"
           :disabled="!state.canZoomOut"
           @click="act('zoom-out')"
@@ -186,7 +186,7 @@ onBeforeUnmount(() => {
         <button
           class="zoom-value"
           type="button"
-          :title="t('toolsmenu.resetZoomTitle', { shortcut: shortcutLabel('Ctrl+0') })"
+          :title="t('toolsmenu.resetZoomTitle', { shortcut: formatShortcut(state.shortcuts?.['zoom-reset'], 'Ctrl+0') })"
           :aria-label="t('toolsmenu.resetZoom')"
           :disabled="!state.canResetZoom"
           @click="act('zoom-reset')"
@@ -194,7 +194,7 @@ onBeforeUnmount(() => {
         <button
           class="zoom-button"
           type="button"
-          :title="t('toolsmenu.zoomInTitle', { shortcut: shortcutLabel('Ctrl++') })"
+          :title="t('toolsmenu.zoomInTitle', { shortcut: formatShortcut(state.shortcuts?.['zoom-in'], 'Ctrl++') })"
           :aria-label="t('toolsmenu.zoomIn')"
           :disabled="!state.canZoomIn"
           @click="act('zoom-in')"
@@ -239,12 +239,12 @@ onBeforeUnmount(() => {
           </svg>
         </span>
         <span class="menu-label">{{ t('toolsmenu.print') }}</span>
-        <span class="menu-shortcut">{{ shortcutLabel('Ctrl+P') }}</span>
+        <span class="menu-shortcut">{{ formatShortcut(state.shortcuts?.['print'], 'Ctrl+P') }}</span>
       </button>
       <button class="menu-item" type="button" role="menuitem" :disabled="!state.canFind" @click="run('find')">
         <span class="menu-icon" aria-hidden="true" :style="iconStyle('search')"></span>
         <span class="menu-label">{{ t('toolsmenu.find') }}</span>
-        <span class="menu-shortcut">{{ shortcutLabel('Ctrl+F') }}</span>
+        <span class="menu-shortcut">{{ formatShortcut(state.shortcuts?.['find'], 'Ctrl+F') }}</span>
       </button>
       <div class="menu-separator" role="separator"></div>
       <button class="menu-item" type="button" role="menuitem" @click="run('about')">
