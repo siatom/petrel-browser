@@ -44,6 +44,8 @@ const panelEls = new Map<number, HTMLElement>();
 let panelSeq = 0;
 let currentFolderId = '';
 let activeFolder = '';
+let pinnedFolder = '';
+let viewReadySent = false;
 let renameOriginal = '';
 let draggingKey = '';
 let externalDragKey = '';
@@ -144,6 +146,14 @@ function positionPanel(panel: PanelState): void {
   panel.left = Math.max(8, Math.min(left, innerWidth - rect.width - 8));
   panel.top = Math.max(panel.top, Math.min(panel.y, innerHeight - rect.height - 8));
   panel.ready = true;
+  if (panel.depth === 0 && !viewReadySent) {
+    // 等首帧菜单样式生效后再通知主进程显示窗口，避免首次打开出现空白透明窗。
+    void nextTick(() => {
+      if (viewReadySent) return;
+      viewReadySent = true;
+      act('view-ready');
+    });
+  }
 }
 
 function addPanel(options: {
@@ -435,6 +445,7 @@ function clearFolderPanel(): void {
   if (!panels.value.length && !activeFolder) return;
   cancelDragOpen();
   activeFolder = '';
+  pinnedFolder = '';
   trimPanels(0);
 }
 
@@ -443,8 +454,15 @@ function onFolderEnter(folder: BookmarkPopupFolder): void {
   switchFolder(folder.id);
 }
 
-function onFolderClick(): void {
-  if (!draggingKey && !externalDragKey) act('close');
+function onFolderClick(folder: BookmarkPopupFolder): void {
+  if (draggingKey || externalDragKey) return;
+  // 悬停已切换过文件夹时，首次点击只固定并保留该菜单；再次点击同一文件夹才收起。
+  if (pinnedFolder === folder.id && activeFolder === folder.id) {
+    act('close');
+    return;
+  }
+  pinnedFolder = folder.id;
+  if (activeFolder !== folder.id) switchFolder(folder.id);
 }
 
 function onFolderDragOver(event: DragEvent, folder: BookmarkPopupFolder): void {
@@ -529,6 +547,7 @@ window.bookmarkPopup.onItems((payload: BookmarkPopupPayload) => {
   if (Array.isArray(payload.folders)) {
     folderTargets.value = payload.folders;
     activeFolder = payload.folders.find(folder => folder.left === payload.x)?.id ?? '';
+    pinnedFolder = activeFolder;
   }
   if (typeof payload.dragKey === 'string' && payload.dragKey) {
     externalDragKey = payload.dragKey;
@@ -595,7 +614,7 @@ onBeforeUnmount(() => {
     class="folder-target"
     :style="rectStyle(folder)"
     @mouseenter="onFolderEnter(folder)"
-    @click="onFolderClick"
+    @click="onFolderClick(folder)"
     @dragover="onFolderDragOver($event, folder)"
     @drop="onFolderDrop($event, folder)"
   ></div>

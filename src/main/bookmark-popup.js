@@ -42,10 +42,20 @@ function openBookmarkPopup({ owner, rendererUrl, items, x, y, folders, bar, barI
     forget(removed);
   };
   let contextOpen = false;
+  let windowReady = false;
+  let viewReady = false;
   const close = () => { if (!popup.isDestroyed()) popup.close(); };
+  const reveal = () => {
+    if (popup.isDestroyed() || popup.isVisible() || !windowReady) return;
+    if (dragKey) { popup.showInactive(); return; }
+    if (!viewReady) return;
+    popup.show();
+    popup.focus();
+  };
   const action = (event, command, value) => {
     if (!isTrustedPopupEvent(popup, event)) return;
     if (command === 'ready') { event.sender.send('bookmark-popup:items', { items, x, y, folders, bar, barItems, dragKey, folderId: rootFolderId }); return; }
+    if (command === 'view-ready') { viewReady = true; reveal(); return; }
     if (command === 'switch' && !contextOpen) {
       const folder = folders.find(entry => entry.id === value);
       if (!folder) return;
@@ -105,10 +115,8 @@ function openBookmarkPopup({ owner, rendererUrl, items, x, y, folders, bar, barI
   };
   ipcMain.on('bookmark-popup:action', action);
   popup.once('ready-to-show', () => {
-    if (popup.isDestroyed()) return;
-    if (dragKey) { popup.showInactive(); return; }
-    popup.show();
-    popup.focus();
+    windowReady = true;
+    reveal();
   });
   popup.on('blur', close);
   for (const event of ['move', 'resize']) owner.on(event, close);
