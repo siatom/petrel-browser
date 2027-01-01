@@ -256,17 +256,6 @@ for (const value of [undefined, null, 42, true, {}, [], () => '?q']) {
     assert.equal(typeof zh[item.labelKey], 'string', 'zh-CN 缺少入口文案：' + item.labelKey);
     assert.equal(typeof en[item.labelKey], 'string', 'en-US 缺少入口文案：' + item.labelKey);
   }
-  for (const key of [
-    'agent.selection.ask',
-    'agent.selection.summarize',
-    'agent.selection.explain',
-    'agent.selection.translate',
-    'agent.selection.close',
-    'agent.selection.ariaLabel',
-  ]) {
-    assert.equal(typeof zh[key], 'string', 'zh-CN 缺少浮条文案：' + key);
-    assert.equal(typeof en[key], 'string', 'en-US 缺少浮条文案：' + key);
-  }
 }
 
 console.log('agent-entries tests passed');

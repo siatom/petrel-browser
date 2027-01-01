@@ -92,7 +92,7 @@ pnpm test:e2e                               # 7) S14 Electron E2E（9 项，需�
 | A | A4 常驻数据源（控制台/存储/网络/标签/下载） | 已完成 | `context/providers/*`、`agent-host.js`、`index.js`、`preload/shell.js`、`agent.js`（`get_console_logs`/`get_storage_summary`/`list_downloads`）、`tests/agent-host-wiring.test.cjs`、`tests/agent-core-wiring.test.cjs` |
 | A | A5 截图与多模态 | 已完成 | `agent-screenshot.js`、`ai.js`、`tests/screenshot.test.cjs` |
 | A | A6 会话压缩与摘要 | 已完成 | `agent-compact.js`、`agent-store.js`、`tests/agent-compact.test.cjs` |
-| A | A7 一等公民入口 | 已完成 | `selection-popup.js`、`agent-entries.js`、`SelectionPopup.vue`、`preload/selection-watch.js`、`index.js`（划词浮条 / 右键 4 项 / 地址栏 `?` `ai ` 命令）、`AgentSidebar.vue`（上下文 chips）、`tests/selection-popup.test.cjs`、`tests/agent-entries.test.cjs` |
+| A | A7 一等公民入口 | 已完成 | `agent-entries.js`、`index.js`（右键 4 项 / 地址栏 `?` `ai ` 命令）、`AgentSidebar.vue`（上下文 chips）、`tests/agent-entries.test.cjs`（划词浮条已按产品要求移除） |
 | A | A8 运行模式（只读/标准/代理） | 已完成 | `shared/agent-policy.js`（`RUNTIME_MODE_CAPS`）、`agent.js`（`setRuntimeMode` + 按 caps 裁剪工具/预算/截图/记忆召回）、`agent-settings.js`（`runtimeMode` 持久化）、`agent-policy-actions.js`（`set-runtime-mode`）、`AgentSidebar.vue`、`AgentSecuritySettings.vue` |
 | A | A9 trace 与评测基线 | 已完成 | `agent-trace.js`、`agent.js`（任务/决策埋点、`traceTasks`/`traceTask`/`traceExport`/`traceStats`/`traceClear`、`snapshot().trace`）、`tests/evals/*` |
 | A | A10 收口（E2E/报告/脚本/README） | 已完成 | `tests/e2e/*`、`docs/agent-cost.md`、`docs/agent-verification.md`、`scripts/verify-agent.mjs`、`README.md` |
@@ -109,7 +109,7 @@ pnpm test:e2e                               # 7) S14 Electron E2E（9 项，需�
 | 波次 | 内容 | 合入提交 |
 | --- | --- | --- |
 | wt-p3-hotpath | P2/P3 热路径与模块懒加载、零空闲收口 | `603b32c` |
-| wt-a7 | A7 划词浮条与入口模块层 | `d4d357e` |
+| wt-a7 | A7 入口模块层（含已移除的划词浮条） | `d4d357e` |
 | wt-host | 宿主接线：A4 provider / P4 降级 / A7 入口 / 记忆加密 | `972da9d` |
 | wt-ui | 渲染层：模式切换 / 降级徽标 / 成本预算 / 上下文 chips / 设置页运行模式 | `4850b14` |
 | wt-e2e + wt-fix-e2e | S14 安全矩阵与 Electron E2E，及其运行模式分组适配 | `d56d127`、`5e1332f` |

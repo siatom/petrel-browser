@@ -1,5 +1,5 @@
 // A7 一等公民入口的纯逻辑层：入口描述符、选区文本规范化、地址栏 AI 命令解析。
-// 本模块不依赖 electron，也不注册监听，供右键菜单、划词浮条与地址栏复用。
+// 本模块不依赖 electron，也不注册监听，供右键菜单与地址栏复用。
 
 const AGENT_ENTRY_IDS = Object.freeze([
   'ask-agent',

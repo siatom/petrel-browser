@@ -3,7 +3,7 @@
 // 宿主层纯逻辑（不 require electron / 不注册监听 / 无定时器），供 index.js 与单测共用：
 // - A4 Provider 宿主侧：事件 payload 规整、存储摘要读取脚本与规整；
 // - P4 降级控制：静态降级快照、状态合并、采集启动判定、策略阈值映射；
-// - A7 入口：选区 payload 校验、视口坐标 → 主窗口内容区坐标换算、入口动作与图标映射。
+// - A7 入口：选区文本当前入口动作与图标映射。
 // 所有函数无副作用、可独立单测；index.js 只做薄接线。
 
 const MAX_SELECTION_CHARS = 2000;
@@ -20,11 +20,6 @@ const ENTRY_ICON_BY_ACTION = Object.freeze({
   explain: 'search',
   translate: 'languages',
 });
-
-function clampNumber(value, min, max) {
-  if (max < min) return min;
-  return Math.min(Math.max(value, min), max);
-}
 
 // 按码点截断，避免把代理对切成半个字符。
 function clipChars(value, max) {
@@ -103,49 +98,9 @@ function thresholdsMatch(current, next) {
 // A7 入口
 // ---------------------------------------------------------------------------
 
-function normalizeRect(rect) {
-  if (!rect || typeof rect !== 'object') return null;
-  const { x, y, width, height } = rect;
-  if (![x, y, width, height].every(value => typeof value === 'number' && Number.isFinite(value))) return null;
-  if (width < 0 || height < 0) return null;
-  return { x, y, width, height };
-}
-
-function validBounds(bounds) {
-  if (!bounds || typeof bounds !== 'object') return false;
-  return ['x', 'y', 'width', 'height'].every(key => typeof bounds[key] === 'number' && Number.isFinite(bounds[key])) &&
-    bounds.width > 0 && bounds.height > 0;
-}
-
-// 标签页视口坐标 → 主窗口内容区坐标：viewBounds 来自 layout() 的 view.setBounds（与窗口内容区同一参考系），
-// 选区 rect 来自页面 getBoundingClientRect()（相对视口左上角）。结果夹紧在内容区范围内。
-function toOwnerRect(viewBounds, rect, bounds) {
-  if (!validBounds(viewBounds)) return null;
-  const local = normalizeRect(rect);
-  if (!local) return null;
-  let x = viewBounds.x + local.x;
-  let y = viewBounds.y + local.y;
-  if (validBounds(bounds)) {
-    x = clampNumber(x, 0, bounds.width);
-    y = clampNumber(y, 0, bounds.height);
-  }
-  return { x, y, width: local.width, height: local.height };
-}
-
 function normalizeEntryText(text) {
   if (typeof text !== 'string') return '';
   return clipChars(text.trim(), MAX_SELECTION_CHARS);
-}
-
-// 来自 preload/selection-watch.js 的 'page:selection' payload 校验与规整；非法返回 null。
-function normalizeSelectionPayload(payload) {
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
-  const text = normalizeEntryText(payload.text);
-  if (!text) return null;
-  const rect = normalizeRect(payload.rect);
-  if (!rect) return null;
-  const url = typeof payload.url === 'string' ? payload.url.slice(0, 2048) : '';
-  return { text, rect, url };
 }
 
 function isAgentEntryAction(action) {
@@ -320,10 +275,7 @@ module.exports = {
   shouldStartCollectors,
   degradeThresholdsFromPolicy,
   thresholdsMatch,
-  normalizeRect,
-  toOwnerRect,
   normalizeEntryText,
-  normalizeSelectionPayload,
   isAgentEntryAction,
   normalizeConsoleLevel,
   consoleEventPayload,

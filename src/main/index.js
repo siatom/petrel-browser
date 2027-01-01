@@ -50,8 +50,8 @@ const { agentEvents, AGENT_EVENTS } = require('./context/events');
 // 宿主层纯逻辑（无 electron 依赖、无监听/定时器）：降级快照合并、采集判定、选区换算、事件 payload 规整。
 const {
   ENTRY_ICON_BY_ACTION, STORAGE_SUMMARY_SCRIPT, defaultDegradeSnapshot, mergeDegradeState,
-  shouldStartCollectors, degradeThresholdsFromPolicy, thresholdsMatch, toOwnerRect,
-  normalizeSelectionPayload, normalizeEntryText, isAgentEntryAction, consoleEventPayload,
+  shouldStartCollectors, degradeThresholdsFromPolicy, thresholdsMatch,
+  normalizeEntryText, isAgentEntryAction, consoleEventPayload,
   downloadEventPayload, normalizeStorageSnapshot, setActiveTabIdResolver,
 } = require('./agent-host');
 const { t } = i18n;
@@ -189,13 +189,12 @@ const translationRequests = new Map();
 let publishTimer;
 let agentStateTimer;
 let pendingAgentState = null;
-// A4/P4/A7 宿主接线状态：全部懒创建（侧栏打开/首次划词/首次右键 AI 入口时才实例化，启动路径零开销）。
+// A4/P4/A7 宿主接线状态：全部懒创建（侧栏打开/首次右键 AI 入口时才实例化，启动路径零开销）。
 let providerRegistry; // A4 provider 注册表（只注册不启动；start/stop 由 syncCollectors 控制）
 let degradeController; // P4 降级控制器（纯状态机，无定时器）
 let degradeSignalsAttached = false; // powerMonitor 监听与 lag 采样器是否已挂载（仅侧栏打开期间）
 let degradePowerListeners = null;
 let lagSampler; // P4 事件循环延迟采样器（仅侧栏打开期间运行）
-let selectionPopup; // A7 划词浮条（首次需要时创建）
 let runtimeMode; // 懒加载缓存：./context/runtime-mode
 let adblockPublishTimer;
 let lastPublishedBookmarks;
@@ -1187,8 +1186,6 @@ function layout() {
     const visible = id === active && !panel && !home && !error && (tab.hasContent || !tab.pendingUrl);
     // 只有可见性或尺寸真正变化时才调用原生接口，避免每次导航/停载都刷一遍全部标签。
     const boundsKey = visible ? `${pageX}:${top}:${pageWidth}:${Math.max(0, height - top)}` : '';
-    // A7：记录视图在窗口内容区内的 bounds（与 view.setBounds 同一参考系），供划词浮条换算坐标。
-    tab.viewBounds = visible ? { x: pageX, y: top, width: pageWidth, height: Math.max(0, height - top) } : null;
     if (tab.layoutKey === boundsKey) continue;
     tab.layoutKey = boundsKey;
     view.setVisible(visible);
@@ -3160,24 +3157,6 @@ function publishDownloadEvent(type, row) {
   }
 }
 
-// A7 划词浮条（懒创建；createSelectionPopup 创建时会挂 ipcMain 动作监听，因此只在首次需要时创建）。
-function ensureSelectionPopup() {
-  if (selectionPopup) return selectionPopup;
-  if (!window || window.isDestroyed() || !popupRendererUrl) return null;
-  const { createSelectionPopup } = require('./selection-popup');
-  selectionPopup = createSelectionPopup({
-    owner: window,
-    rendererUrl: popupRendererUrl('selection-popup.html'),
-    getAppearance: () => ({
-      dark: nativeTheme.shouldUseDarkColors,
-      language: i18n.getLanguage(),
-      ui: uiAppearanceSnapshot(),
-    }),
-    onAction: ({ action, text }) => handleAgentEntry(action, text),
-  });
-  return selectionPopup;
-}
-
 // A7 统一入口：打开侧栏并立即 flush 状态，再发送 'agent:entry' 给渲染端。
 function handleAgentEntry(action, text) {
   if (!window || window.isDestroyed()) return;
@@ -3241,27 +3220,6 @@ function buildAgentEntryMenuItems(selectionText) {
   }
 }
 
-// A7 划词监听上游：校验 sender 为当前活动标签视图主框架，换算为窗口内容区坐标后打开浮条。
-function handlePageSelection(event, payload) {
-  if (!window || window.isDestroyed()) return;
-  const tab = tabs.get(active);
-  const page = tab?.view?.webContents;
-  if (!tab || !page || page.isDestroyed() || event.sender !== page) return;
-  if (event.senderFrame !== event.sender.mainFrame) return;
-  const data = normalizeSelectionPayload(payload);
-  if (!data) return;
-  if (!isAiConfigured()) return;
-  let viewBounds = tab.viewBounds;
-  if (!viewBounds) {
-    try { viewBounds = tab.view?.getBounds?.() ?? null; } catch { viewBounds = null; }
-  }
-  const [width, height] = window.getContentSize();
-  const rect = toOwnerRect(viewBounds, data.rect, { x: 0, y: 0, width, height });
-  if (!rect) return;
-  const popup = ensureSelectionPopup();
-  if (popup) popup.open({ text: data.text, rect });
-}
-
 // A7 地址栏 AI 命令（'?query' / 'ai query'）：打开侧栏并发送查询；空 query 只打开侧栏；不执行导航。
 function handleAddressAiCommand(query) {
   if (!agentOpen) toggleAgent(true);
@@ -3280,13 +3238,11 @@ function handleAddressAiCommand(query) {
   }
 }
 
-// 退出清理：销毁 A7 浮条、卸载降级信号、停止采样器、释放 provider 注册表与 Agent 实例。
+// 退出清理：卸载降级信号、停止采样器、释放 provider 注册表与 Agent 实例。
 function disposeAgentHost() {
   detachDegradeSignals();
   try { lagSampler?.dispose?.(); } catch {}
   lagSampler = undefined;
-  try { selectionPopup?.destroy?.(); } catch {}
-  selectionPopup = undefined;
   try { providerRegistry?.disposeAll?.(); } catch {}
   providerRegistry = undefined;
   try { degradeController?.dispose?.(); } catch {}
@@ -4252,8 +4208,6 @@ app.whenReady().then(async () => {
   profile.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, '../preload/icon.js'), matches: ['http://*/*', 'https://*/*'] });
   profile.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, '../preload/translation.js'), matches: ['http://*/*', 'https://*/*'] });
   profile.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, '../preload/reader.js'), matches: ['http://*/*', 'https://*/*'] });
-  // A7 划词监听（被动 mouseup，无定时器；只向主进程上报当前选区文本与视口坐标）。
-  profile.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, '../preload/selection-watch.js'), matches: ['http://*/*', 'https://*/*'] });
   profile.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   profile.setPermissionCheckHandler(() => false);
   adBlocker = createAdBlock({
@@ -4416,10 +4370,8 @@ app.whenReady().then(async () => {
   window.on('closed', () => {
     stopFullscreenWatch();
     stopPerformanceMonitor();
-    // A4/P4/A7：卸载降级信号并停止采集；销毁划词浮条（owner closed 时其内部也会 teardown，这里显式兜底）。
+    // A4/P4：卸载降级信号并停止采集。
     deactivateAgentHost();
-    try { selectionPopup?.destroy?.(); } catch {}
-    selectionPopup = undefined;
     agentEvents.dispose();
     if (sleepScanTimer) {
       clearInterval(sleepScanTimer);
@@ -4459,8 +4411,6 @@ app.whenReady().then(async () => {
   ipcMain.handle('browser:state', event => trustShell(event) ? buildStateMessage(true) : null);
   ipcMain.on('browser:action', handle);
   ipcMain.on('page:reader', handleReaderEvent);
-  // A7 划词浮条上游：仅接受当前活动标签视图主框架的选区上报。
-  ipcMain.on('page:selection', handlePageSelection);
   ipcMain.on('password:offer', offerPassword);
   ipcMain.handle('password:manage', passwordAction);
   ipcMain.handle('password:autofill-list', passwordAutofillCandidates);

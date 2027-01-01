@@ -1,7 +1,7 @@
 'use strict';
 
 // 宿主层接线测试：A4 provider 宿主侧 payload 规整与事件链路、P4 降级快照/采集判定、
-// A7 选区坐标换算与入口映射、preload 契约静态检查。全部可脱离 Electron 运行。
+// A7 入口映射、preload 契约静态检查。全部可脱离 Electron 运行。
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -96,45 +96,15 @@ test('P4 策略阈值映射与比较', () => {
 });
 
 // ---------------------------------------------------------------------------
-// A7 选区、坐标换算与入口
+// A7 入口
 // ---------------------------------------------------------------------------
 
-test('A7 toOwnerRect：视口坐标按视图 bounds 偏移换算为主窗口内容区坐标并夹紧', () => {
-  const view = { x: 380, y: 88, width: 820, height: 712 };
-  assert.deepStrictEqual(host.toOwnerRect(view, { x: 10, y: 20, width: 100, height: 24 }, { x: 0, y: 0, width: 1200, height: 800 }), {
-    x: 390, y: 108, width: 100, height: 24,
-  });
-  // 侧栏在左侧
-  assert.deepStrictEqual(host.toOwnerRect({ x: 0, y: 88, width: 820, height: 712 }, { x: 5, y: 6, width: 10, height: 12 }), {
-    x: 5, y: 94, width: 10, height: 12,
-  });
-  // 超出内容区夹紧到边界
-  assert.deepStrictEqual(host.toOwnerRect(view, { x: 5000, y: -100, width: 10, height: 10 }, { x: 0, y: 0, width: 1200, height: 800 }), {
-    x: 1200, y: 0, width: 10, height: 10,
-  });
-  // 非法入参
-  assert.strictEqual(host.toOwnerRect(null, { x: 0, y: 0, width: 1, height: 1 }), null);
-  assert.strictEqual(host.toOwnerRect(view, { x: 0, y: 0, width: -1, height: 1 }), null);
-  assert.strictEqual(host.toOwnerRect(view, { x: '0', y: 0, width: 1, height: 1 }), null);
-  assert.strictEqual(host.toOwnerRect({ x: 0, y: 0, width: 0, height: 0 }, { x: 0, y: 0, width: 1, height: 1 }), null);
-});
-
-test('A7 normalizeSelectionPayload / normalizeEntryText：校验、截断与空值过滤', () => {
-  const valid = host.normalizeSelectionPayload({
-    text: '  hello world  ',
-    rect: { x: 1, y: 2, width: 3, height: 4 },
-    url: 'https://example.com/page',
-  });
-  assert.deepStrictEqual(valid, { text: 'hello world', rect: { x: 1, y: 2, width: 3, height: 4 }, url: 'https://example.com/page' });
-  assert.strictEqual(host.normalizeSelectionPayload({ text: '   ', rect: { x: 0, y: 0, width: 1, height: 1 } }), null);
-  assert.strictEqual(host.normalizeSelectionPayload({ text: 'hi', rect: null }), null);
-  assert.strictEqual(host.normalizeSelectionPayload(null), null);
-  assert.strictEqual(host.normalizeSelectionPayload('hi'), null);
-  const long = 'a'.repeat(5000);
-  const clipped = host.normalizeSelectionPayload({ text: long, rect: { x: 0, y: 0, width: 1, height: 1 } });
-  assert.strictEqual(Array.from(clipped.text).length, 2000);
+test('A7 normalizeEntryText：校验、截断与空值过滤', () => {
   assert.strictEqual(host.normalizeEntryText(undefined), '');
+  assert.strictEqual(host.normalizeEntryText(null), '');
   assert.strictEqual(host.normalizeEntryText('  ask  '), 'ask');
+  const long = 'a'.repeat(5000);
+  assert.strictEqual(Array.from(host.normalizeEntryText(long)).length, 2000);
   // 代理对按码点截断，不产生半个字符
   const emoji = '😀'.repeat(2100);
   assert.strictEqual(Array.from(host.clipChars(emoji, 2000)).length, 2000);
@@ -421,18 +391,16 @@ test('A4 network-capture 上游：请求完成时发布 network:request 摘要�
 // 静态接线检查：index.js 顶层不新增重模块 require、preload 契约
 // ---------------------------------------------------------------------------
 
-test('index.js 顶层 require 不新增 providers/runtime-mode/selection-popup/agent-entries 等重模块', () => {
+test('index.js 顶层 require 不新增 providers/runtime-mode/agent-entries 等重模块', () => {
   const source = fs.readFileSync(path.join(ROOT, 'src/main/index.js'), 'utf8');
   const topLevelRequires = source.split(/\r?\n/)
     .filter(line => /^const .*require\(|^let .*require\(|^var .*require\(|^require\(/.test(line))
     .join('\n');
-  for (const heavy of ['context/providers', 'context/runtime-mode', 'selection-popup', 'agent-entries', 'agent-policy-store', 'agent-policy-actions', 'agent-memory']) {
+  for (const heavy of ['context/providers', 'context/runtime-mode', 'agent-entries', 'agent-policy-store', 'agent-policy-actions', 'agent-memory']) {
     assert.ok(!topLevelRequires.includes(heavy), 'index.js 顶层不应 require ' + heavy);
   }
   // 关键接线点存在
   for (const marker of [
-    "ipcMain.on('page:selection', handlePageSelection)",
-    'selection-watch.js',
     "send('agent:entry', entry)",
     "action === 'degrade-state'",
     "action === 'trace-stats'",
@@ -455,19 +423,11 @@ test('index.js 顶层 require 不新增 providers/runtime-mode/selection-popup/a
   }
 });
 
-test('preload：shell.js 暴露 onAgentEntry，selection-watch.js 被动监听且无定时器', () => {
+test('preload：shell.js 暴露 onAgentEntry', () => {
   const shell = fs.readFileSync(path.join(ROOT, 'src/preload/shell.js'), 'utf8');
   assert.ok(shell.includes("ipcRenderer.on('agent:entry'"));
   assert.ok(shell.includes('onAgentEntry'));
   assert.ok(shell.includes("removeListener('agent:entry'"));
-
-  const watch = fs.readFileSync(path.join(ROOT, 'src/preload/selection-watch.js'), 'utf8');
-  assert.ok(watch.includes("ipcRenderer.send('page:selection'"));
-  assert.ok(watch.includes("{ passive: true, capture: true }"));
-  assert.ok(!/setTimeout|setInterval|requestAnimationFrame|requestIdleCallback/.test(watch), 'selection-watch 不应使用定时器/轮询');
-  assert.ok(watch.includes('getSelection'));
-  assert.ok(watch.includes('getBoundingClientRect'));
-  assert.ok(watch.includes('2000'));
 });
 
 test('agent-host 模块自身无定时器/监听（require 后可直接使用）', () => {
