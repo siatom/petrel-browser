@@ -22,7 +22,7 @@ const TOKEN_BUDGET = Object.freeze({
 
   // 工具路由（C3）
   toolRouting: Object.freeze({
-    maxTools: 15,
+    maxTools: 18,
   }),
 
   // 历史消息

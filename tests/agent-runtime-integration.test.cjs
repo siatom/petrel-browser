@@ -232,7 +232,7 @@ async function testToolRoutingAndHiddenGuard() {
   assert.equal(first.confirms.length, 0, '隐藏工具不应弹出确认');
   assert.equal(h.browserState.controls.length, 0, '隐藏工具不应执行');
   const firstReq = h.service.requests[0];
-  assert.ok(firstReq.tools.length <= 15, 'request.tools 应 ≤ 15，实际 ' + firstReq.tools.length);
+  assert.ok(firstReq.tools.length <= 18, 'request.tools 应 ≤ 18，实际 ' + firstReq.tools.length);
   for (const core of CORE_TOOLS) {
     assert.ok(toolNames(firstReq).includes(core), '核心工具应始终下发：' + core);
   }
@@ -722,7 +722,7 @@ async function testAutoContextAndStablePrefix() {
   assert.ok(state.budget.lastContext && state.budget.lastContext.tokens > 0, '应记录自动上下文统计');
   assert.ok(Array.isArray(state.budget.lastContext.sections));
   assert.ok(state.budget.lastRoute && Array.isArray(state.budget.lastRoute.tools));
-  assert.ok(state.budget.lastRoute.tools.length <= 15);
+  assert.ok(state.budget.lastRoute.tools.length <= 18);
   assert.equal(state.budget.lastRoute.prefixHash, promptPrefixHash(stableHead));
   assert.equal(state.usage.cachedTokens, 0, '未返回 usage 时应走估算且 cachedTokens 为 0');
 

@@ -344,7 +344,7 @@ function testPlanBudget() {
   assert.strictEqual(plan.taskMaxInputTokens, 300000);
   assert.strictEqual(plan.recentFullToolRounds, 2);
   assert.deepStrictEqual(plan.skills, { maxInjected: 3, maxCharsPerSkill: 1500 });
-  assert.deepStrictEqual(plan.toolRouting, { maxTools: 15 });
+  assert.deepStrictEqual(plan.toolRouting, { maxTools: 18 });
   assert.strictEqual(plan.warnRatio, 0.8);
   assert.strictEqual(plan.pauseRatio, 1);
   // 其它窗口按比例推导

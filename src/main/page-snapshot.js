@@ -46,7 +46,7 @@ function snapshotScript(args) {
   var doc = document;
   var REF_ATTR = 'data-petrel-snap-ref';
   var SEQ_ATTR = 'data-petrel-snap-seq';
-  var SELECTOR = 'a[href],button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="searchbox"],[role="checkbox"],[role="tab"],[contenteditable="true"],[contenteditable=""],[contenteditable="plaintext-only"],[onclick]';
+  var SELECTOR = 'a,button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="searchbox"],[role="checkbox"],[role="radio"],[role="tab"],[role="menuitem"],[role="option"],[role="switch"],[role="combobox"],[tabindex]:not([tabindex="-1"]),[contenteditable="true"],[contenteditable=""],[contenteditable="plaintext-only"],[onclick]';
   var now = function () {
     return win.performance && typeof win.performance.now === 'function' ? win.performance.now() : Date.now();
   };
@@ -113,14 +113,69 @@ function snapshotScript(args) {
 
     // 单次遍历：只做一次元素查询（SELECTOR 见上），先收集可见元素，名额有剩余再补隐藏元素。
     var nodes = doc.querySelectorAll(SELECTOR);
-    var totalInteractive = nodes.length;
+    var candidates = [];
+    var seenNodes = new Set();
+    for (i = 0; i < nodes.length; i++) {
+      if (nodes[i] && !seenNodes.has(nodes[i])) {
+        seenNodes.add(nodes[i]);
+        candidates.push(nodes[i]);
+      }
+    }
+    // 补充 cursor:pointer 的可见元素（如 li/div/span 绑定点击事件的菜单、选项卡），不额外调用元素查询。
+    var skipTags = { html: 1, head: 1, meta: 1, link: 1, title: 1, script: 1, style: 1, option: 1, optgroup: 1, br: 1, hr: 1 };
+    var allNodes = typeof doc.getElementsByTagName === 'function' ? doc.getElementsByTagName('*') : [];
+    var visitedNodes = new Set(seenNodes);
+    var scannedNodes = 0;
+    for (i = 0; i < allNodes.length && candidates.length < 160; i++) {
+      if (scannedNodes >= 5000) break;
+      var extra = allNodes[i];
+      if (!extra || extra.nodeType !== 1 || visitedNodes.has(extra)) continue;
+      visitedNodes.add(extra);
+      scannedNodes += 1;
+      var extraTag = String(extra.tagName || '').toLowerCase();
+      if (skipTags[extraTag]) continue;
+      var extraAncestor = extra.parentElement;
+      var nested = false;
+      while (extraAncestor && extraAncestor !== root && extraAncestor !== doc.body) {
+        if (seenNodes.has(extraAncestor)) { nested = true; break; }
+        extraAncestor = extraAncestor.parentElement;
+      }
+      if (nested) continue;
+      if (typeof extra.querySelector === 'function') {
+        try { if (extra.querySelector(SELECTOR)) continue; } catch (error) {}
+      }
+      var extraVisible = true;
+      try {
+        var extraRect = extra.getBoundingClientRect();
+        if (!extraRect || extraRect.width <= 0 || extraRect.height <= 0) extraVisible = false;
+      } catch (error) { extraVisible = false; }
+      if (extraVisible) {
+        try {
+          var extraStyle = win.getComputedStyle(extra);
+          if (!extraStyle || extraStyle.cursor !== 'pointer' || extraStyle.visibility === 'hidden' || extraStyle.visibility === 'collapse' || extraStyle.display === 'none' || extraStyle.opacity === '0') extraVisible = false;
+        } catch (error) { extraVisible = false; }
+      }
+      if (!extraVisible || extra.getAttribute('aria-hidden') === 'true') continue;
+      seenNodes.add(extra);
+      candidates.push(extra);
+    }
+    if (candidates.length > 1 && typeof candidates[0].compareDocumentPosition === 'function') {
+      candidates.sort(function (a, b) {
+        if (a === b) return 0;
+        var pos = a.compareDocumentPosition(b);
+        if (pos & 4) return -1;
+        if (pos & 2) return 1;
+        return 0;
+      });
+    }
+    var totalInteractive = Math.max(nodes.length, candidates.length);
     var skippedInputs = 0;
     var visibleEls = [];
     var hiddenEls = [];
     var i;
-    for (i = 0; i < nodes.length; i++) {
+    for (i = 0; i < candidates.length; i++) {
       if (visibleEls.length >= maxElements) break;
-      var el = nodes[i];
+      var el = candidates[i];
       if (!el || el.nodeType !== 1) continue;
       var tagName = (el.tagName || '').toUpperCase();
       if (tagName === 'INPUT' && (el.getAttribute('type') || '').toLowerCase() === 'hidden') {

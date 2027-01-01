@@ -17,10 +17,10 @@ const {
 } = require('../src/main/agent-tool-router');
 const { promptPrefixHash } = require('../src/main/agent-prompt');
 
-const CORE_WITHOUT_ARTIFACT = ['get_browser_state', 'read_page', 'wait', 'list_skills'];
-// 核心工具按 TOOL_NAMES 规范顺序（list_skills 下标 3 在 read_page 下标 6 之前，get_tool_output 位于末尾）的最终输出顺序
-const CORE4_CANONICAL = ['get_browser_state', 'list_skills', 'read_page', 'wait'];
-const CORE_CANONICAL = [...CORE4_CANONICAL, 'get_tool_output'];
+const CORE_WITHOUT_ARTIFACT = ['get_browser_state', 'read_page', 'click_element', 'type_text', 'scroll_page', 'wait', 'list_skills'];
+// 核心工具按 TOOL_NAMES 规范顺序（list_skills 下标在 read_page 之前，get_tool_output 位于末尾）的最终输出顺序
+const CORE_WITHOUT_ARTIFACT_CANONICAL = ['get_browser_state', 'list_skills', 'read_page', 'click_element', 'type_text', 'scroll_page', 'wait'];
+const CORE_CANONICAL = [...CORE_WITHOUT_ARTIFACT_CANONICAL, 'get_tool_output'];
 
 function deepFreeze(value) {
   if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
@@ -67,14 +67,14 @@ function assertBasicInvariants(result, { maxTools, available }, label) {
 // ---------------------------------------------------------------------------
 
 function testConstants() {
-  assert.strictEqual(TOKEN_BUDGET.toolRouting.maxTools, 15);
-  assert.strictEqual(DEFAULT_MAX_TOOLS, 15);
+  assert.strictEqual(TOKEN_BUDGET.toolRouting.maxTools, 18);
+  assert.strictEqual(DEFAULT_MAX_TOOLS, 18);
   assert.strictEqual(MIN_MAX_TOOLS, 5);
   assert.strictEqual(MAX_MAX_TOOLS, TOOL_NAMES.length);
   assert.strictEqual(MAX_MAX_TOOLS, 44);
   assert.ok(Object.isFrozen(CORE_TOOLS));
   assert.deepStrictEqual(Array.from(CORE_TOOLS), [
-    'get_browser_state', 'read_page', 'wait', 'list_skills', 'get_tool_output',
+    'get_browser_state', 'read_page', 'click_element', 'type_text', 'scroll_page', 'wait', 'list_skills', 'get_tool_output',
   ]);
   // C2 落地后核心工具（含 get_tool_output）必须全部在冻结元数据表内
   for (const name of CORE_TOOLS) {
@@ -94,30 +94,36 @@ function testConstants() {
 
 function testCoreTools() {
   const plain = selectTools({ text: '' });
-  assert.deepStrictEqual(plain.tools, CORE_CANONICAL, '默认应含 5 个核心工具（含 get_tool_output）');
+  assert.deepStrictEqual(plain.tools, CORE_CANONICAL, '默认应含 8 个核心工具（含 get_tool_output）');
   assert.deepStrictEqual(plain.reason.core, Array.from(CORE_TOOLS));
   assert.deepStrictEqual(plain.reason.intentGroups, []);
   assert.deepStrictEqual(plain.reason.recent, []);
-  assertBasicInvariants(plain, { maxTools: 15 }, '默认');
-  assert.strictEqual(plain.tools.length, 5);
+  assertBasicInvariants(plain, { maxTools: 18 }, '默认');
+  assert.strictEqual(plain.tools.length, 8);
 
   // available 含 get_tool_output 与未知工具：未知项被忽略，核心工具仍按规范顺序输出
   const withArtifact = selectTools({ text: '', available: [...TOOL_NAMES, 'get_tool_output', 'not_a_tool'] });
   assert.deepStrictEqual(withArtifact.reason.core, Array.from(CORE_TOOLS));
-  assert.strictEqual(withArtifact.tools.length, 5);
+  assert.strictEqual(withArtifact.tools.length, 8);
   assert.strictEqual(withArtifact.tools[withArtifact.tools.length - 1], 'get_tool_output', 'get_tool_output 在规范顺序中位于末尾');
   assert.ok(!withArtifact.tools.includes('not_a_tool'), '未登记工具应被忽略');
-  assertBasicInvariants(withArtifact, { maxTools: 15, available: [...TOOL_NAMES, 'get_tool_output'] }, '含 get_tool_output');
+  assertBasicInvariants(withArtifact, { maxTools: 18, available: [...TOOL_NAMES, 'get_tool_output'] }, '含 get_tool_output');
 
   // available 未包含 get_tool_output 时核心回退为 4 个
   const withoutArtifact = selectTools({ text: '', available: CORE_WITHOUT_ARTIFACT });
-  assert.deepStrictEqual(withoutArtifact.tools, CORE4_CANONICAL);
+  assert.deepStrictEqual(withoutArtifact.tools, CORE_WITHOUT_ARTIFACT_CANONICAL);
   assert.deepStrictEqual(withoutArtifact.reason.core, CORE_WITHOUT_ARTIFACT);
 
   // 无意义的输入只返回核心工具
   const unknown = selectTools({ text: '今天天气怎么样？随便聊聊。' });
   assert.deepStrictEqual(unknown.tools, CORE_CANONICAL);
   assert.deepStrictEqual(unknown.reason.intentGroups, []);
+
+  // 回归：用户只要求“查看”页面数据、未出现点击/输入等关键词时，页面交互工具也必须可用。
+  const viewPage = selectTools({ text: '查看北京市未来几天的空气质量预报结果' });
+  for (const name of ['read_page', 'click_element', 'type_text', 'scroll_page', 'wait']) {
+    assert.ok(viewPage.tools.includes(name), '查看页面类请求应包含页面工具 ' + name);
+  }
 }
 
 function testIntentKeywordsZh() {
@@ -126,55 +132,55 @@ function testIntentKeywordsZh() {
       text: '帮我添加书签',
       group: 'bookmarks',
       expect: ['add_bookmark', 'remove_bookmark', 'update_bookmark', 'create_bookmark_folder', 'move_bookmark', 'list_bookmarks'],
-      maxTools: 15,
+      maxTools: 18,
     },
     {
       text: '查看网络请求',
       group: 'network',
       expect: ['get_network_requests', 'get_response_body'],
-      maxTools: 15,
+      maxTools: 18,
     },
     {
       text: '设置深色主题',
       group: 'settings',
       expect: ['set_theme', 'set_language', 'set_font', 'set_adblock', 'set_performance', 'set_security', 'set_bookmark_bar_mode', 'zoom_page', 'open_panel', 'close_panel'],
-      maxTools: 15,
+      maxTools: 18,
     },
     {
       text: '点击登录按钮',
       group: 'page',
       expect: ['click_element', 'type_text', 'scroll_page', 'run_page_script', 'fill_saved_login'],
-      maxTools: 15,
+      maxTools: 18,
     },
     {
       text: '把当前标签关闭',
       group: 'browser',
       expect: ['navigate', 'open_tab', 'close_tab', 'switch_tab', 'page_history'],
-      maxTools: 15,
+      maxTools: 18,
     },
     {
       text: '搜索历史记录',
       group: 'history',
       expect: ['search_history', 'clear_history'],
-      maxTools: 15,
+      maxTools: 18,
     },
     {
       text: '列出技能',
       group: 'skills',
       expect: ['save_skill', 'delete_skill'],
-      maxTools: 15,
+      maxTools: 18,
     },
     {
       text: '读取页面正文',
       group: 'read',
       expect: ['get_browser_state', 'read_page'],
-      maxTools: 15,
+      maxTools: 18,
     },
     {
       text: '输入内容并滚动页面',
       group: 'page',
       expect: ['type_text', 'scroll_page'],
-      maxTools: 15,
+      maxTools: 18,
     },
   ];
   for (const item of cases) {
@@ -214,7 +220,7 @@ function testIntentKeywordsEn() {
     for (const name of item.expect) {
       assert.ok(result.tools.includes(name), `「${item.text}」应包含工具 ${name}，实际 [${result.tools}]`);
     }
-    assertBasicInvariants(result, { maxTools: 15 }, item.text);
+    assertBasicInvariants(result, { maxTools: 18 }, item.text);
   }
 }
 
@@ -248,10 +254,10 @@ function testGroupOrderAndPriority() {
     }
   }
 
-  // 默认 15 个：核心 5 + settings 组按组内顺序填满剩余预算，后面的组不再纳入
+  // 默认 18 个：核心 8 + settings 组按组内顺序填满剩余预算，后面的组不再纳入
   const limited = selectTools({ text });
-  assertBasicInvariants(limited, { maxTools: 15 }, '默认上限');
-  assert.strictEqual(limited.tools.length, 15);
+  assertBasicInvariants(limited, { maxTools: 18 }, '默认上限');
+  assert.strictEqual(limited.tools.length, 18);
   assert.ok(limited.tools.includes('set_theme'), '预算优先给先命中的 settings 组');
   assert.ok(!limited.tools.includes('add_bookmark'), '预算用尽后不再纳入后续组');
   // 但 reason.intentGroups 如实记录全部命中的组
@@ -263,8 +269,8 @@ function testRecentToolsPriority() {
   const text = '设置 标签 书签 历史 请求 技能 点击 内容';
   const recentTools = ['run_page_script', 'get_response_body', 'open_tab', 'read_page', 'run_page_script'];
   const result = selectTools({ text, recentTools });
-  assertBasicInvariants(result, { maxTools: 15 }, 'recent 优先');
-  assert.strictEqual(result.tools.length, 15);
+  assertBasicInvariants(result, { maxTools: 18 }, 'recent 优先');
+  assert.strictEqual(result.tools.length, 18);
   for (const name of ['run_page_script', 'get_response_body', 'open_tab']) {
     assert.ok(result.tools.includes(name), `最近使用工具 ${name} 不应被意图组挤掉`);
   }
@@ -279,35 +285,35 @@ function testRecentToolsPriority() {
     recentTools: ['not_a_tool', 'set_theme', 123, null, 'open_tab'],
     available: ['get_browser_state', 'read_page', 'wait', 'list_skills', 'set_theme'],
   });
-  assert.deepStrictEqual(filtered.tools, [...CORE4_CANONICAL, 'set_theme']);
+  assert.deepStrictEqual(filtered.tools, ['get_browser_state', 'list_skills', 'read_page', 'wait', 'set_theme']);
   assert.deepStrictEqual(filtered.reason.recent, ['set_theme']);
 
   // 只有未知文本 + recentTools：≤ maxTools，结果 = 核心 + 最近使用
   const recentOnly = selectTools({
     text: '随便聊聊',
     recentTools: ['get_response_body', 'open_tab', 'set_font'],
-    maxTools: 8,
+    maxTools: 11,
   });
-  assertBasicInvariants(recentOnly, { maxTools: 8 }, '仅 recent');
-  assert.strictEqual(recentOnly.tools.length, 8);
+  assertBasicInvariants(recentOnly, { maxTools: 11 }, '仅 recent');
+  assert.strictEqual(recentOnly.tools.length, 11);
   assert.deepStrictEqual(recentOnly.reason.intentGroups, []);
   for (const name of ['get_response_body', 'open_tab', 'set_font']) assert.ok(recentOnly.tools.includes(name));
 
-  // recentTools 超过预算时按最近优先保留（核心 5 个 + 剩余 3 个名额）
+  // recentTools 超过预算时按最近优先保留（核心 8 个 + 剩余 3 个名额）
   const manyRecent = selectTools({
     text: '',
     recentTools: TOOL_NAMES.slice().reverse(),
-    maxTools: 8,
+    maxTools: 11,
   });
-  assertBasicInvariants(manyRecent, { maxTools: 8 }, 'recent 超预算');
-  assert.strictEqual(manyRecent.tools.length, 8);
+  assertBasicInvariants(manyRecent, { maxTools: 11 }, 'recent 超预算');
+  assert.strictEqual(manyRecent.tools.length, 11);
   assert.deepStrictEqual(manyRecent.reason.recent, TOOL_NAMES.slice().reverse().filter(name => !CORE_TOOLS.includes(name)).slice(0, 3));
 }
 
 function testAvailableFiltering() {
   const available = ['get_browser_state', 'get_network_requests', 'get_response_body', 'set_theme', 'add_bookmark', 'unknown_tool', 'get_tool_output'];
   const result = selectTools({ text: '设置主题 查看网络请求 添加书签', available });
-  assertBasicInvariants(result, { maxTools: 15, available }, 'available 过滤');
+  assertBasicInvariants(result, { maxTools: 18, available }, 'available 过滤');
   assert.ok(result.tools.every(name => available.includes(name)), '结果必须全部 ∈ available');
   assert.ok(!result.tools.includes('unknown_tool'));
   assert.deepStrictEqual(result.tools, ['get_browser_state', 'get_network_requests', 'get_response_body', 'set_theme', 'add_bookmark', 'get_tool_output']);
@@ -316,7 +322,7 @@ function testAvailableFiltering() {
   // 只读模式场景：available 仅 R0/R1 工具，结果不得超出
   const readonlyAvailable = ['get_browser_state', 'read_page', 'wait', 'list_skills', 'search_history', 'set_theme', 'zoom_page'];
   const readonly = selectTools({ text: '清除历史记录 添加书签 点击 登录', available: readonlyAvailable });
-  assertBasicInvariants(readonly, { maxTools: 15, available: readonlyAvailable }, '只读 available');
+  assertBasicInvariants(readonly, { maxTools: 18, available: readonlyAvailable }, '只读 available');
   assert.deepStrictEqual(readonly.tools, ['get_browser_state', 'search_history', 'list_skills', 'read_page', 'wait']);
   assert.ok(!readonly.tools.includes('clear_history'), '只读可用集不含 R3 的 clear_history，不得下发');
   assert.ok(!readonly.tools.includes('add_bookmark'), '只读可用集不含 add_bookmark，不得下发');
@@ -352,13 +358,13 @@ function testMaxToolsClamp() {
     assert.ok(result.tools.length <= MAX_MAX_TOOLS, `maxTools=${value} 应夹取到 ${MAX_MAX_TOOLS}`);
     assert.strictEqual(result.tools.length, MAX_MAX_TOOLS, '命中全部意图组时 maxTools 夹取到 44 应召回全部工具');
   }
-  // 非法值回退默认 15
+  // 非法值回退默认 18
   for (const value of [undefined, null, NaN, Infinity, -Infinity, '15', 'abc', {}, []]) {
     const result = selectTools({ text, maxTools: value });
-    assert.strictEqual(result.tools.length, 15, `非法 maxTools=${String(value)} 应回退默认 15`);
+    assert.strictEqual(result.tools.length, 18, `非法 maxTools=${String(value)} 应回退默认 18`);
   }
   // 小数向下取整
-  assert.strictEqual(selectTools({ text, maxTools: 15.9 }).tools.length, 15);
+  assert.strictEqual(selectTools({ text, maxTools: 18.9 }).tools.length, 18);
   assert.strictEqual(selectTools({ text, maxTools: 10.9 }).tools.length, 10);
   // 非对象 options 安全
   assert.deepStrictEqual(selectTools().tools, CORE_CANONICAL);
@@ -369,7 +375,7 @@ function testDeterminismAndImmutability() {
   const options = {
     text: '帮我设置深色主题，然后查看网络请求并点击登录按钮',
     recentTools: ['run_page_script', 'get_response_body'],
-    maxTools: 15,
+    maxTools: 18,
     available: [...TOOL_NAMES, 'get_tool_output'],
   };
   deepFreeze(options);
@@ -401,9 +407,9 @@ function testPerformance() {
   const text = '请帮我设置主题并查看网络请求，然后点击登录按钮，再添加书签、搜索历史、读取页面内容。'.repeat(20);
   const started = process.hrtime.bigint();
   let last;
-  for (let i = 0; i < 2000; i++) last = selectTools({ text, recentTools: ['read_page', 'run_page_script'], maxTools: 15 });
+  for (let i = 0; i < 2000; i++) last = selectTools({ text, recentTools: ['read_page', 'run_page_script'], maxTools: 18 });
   const ms = Number(process.hrtime.bigint() - started) / 1e6;
-  assert.ok(last.tools.length <= 15);
+  assert.ok(last.tools.length <= 18);
   console.log('[perf] selectTools x2000: ' + ms.toFixed(2) + 'ms（平均 ' + (ms / 2000).toFixed(4) + 'ms/次）');
   assert.ok(ms / 2000 < 2, `selectTools 平均耗时应远小于 2ms，实测 ${(ms / 2000).toFixed(4)}ms`);
 }

@@ -3,7 +3,7 @@
 /**
  * C3 工具路由（纯函数模块，CommonJS，不依赖 Electron）。
  *
- * 目标：单次请求下发的工具 schema 不超过 TOKEN_BUDGET.toolRouting.maxTools（默认 15）个，
+ * 目标：单次请求下发的工具 schema 不超过 TOKEN_BUDGET.toolRouting.maxTools（默认 18）个，
  * 按「固定核心工具 → 最近使用（recentTools）→ 意图命中的工具组（固定组顺序）」优先级召回，
  * 最终按 src/shared/agent-tool-meta.js 的 TOOL_NAMES 规范顺序输出，保证同一选择得到逐字节稳定的 schema 前缀（利于 Prompt 缓存）。
  *
@@ -14,14 +14,19 @@ const { TOKEN_BUDGET } = require('../shared/agent-budget');
 const { TOOL_META, TOOL_NAMES, TOOLS_BY_GROUP, TOOL_GROUP_LIST } = require('../shared/agent-tool-meta');
 const { promptPrefixHash } = require('./agent-prompt');
 
-const DEFAULT_MAX_TOOLS = TOKEN_BUDGET.toolRouting.maxTools; // 15
+const DEFAULT_MAX_TOOLS = TOKEN_BUDGET.toolRouting.maxTools; // 18
 const MIN_MAX_TOOLS = 5;
 const MAX_MAX_TOOLS = TOOL_NAMES.length; // 44
 
 // 固定核心工具：无论用户说什么都会下发（仅当 available 包含时；get_tool_output 由 C2 artifact 工具提供，暂不在 TOOL_NAMES 时自动跳过）。
+// 页面交互工具（click_element / type_text / scroll_page）与 read_page 配套：用户只说“查看某页面内容”时
+// 也需要自主点击菜单、切换城市/选项或滚动页面，不能依赖用户文本出现“点击”等关键词才下发。
 const CORE_TOOLS = Object.freeze([
   'get_browser_state',
   'read_page',
+  'click_element',
+  'type_text',
+  'scroll_page',
   'wait',
   'list_skills',
   'get_tool_output',
@@ -136,7 +141,7 @@ function matchIntentGroups(text) {
  * @param {object} [options]
  * @param {string} [options.text] 用户最新消息（可含历史拼接文本）
  * @param {string[]} [options.recentTools] 最近使用过的工具名，按最近优先
- * @param {number} [options.maxTools] 工具数量上限，非法值回退默认 15，夹取到 [5, TOOL_NAMES.length]
+ * @param {number} [options.maxTools] 工具数量上限，非法值回退默认 18，夹取到 [5, TOOL_NAMES.length]
  * @param {string[]} [options.available] 可用工具名数组，默认全部 TOOL_NAMES
  * @returns {{ tools: string[], groups: string[], reason: { intentGroups: string[], core: string[], recent: string[] }, hash: string }}
  *   - tools：最终下发的工具名，按 TOOL_NAMES 规范顺序排序；

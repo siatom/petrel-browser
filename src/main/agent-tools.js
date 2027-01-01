@@ -9,8 +9,8 @@ const SYSTEM_PROMPT = `你是 Petrel 浏览器（中文名：海燕）内置的 
 
 工作规则：
 1. 只能通过提供的工具获取信息和执行操作，不要臆测工具结果，每次调用后等待结果再决定下一步。
-2. 用户的问题默认以当前页面为上下文。需要了解页面内容时，先调用 read_page 获取正文和可交互元素列表；元素带有 ref 编号，click_element 和 type_text 通过 ref 定位元素。
-3. 页面跳转、点击或输入后页面可能发生变化，再次操作前应重新调用 read_page 获取最新的 ref。
+2. 用户的问题默认以当前页面为上下文。需要了解页面内容或操作页面时，先调用 read_page 获取正文和可交互元素列表；元素带有 ref 编号，click_element 和 type_text 通过 ref 定位元素。没有 href 的链接、菜单项、选项卡等通过脚本绑定点击事件的元素也会出现在元素列表中。
+3. 页面跳转、点击或输入后页面可能通过异步请求更新内容，再次操作或读取前应重新调用 read_page 获取最新的内容和 ref；若仍显示加载状态，先调用 wait 等待。
 4. 涉及浏览器设置（主题、语言、字体、广告拦截、安全设置、性能、缩放、书签栏、面板开关、标签页、书签与书签文件夹增删改移动、历史记录等）时，使用对应的浏览器控制工具。安全设置包括 HTTPS 优先、安全 DNS（DoH）、防跟踪信号、第三方 Cookie 拦截、退出清理与密码保护。
 5. 如果当前没有打开网页，页面相关工具会返回错误，请如实告知用户。
 6. 工具返回错误时，根据错误信息调整参数重试，或向用户说明原因。
@@ -290,7 +290,7 @@ const TOOLS = [
   },
   {
     name: 'read_page',
-    description: '读取当前网页：返回标题、网址、正文文本和可交互元素列表（每个元素带 ref 编号，用于 click_element / type_text）。',
+    description: '读取当前网页：返回标题、网址、正文文本和可交互元素列表（每个元素带 ref 编号，用于 click_element / type_text；包含无 href 的链接和 cursor:pointer 的可点击容器）。',
     parameters: {
       type: 'object',
       properties: {
@@ -302,7 +302,7 @@ const TOOLS = [
   },
   {
     name: 'click_element',
-    description: '点击当前网页中指定 ref 的元素。',
+    description: '点击当前网页中指定 ref 的元素（包括没有 href 的链接和脚本绑定的菜单项）。',
     parameters: {
       type: 'object',
       properties: { ref: { type: 'string', description: 'read_page 返回的元素 ref 编号' } },
@@ -523,15 +523,68 @@ function readPageScript(args) {
   const clean = value => String(value ?? '').replace(/\s+/g, ' ').trim();
   for (const el of document.querySelectorAll('[data-petrel-agent-ref]')) el.removeAttribute('data-petrel-agent-ref');
   const text = clean(root.innerText || '').slice(0, maxLength);
-  const selector = 'a[href],button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="searchbox"],[role="checkbox"],[role="tab"],[contenteditable="true"],[contenteditable=""],[onclick]';
+  const selector = 'a,button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="searchbox"],[role="checkbox"],[role="radio"],[role="tab"],[role="menuitem"],[role="option"],[role="switch"],[role="combobox"],[tabindex]:not([tabindex="-1"]),[contenteditable="true"],[contenteditable=""],[onclick]';
+  const isVisible = el => {
+    try {
+      const rect = el.getBoundingClientRect();
+      if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+      const style = getComputedStyle(el);
+      if (!style || style.visibility === 'hidden' || style.visibility === 'collapse' || style.display === 'none' || style.opacity === '0') return false;
+    } catch {
+      return false;
+    }
+    return el.getAttribute('aria-hidden') !== 'true';
+  };
+  const explicitNodes = Array.from(root.querySelectorAll(selector));
+  const interactiveSet = new Set(explicitNodes);
+  const candidates = explicitNodes.slice();
+  const visited = new Set(explicitNodes);
+  // 许多站点用 a 无 href、li/div/span 等绑定点击事件（如 jQuery/Vue 菜单），仅靠语义选择器会漏掉这些可点击元素。
+  // 追加 cursor:pointer 的可见元素作为补充候选，按 DOM 顺序合并，并限制扫描规模避免大页面卡顿。
+  const skipTags = new Set(['html', 'head', 'meta', 'link', 'title', 'script', 'style', 'option', 'optgroup', 'br', 'hr']);
+  const allNodes = typeof root.getElementsByTagName === 'function' ? root.getElementsByTagName('*') : [];
+  let scanned = 0;
+  for (let i = 0; i < allNodes.length && candidates.length < 160; i++) {
+    if (scanned >= 5000) break;
+    const el = allNodes[i];
+    if (!el || el.nodeType !== 1 || visited.has(el)) continue;
+    visited.add(el);
+    scanned += 1;
+    const tagName = String(el.tagName || '').toLowerCase();
+    if (skipTags.has(tagName)) continue;
+    let ancestor = el.parentElement;
+    let nested = false;
+    while (ancestor && ancestor !== root && ancestor !== document.body) {
+      if (interactiveSet.has(ancestor)) { nested = true; break; }
+      ancestor = ancestor.parentElement;
+    }
+    if (nested) continue;
+    if (typeof el.querySelector === 'function') {
+      try { if (el.querySelector(selector)) continue; } catch {}
+    }
+    if (!isVisible(el)) continue;
+    let cursor = '';
+    try { cursor = getComputedStyle(el).cursor; } catch {}
+    if (cursor !== 'pointer') continue;
+    candidates.push(el);
+  }
+  if (candidates.length > 1 && typeof candidates[0].compareDocumentPosition === 'function') {
+    candidates.sort((a, b) => {
+      if (a === b) return 0;
+      const pos = a.compareDocumentPosition(b);
+      if (pos & 4) return -1;
+      if (pos & 2) return 1;
+      return 0;
+    });
+  }
   const elements = [];
   let count = 0;
-  for (const el of root.querySelectorAll(selector)) {
+  for (const el of candidates) {
     if (elements.length >= 80) break;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) continue;
     const style = getComputedStyle(el);
-    if (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0') continue;
+    if (style.visibility === 'hidden' || style.visibility === 'collapse' || style.display === 'none' || style.opacity === '0') continue;
     if (el.disabled || el.getAttribute('aria-hidden') === 'true') continue;
     const tag = el.tagName.toLowerCase();
     const ref = String(++count);
