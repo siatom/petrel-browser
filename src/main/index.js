@@ -26,7 +26,8 @@ const { createAdblockPopup } = require('./adblock-popup');
 const { createFindPopup } = require('./find-popup');
 const { createAdBlock } = require('./adblock');
 const { createFullscreenExit } = require('./fullscreen-exit');
-const { applyPagePermissionPolicy } = require('./page-capabilities');
+const { applyPagePermissionPolicy, isDocumentPictureInPictureRequest } = require('./page-capabilities');
+const { openDocumentPictureInPicture, closeDocumentPictureInPicture, closeAllDocumentPictureInPicture } = require('./document-pip');
 const { readerState, canReadPage } = require('./reader');
 const { defaultFontSettings, isDefaultFontSettings, normalizeFontSettings, loadFontSettings, saveFontSettings, fontWebPreferences, cdpFontSizes, cdpFontFamilies } = require('./font-settings');
 const { listSystemFonts } = require('./font-list');
@@ -58,8 +59,6 @@ const {
 const { t } = i18n;
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'petrel', privileges: { standard: true, secure: true } }]);
-// Electron 尚不支持承载 Document Picture-in-Picture 窗口，关闭该 API 让站点回退到原生视频画中画（requestPictureInPicture）。
-app.commandLine.appendSwitch('disable-features', 'DocumentPictureInPictureAPI');
 
 const isMac = process.platform === 'darwin';
 const pendingExternalUrls = [];
@@ -3658,10 +3657,24 @@ function ensureView(tab) {
     layout();
     publish();
   });
-  page.setWindowOpenHandler(({ url, disposition }) => {
-    const target = httpUrl(url);
-    if (target) createTab(target, disposition !== 'background-tab', tab.incognito);
+  let documentPipPending = false;
+  page.setWindowOpenHandler(details => {
+    documentPipPending = false;
+    if (isDocumentPictureInPictureRequest(details)) {
+      documentPipPending = true;
+      return { action: 'allow' };
+    }
+    const target = httpUrl(details.url);
+    if (target) createTab(target, details.disposition !== 'background-tab', tab.incognito);
     return { action: 'deny' };
+  });
+  // Electron 尚无原生 Document PiP 承载：阻止内部监听逻辑拒绝该请求，改为由独立置顶窗口托管子 WebContents。
+  page.prependListener('-add-new-contents', (event, contents, disposition) => {
+    if (!documentPipPending) return;
+    documentPipPending = false;
+    if (disposition !== 'other' || !contents) return;
+    event.preventDefault = () => {};
+    openDocumentPictureInPicture({ opener: page, contents });
   });
   page.on('will-navigate', (event, url) => {
     if (!httpUrl(url) && !internalPage(url)) {
@@ -3798,6 +3811,7 @@ function ensureView(tab) {
   });
   page.on('destroyed', () => {
     if (htmlFullscreenTab === tab) htmlFullscreenTab = null;
+    closeDocumentPictureInPicture(page);
     // 休眠时会主动销毁旧视图，忽略其销毁事件，避免影响随后重建的新视图。
     if (tab.view?.webContents !== page) return;
     tab.iconRequest = undefined;
@@ -4405,6 +4419,7 @@ app.whenReady().then(async () => {
   window.on('focus', () => agentEvents.publish(AGENT_EVENTS.WINDOW_FOCUS, { focused: true }));
   window.on('blur', () => agentEvents.publish(AGENT_EVENTS.WINDOW_FOCUS, { focused: false }));
   window.on('closed', () => {
+    closeAllDocumentPictureInPicture();
     stopFullscreenWatch();
     stopPerformanceMonitor();
     // A4/P4：卸载降级信号并停止采集。
