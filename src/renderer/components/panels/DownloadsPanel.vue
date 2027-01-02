@@ -23,6 +23,7 @@ const copiedId = ref('');
 const toast = ref('');
 const engines = ref<DownloadEnginesState | null>(null);
 const enginesBusy = ref(false);
+const enginesFailed = ref(false);
 let toastTimer: number | undefined;
 let copiedTimer: number | undefined;
 
@@ -94,6 +95,7 @@ const activeEngines = computed<DownloadEngineState[]>(() => {
 });
 const hasEngine = computed(() => activeEngines.value.length > 0);
 const engineSummary = computed(() => {
+  if (enginesFailed.value) return t('downloadEngines.readFailed');
   if (!activeEngines.value.length) return t('downloadEngines.nativeLabel');
   return activeEngines.value.map(engine => (engine.version ? engine.label + ' ' + engine.version : engine.label)).join(' › ');
 });
@@ -182,7 +184,17 @@ async function refreshEngines(action: 'read' | 'refresh'): Promise<void> {
   enginesBusy.value = true;
   try {
     const result = await bridge.manageDownloadEngines(action);
+    if (result.error) {
+      enginesFailed.value = true;
+      engines.value = null;
+      return;
+    }
+    enginesFailed.value = false;
     if (result.state) engines.value = result.state;
+  } catch {
+    // IPC 失败（窗口销毁等）不允许冒泡成未捕获拒绝：清空摘要并给出提示文案。
+    enginesFailed.value = true;
+    engines.value = null;
   } finally {
     enginesBusy.value = false;
   }
@@ -247,7 +259,7 @@ onBeforeUnmount(() => {
         >
       </label>
 
-      <div id="download-engine" class="download-controls" :class="{ 'is-unavailable': !!engines && !hasEngine }">
+      <div id="download-engine" class="download-controls" :class="{ 'is-unavailable': enginesFailed || (!!engines && !hasEngine) }">
         <span class="download-engine-dot" :class="{ 'is-ok': hasEngine, 'is-busy': enginesBusy }" aria-hidden="true"></span>
         <span class="download-engine-label">{{ t('downloadEngines.sectionTitle') }}</span>
         <span class="download-engine-detail">

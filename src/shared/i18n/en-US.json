@@ -1471,7 +1471,7 @@
   "downloadEngines.resetPath": "Reset to default",
   "downloadEngines.resetPathLabel": "Reset the {engine} path",
   "downloadEngines.envHint": "Using {engine} from the {env} environment variable.",
-  "downloadEngines.credentialsHint": "The gopeed CLI cannot send cookies, a user agent, or a proxy; it is only used when the download needs no credentials and no proxy is configured.",
+  "downloadEngines.credentialsHint": "The current implementation does not pass cookies, a user agent, or a proxy to gopeed; it is only used when the download needs no credentials and no proxy is configured.",
   "downloadEngines.nativeLabel": "Built-in downloader (Chromium)",
   "downloadEngines.nativeHint": "Always enabled and always the final fallback",
   "downloadEngines.statusAvailable": "Available",

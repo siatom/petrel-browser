@@ -1,7 +1,7 @@
 'use strict';
 
-// gopeed 引擎适配器：gopeed CLI 无配置文件、无 Cookie/UA/Proxy 参数，
-// 因此只适用于「无 cookie 且未配置代理」的 http(s) GET（过滤在 supports 里体现）。
+// gopeed 引擎适配器：gopeed CLI 无配置文件，命令行不接受 Cookie/User-Agent，
+// 当前实现也不向其传代理，因此只适用于「无 cookie 且未配置代理」的 http(s) GET（过滤在 supports 里体现）。
 const fs = require('node:fs/promises');
 const { existsSync, readdirSync, statSync } = require('node:fs');
 const path = require('node:path');
@@ -31,21 +31,30 @@ function mentionsGopeed(text) {
   return /gopeed/i.test(String(text ?? ''));
 }
 
-// --help 输出：含 gopeed 字样，或同时出现 -D 与 -C 选项（有些构建不打印程序名）。
+// --help 输出：必须含 gopeed 字样，且带 gopeed 的命令行特征（-D 与 -C 选项或 usage 段）。
+// 只凭 -D/-C 不足以认定（其它 CLI 也可能有同名短选项）。
 function looksLikeGopeedHelp(text) {
   const raw = String(text ?? '');
-  if (mentionsGopeed(raw)) return true;
-  return /\s-D[\s,]/.test(raw) && /\s-C[\s,]/.test(raw);
+  if (!mentionsGopeed(raw)) return false;
+  return (/\s-D[\s,]/.test(raw) && /\s-C[\s,]/.test(raw)) || /\busage\b/i.test(raw);
 }
+
+// 解析预算：畸形输入（大量 '}'）下内层扫描会退化为 O(n²)，限制单次解析的字符检查总量。
+const PARSE_BUDGET = 200000;
 
 // 从 stdout/stderr 里挑最后一个可解析的 JSON 对象（容忍进度条 \r 噪声与多行日志）。
 // 用花括号配对确定对象边界：gopeed 的 JSON 是嵌套的（files[] 里还有对象），
 // 只按「最后一个 { 到最后一个 }」取子串会切在嵌套对象中间而解析失败。
 function parseGopeedOutput(text) {
   const raw = String(text || '');
-  for (let end = raw.lastIndexOf('}'); end >= 0; end = raw.lastIndexOf('}', end - 1)) {
+  let budget = PARSE_BUDGET;
+  // end 从 > 0 起步并逐字符递减：避免 raw[0] === '}' 时 lastIndexOf('}', -1) 被钳回 0 造成死循环。
+  // index 0 起始的合法 JSON 由内层扫描到 index 0 的 '{' 命中（depth 归零），不会被漏掉。
+  for (let end = raw.lastIndexOf('}'); end > 0; end--) {
+    if (raw[end] !== '}') continue;
     let depth = 0;
     for (let index = end; index >= 0; index--) {
+      if (--budget < 0) return { ok: false, status: '', files: [] };
       const char = raw[index];
       if (char === '}') depth++;
       else if (char === '{') {
@@ -150,6 +159,7 @@ function createGopeedAdapter(options = {}) {
   }
 
   // 依次尝试 --version / version / --help（不同构建的输出与退出码不一致）。
+  // 超时说明二进制挂死：立即停止后续尝试（避免最坏 3×5s）；ENOENT 同样只需试一次。
   async function check(command) {
     let failure = 'notRecognized';
     for (const args of [['--version'], ['version'], ['--help']]) {
@@ -157,7 +167,7 @@ function createGopeedAdapter(options = {}) {
       const result = await runProcess({ command, args, spawn: spawnImpl, timeoutMs: checkTimeoutMs });
       if (result.timedOut) {
         failure = 'timeout';
-        continue;
+        break;
       }
       if (result.error) {
         failure = result.error.code === 'ENOENT' ? 'notFound' : 'failed';
@@ -167,9 +177,12 @@ function createGopeedAdapter(options = {}) {
       const text = String(result.stdout || '') + '\n' + String(result.stderr || '');
       if (result.code === 0) {
         const version = parseGopeedVersion(text);
-        if (version || mentionsGopeed(text) || (isHelp && looksLikeGopeedHelp(text))) {
-          return { available: true, version, error: '' };
+        if (isHelp) {
+          if (looksLikeGopeedHelp(text)) return { available: true, version, error: '' };
+          failure = mentionsGopeed(text) ? 'broken' : 'notRecognized';
+          continue;
         }
+        if (version || mentionsGopeed(text)) return { available: true, version, error: '' };
         failure = 'notRecognized';
         continue;
       }

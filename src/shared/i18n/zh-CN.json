@@ -1471,7 +1471,7 @@
   "downloadEngines.resetPath": "恢复默认",
   "downloadEngines.resetPathLabel": "恢复默认 {engine} 路径",
   "downloadEngines.envHint": "当前使用环境变量 {env} 指定的 {engine}。",
-  "downloadEngines.credentialsHint": "gopeed 命令行不支持 Cookie、User-Agent 和代理，仅当下载无需凭据且未配置代理时才会使用它。",
+  "downloadEngines.credentialsHint": "当前实现不向 gopeed 传递 Cookie、User-Agent 和代理，仅当下载无需凭据且未配置代理时才会使用它。",
   "downloadEngines.nativeLabel": "内置下载（Chromium）",
   "downloadEngines.nativeHint": "始终启用，固定在最后兜底",
   "downloadEngines.statusAvailable": "可用",

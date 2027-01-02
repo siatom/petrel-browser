@@ -130,6 +130,11 @@ async function transfer({ url, destination, expectedSize, mimeType, cookies, use
         interrupted = true;
         child.kill();
       });
+      // 暂停可能发生在 spawn 之前的 await 窗口里（onPause 不会补发）：此时立即补杀，避免白跑。
+      if (control.paused) {
+        interrupted = true;
+        child.kill();
+      }
       child.stdin.on('error', () => {});
       child.stdin.end(url + '\n  out=download\n');
       child.stderr.resume();

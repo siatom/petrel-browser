@@ -66,15 +66,20 @@ test('loadEngineSettings：文件缺失 + 有 legacy 时迁移 aria2c 路径', (
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('loadEngineSettings：legacy 为空时不标记需要删除的旧文件', () => {
+test('loadEngineSettings：legacy 为空文件时仍回传 legacyFile 以便迁移后删除（不带走空路径）', () => {
   const dir = makeTempDir();
   const file = path.join(dir, 'download-engines.json');
   const legacyFile = path.join(dir, 'aria2c-path');
   fs.writeFileSync(legacyFile, '   \n', 'utf8');
   const loaded = loadEngineSettings(file, { legacyFile });
   assert.equal(loaded.migrated, true);
-  assert.equal(loaded.legacyFile, '');
+  // 只要旧文件可读就交给调用方删除，否则空文件会永久残留在 userData 里
+  assert.equal(loaded.legacyFile, legacyFile);
   assert.equal(loaded.settings.paths.aria2c, '');
+  // 旧文件不存在时不回传
+  const gone = loadEngineSettings(file, { legacyFile: path.join(dir, 'missing-legacy') });
+  assert.equal(gone.migrated, true);
+  assert.equal(gone.legacyFile, '');
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

@@ -136,7 +136,11 @@ function createCurlAdapter(options = {}) {
       }).catch(() => {});
     }, interval);
     timer.unref?.();
-    return { stop() { stopped = true; clearInterval(timer); } };
+    return {
+      stop() { stopped = true; clearInterval(timer); },
+      // 删档重新下载时（单流 exit 33/416 兜底）把峰值与基线归零，避免进度停在旧高位不下。
+      reset() { peak = 0; previous = 0; previousAt = Date.now(); },
+    };
   }
 
   async function countDirBytes(directory) {
@@ -189,8 +193,8 @@ function createCurlAdapter(options = {}) {
       return { mode: 'multi', total, seedFile: output };
     }
     if (sample.http === 200) return { mode: 'complete', file: output, size: sample.size };
-    if (sample.http === 416) return { mode: 'single', total: expectedSize };
-    if (sample.http >= 400) throw codedError('httpStatus', 'HTTP ' + sample.http, { status: sample.http });
+    // 4xx（含 416）在这里到不了：配置带 fail，非 2xx 一定以 exit 22 结束并在上面先抛 httpStatus(status)。
+    // 416 不在 chain 的 TERMINAL_HTTP 里，因此会由链继续尝试下一个引擎（不降级成单流）。
     return { mode: 'single', total: expectedSize };
   }
 
@@ -241,6 +245,15 @@ function createCurlAdapter(options = {}) {
     });
     const queue = rangePlan.parts.slice();
     let failure = null;
+    // 联动中止：任一 worker 失败即 abort 这个局部控制器，把其它在途 curl 立刻杀掉，
+    // 不必等它们把手上的分片跑完（也不触碰用户的 control，硬约束「只读 control.signal」不变）。
+    const local = new AbortController();
+    const childControl = {
+      signal: AbortSignal.any([control.signal, local.signal]),
+      get paused() { return control.paused; },
+      onPause: handler => control.onPause(handler),
+      waitIfPaused: () => control.waitIfPaused(),
+    };
 
     // 下载单个分片：have 是「该片已有的字节数」（0..part.length），续传区间由 curl-plan 计算。
     async function downloadPart(part) {
@@ -260,7 +273,7 @@ function createCurlAdapter(options = {}) {
           url, output: segPath, range: range.from + '-' + range.to, cookieFile, userAgent, proxy,
           writeOut: WRITE_OUT_RANGE, limits,
         }), { mode: 0o600 });
-        const result = await runCurl({ command, configPath, control });
+        const result = await runCurl({ command, configPath, control: childControl });
         await commitSeg(partPath, segPath);
         if (result.aborted) throw codedError('cancelled', 'aborted');
         if (result.paused) {
@@ -296,7 +309,9 @@ function createCurlAdapter(options = {}) {
           try {
             await downloadPart(part);
           } catch (error) {
-            failure = error;
+            // 第一个失败者说了算：保留它的原始错误码（例如 httpStatus 404），并立刻中止其它在途分片。
+            if (!failure) failure = error;
+            local.abort();
             return;
           }
         }
@@ -305,8 +320,8 @@ function createCurlAdapter(options = {}) {
       poller.stop();
     }
 
-    if (control.signal.aborted) throw codedError('cancelled', 'aborted');
     if (failure) throw failure;
+    if (control.signal.aborted) throw codedError('cancelled', 'aborted');
 
     await mergeParts(rangePlan.parts.map(part => partPathOf(part.index)), staging);
     const merged = await fileSize(staging);
@@ -338,20 +353,33 @@ function createCurlAdapter(options = {}) {
         }), { mode: 0o600 });
         const result = await runCurl({ command, configPath, control });
         if (result.aborted) throw codedError('cancelled', 'aborted');
+        // 暂停恰好落在文件已下完：直接视为完成（交给 finalizeStaged），避免恢复后 -C - 越界报 416/22。
+        if (result.paused && expectedSize > 0 && (await fileSize(staging)) >= expectedSize) break;
         if (result.paused) {
           resume = true;
           attempt--;
           continue;
         }
         if (result.code === 0) break;
-        // 实测：不支持 Range 的服务器对 -C - 返回 exit 33 → 删掉半成品从头再下一次（不计引擎失败）。
-        if (resume && (result.code === 33 || result.code === 36)) {
+        const sample = parseWriteOut(result.stdout);
+        // 续传已越过文件末尾：curl 报 416（exit 22）。文件其实已完整就直接完成，否则删档重下。
+        if (resume && result.code === 22 && sample.http === 416) {
+          if (expectedSize > 0 && (await fileSize(staging)) >= expectedSize) break;
           await fsx.rm(staging, { force: true });
+          poller.reset();
           resume = false;
           attempt--;
           continue;
         }
-        throw classifyCurlExit(result, parseWriteOut(result.stdout));
+        // 实测：不支持 Range 的服务器对 -C - 返回 exit 33 → 删掉半成品从头再下一次（不计引擎失败）。
+        if (resume && (result.code === 33 || result.code === 36)) {
+          await fsx.rm(staging, { force: true });
+          poller.reset();
+          resume = false;
+          attempt--;
+          continue;
+        }
+        throw classifyCurlExit(result, sample);
       }
     } finally {
       poller.stop();

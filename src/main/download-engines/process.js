@@ -102,6 +102,11 @@ function runProcess({ command, args = [], control, spawn: spawnImpl = spawn, tim
       };
       control.signal.addEventListener('abort', onAbort, { once: true });
       if (control.signal.aborted) onAbort();
+      // 暂停可能发生在 spawn 之前的 await 窗口里（onPause 不会补发）：此时立即补杀，避免白跑一整片。
+      if (!aborted && control.paused) {
+        paused = true;
+        kill();
+      }
     }
 
     if (timeoutMs > 0) {

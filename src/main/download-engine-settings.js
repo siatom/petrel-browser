@@ -54,16 +54,19 @@ function loadEngineSettings(file, { legacyFile } = {}) {
     }
   }
   let legacy = '';
+  let legacyExists = false;
   if (legacyFile) {
     try {
       legacy = normalizeCommand(fs.readFileSync(legacyFile, 'utf8'));
+      legacyExists = true;
     } catch {
       legacy = '';
     }
   }
   const settings = defaultEngineSettings();
   if (legacy) settings.paths.aria2c = legacy;
-  return { settings, message: '', migrated: true, legacyFile: legacy ? legacyFile : '' };
+  // 旧文件只要可读就回传（内容为空也要交给调用方删除），否则空文件会永久残留在 userData 里。
+  return { settings, message: '', migrated: true, legacyFile: legacyExists ? legacyFile : '' };
 }
 
 // 原子写：先写同目录 tmp 再 renameSync 覆盖。写失败直接抛出，由控制器转成 saveFailed 文案。

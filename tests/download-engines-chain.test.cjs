@@ -77,6 +77,7 @@ function makeHarness(options = {}) {
   session.resolveProxy = options.resolveProxy || (async () => options.proxyRule || 'DIRECT');
   const window = new EventEmitter();
   const published = [];
+  const progressPatches = [];
   const doneRows = [];
   const startRows = [];
   const downloads = createDownloads({
@@ -89,11 +90,11 @@ function makeHarness(options = {}) {
     engines: { list: () => options.candidates || [] },
     downloadOptions: () => ({ directory, ask: false }),
     publish: rows => published.push(rows),
-    publishProgress: () => {},
+    publishProgress: patches => progressPatches.push(...patches),
     onStart: row => startRows.push({ ...row }),
     onDone: row => doneRows.push({ ...row }),
   });
-  return { directory, session, window, downloads, published, startRows, doneRows };
+  return { directory, session, window, downloads, published, progressPatches, startRows, doneRows };
 }
 
 function emitDownload(session, item, contents = { id: 1 }) {
@@ -388,4 +389,31 @@ test('代理规则传给适配器：gopeed 在配置了代理时被动态过滤�
   assert.equal(gopeed.calls.supports.at(-1).proxy, 'http://127.0.0.1:7890');
   assert.equal(gopeed.calls.transfer, 0);
   assert.equal(contents.called, true);
+});
+
+test('大于 2 GiB 的进度样本不被 32 位截断：row 与 browser:download-progress 推送保留原值', async () => {
+  let release = null;
+  const engine = fakeEngine('aria2c', {
+    transfer: context => new Promise(resolve => {
+      context.progress({ received: 3_000_000_000, total: 4_000_000_000, connections: 4, speed: 0 });
+      release = () => resolve(4_000_000_000);
+    }),
+  });
+  const h = makeHarness({ candidates: [engine] });
+  emitDownload(h.session, makeItem({ total: 4_000_000_000 }), { id: 19, downloadURL: () => {} });
+  await flushTicks();
+  const row = h.downloads.get(h.startRows[0].id).row;
+  assert.equal(row.received, 3_000_000_000);
+  assert.equal(row.total, 4_000_000_000);
+  // 等一次进度节流（PROGRESS_INTERVAL = 250ms）后的推送
+  for (let i = 0; i < 80 && !h.progressPatches.some(patch => patch.received === 3_000_000_000); i++) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  const patch = h.progressPatches.find(item => item.received === 3_000_000_000);
+  assert.ok(patch, '进度推送里应保留 3000000000：' + JSON.stringify(h.progressPatches));
+  assert.equal(patch.total, 4_000_000_000);
+  release();
+  await flushTicks();
+  assert.equal(row.state, 'completed');
+  assert.equal(row.received, 4_000_000_000);
 });

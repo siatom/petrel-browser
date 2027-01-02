@@ -59,13 +59,15 @@ function createDownloadEnginesController(deps = {}) {
     };
   }
 
-  // overrides 里的引擎按「用户刚填写的命令」探测（不落盘），其余命中缓存。
-  async function stateFor({ force = false, overrides = {} } = {}) {
+  // probes：调用方刚探测过的结果（{ [id]: { command, result } }），直接复用，避免同一次操作重复 spawn。
+  // 其余引擎按当前设置解析命令并命中缓存（force=true 时才重新探测）。
+  async function stateFor({ force = false, probes = {} } = {}) {
     const order = settings.order.slice();
     const resolved = await Promise.all(order.map(async id => {
-      const override = overrides[id];
-      const command = override || commandFor(id);
-      const result = await probe(id, command, { force: force || !!override });
+      const preset = probes[id];
+      if (preset) return [id, preset.command, preset.result];
+      const command = commandFor(id);
+      const result = await probe(id, command, { force });
       return [id, command, result];
     }));
     const engines = {};
@@ -75,6 +77,11 @@ function createDownloadEnginesController(deps = {}) {
 
   function persist(next) {
     const normalized = normalizeEngineSettings(next);
+    if (!settingsFile) {
+      // 尚未 load()（没有落盘路径）：直接拒绝，避免把 .tmp 写进进程 CWD。
+      settingsMessage = t('downloadEngines.saveFailed');
+      return false;
+    }
     try {
       saveEngineSettings(settingsFile, normalized);
       settings = normalized;
@@ -91,7 +98,7 @@ function createDownloadEnginesController(deps = {}) {
   }
 
   async function handle(event, action, value) {
-    if (typeof isTrustedShell === 'function' && !isTrustedShell(event)) {
+    if (typeof isTrustedShell !== 'function' || !isTrustedShell(event)) {
       return { error: t('common.error.notAllowed') };
     }
     const payload = value && typeof value === 'object' ? value : {};
@@ -103,8 +110,9 @@ function createDownloadEnginesController(deps = {}) {
         if (!id) return { error: t('downloadEngines.error.unknownEngine') };
         const typed = isValidPathInput(payload.path) ? normalizeCommand(payload.path) : '';
         const command = typed || commandFor(id);
-        await probe(id, command, { force: true });
-        return { state: await stateFor({ overrides: { [id]: command } }) };
+        const result = await probe(id, command, { force: true });
+        // 复用这一次探测结果，不再 force 二次探测（gopeed 一次 check 最多 spawn 1 次）。
+        return { state: await stateFor({ probes: { [id]: { command, result } } }) };
       }
       if (action === 'save-path') {
         if (!id) return { error: t('downloadEngines.error.unknownEngine'), state: await stateFor() };
@@ -112,19 +120,22 @@ function createDownloadEnginesController(deps = {}) {
           return { error: t('downloadEngines.error.invalidPath', { engine: labelOf(id) }), state: await stateFor() };
         }
         const next = normalizeCommand(payload.path);
+        const probes = {};
         if (next) {
           const result = await probe(id, next, { force: true });
+          probes[id] = { command: next, result };
           if (!result.available) {
             return {
               error: result.error || t('downloadEngines.check.notRecognized', { engine: labelOf(id) }),
-              state: await stateFor({ overrides: { [id]: next } }),
+              state: await stateFor({ probes }),
             };
           }
         }
         if (!persist({ ...settings, paths: { ...settings.paths, [id]: next } })) {
-          return { error: settingsMessage, state: await stateFor() };
+          return { error: settingsMessage, state: await stateFor({ probes }) };
         }
-        return { state: await stateFor() };
+        // 合法路径刚探测过：直接复用那次结果，不再对同一命令重复探测。
+        return { state: await stateFor({ probes }) };
       }
       if (action === 'set-enabled') {
         if (!id) return { error: t('downloadEngines.error.unknownEngine') };

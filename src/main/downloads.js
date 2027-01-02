@@ -663,7 +663,7 @@ function createDownloads(options) {
               // 只接受「当前尝试」的进度：按 candidate 闭包门控，避免上一引擎的迟到样本污染新引擎。
               if (entry.settled || entry.mode !== 'engine' || entry.engineId !== candidate.id) return;
               Object.assign(entry.row, {
-                received: Math.max(0, sample.received | 0),
+                received: Math.max(0, Math.trunc(Number(sample.received) || 0)),
                 total: sample.total > 0 ? sample.total : entry.row.total,
                 connections: Number.isFinite(sample.connections) ? sample.connections : entry.row.connections,
                 speed: Math.max(0, sample.speed || 0),

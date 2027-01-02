@@ -82,9 +82,14 @@ test('parseGopeedVersion 解析多种版本输出', () => {
   assert.equal(parseGopeedVersion('gopeed'), '');
   assert.equal(parseGopeedVersion('something else 1.2.3'), '');
   assert.equal(parseGopeedVersion(undefined), '');
+  // --help 判定必须同时含 gopeed 字样与 gopeed 的命令行特征（-D/-C 或 usage）
   assert.equal(looksLikeGopeedHelp('Usage: gopeed -D dir -C 4'), true);
-  assert.equal(looksLikeGopeedHelp('  -D string  download dir\n  -C int  connections'), true);
+  assert.equal(looksLikeGopeedHelp('gopeed downloader\n  -D string  download dir\n  -C int  connections'), true);
+  assert.equal(looksLikeGopeedHelp('Usage: gopeed [flags]'), true);
   assert.equal(looksLikeGopeedHelp('usage: curl [options...]'), false);
+  // 只有 -D/-C 或只有 usage、没有 gopeed 字样：不能当作 gopeed（别的 CLI 也可能有同名短选项）
+  assert.equal(looksLikeGopeedHelp('  -D string  download dir\n  -C int  connections'), false);
+  assert.equal(looksLikeGopeedHelp('Usage: other-tool -D dir -C 4'), false);
 });
 
 test('check：--version 成功即可用，且命令与参数不经 shell', async () => {
@@ -127,7 +132,17 @@ test('check：ENOENT / 非 gopeed 输出 / 超时给出各自文案', async () =
   const timedOut = await createGopeedAdapter({ spawn: hanging, checkTimeoutMs: 30 }).check('gopeed');
   assert.equal(timedOut.available, false);
   assert.equal(timedOut.error, t('downloadEngines.check.timeout', { engine: 'gopeed' }));
-  assert.equal(hanging.calls.every(call => call.plan.hang), true);
+  // 超时说明二进制挂死：不再尝试后续参数（否则最坏 3×timeout）
+  assert.equal(hanging.calls.length, 1);
+
+  // 别的 CLI 的 --help（仅 -D/-C、无 gopeed 字样）不能被当成 gopeed
+  const otherCli = makeSpawn((args, index) => (
+    index < 2 ? { code: 1, stderr: 'unknown command' } : { code: 0, stdout: 'Usage: other-tool -D dir -C 4 url' }
+  ));
+  const wrongHelp = await createGopeedAdapter({ spawn: otherCli }).check('gopeed');
+  assert.equal(wrongHelp.available, false);
+  assert.equal(wrongHelp.error, t('downloadEngines.check.notRecognized', { engine: 'gopeed' }));
+  assert.equal(otherCli.calls.length, 3);
 });
 
 test('parseGopeedOutput 容忍进度条噪声与多个 JSON 对象', () => {
@@ -155,6 +170,15 @@ test('parseGopeedOutput 容忍进度条噪声与多个 JSON 对象', () => {
   const invalid = parseGopeedOutput('no json here {broken');
   assert.deepEqual(invalid, { ok: false, status: '', files: [] });
   assert.deepEqual(parseGopeedOutput(undefined), { ok: false, status: '', files: [] });
+
+  // 以 '}' 开头的畸形输入必须立刻返回（历史实现会在 raw[0] === '}' 上死循环卡死主进程）
+  for (const malformed of ['}', '}x', '}}}', '}abc}', '}'.repeat(8192), '\r} }} noise']) {
+    assert.deepEqual(parseGopeedOutput(malformed), { ok: false, status: '', files: [] }, '畸形输入：' + malformed.slice(0, 10));
+  }
+  // 畸形噪声在前、合法对象在中间时仍应解析成功
+  const mixed = parseGopeedOutput('}}}x{"status":"completed","files":[{"relativePath":"a.bin"}]}}');
+  assert.equal(mixed.ok, true);
+  assert.equal(mixed.files[0].relativePath, 'a.bin');
 });
 
 test('resolveGopeedFile 支持绝对路径 / 相对路径 / 目录兜底 / 同名优先', () => {

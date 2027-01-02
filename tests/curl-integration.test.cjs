@@ -84,6 +84,18 @@ async function startServer(options = {}) {
     const slice = PAYLOAD.subarray(start, end + 1);
     const headers = { 'content-length': slice.length, 'content-type': 'application/octet-stream' };
     if (match) headers['content-range'] = `bytes ${start}-${end}/${PAYLOAD.length}`;
+    if (options.failStart !== undefined && match && start === options.failStart) {
+      // 指定分片立即 503：用于验证「一个分片失败，其余在途 curl 被联动中止」
+      res.writeHead(503, { 'content-type': 'text/plain', 'content-length': 11 });
+      res.end('unavailable');
+      return;
+    }
+    if (options.hangOthers && match && start !== 0) {
+      // 只回响应头不回正文：curl 会挂到低速超时（20s），用来证明失败时兄弟分片被立刻 kill
+      res.writeHead(206, headers);
+      res.flushHeaders();
+      return;
+    }
     respond(match ? 206 : 200, headers, slice);
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -91,7 +103,7 @@ async function startServer(options = {}) {
   return {
     state,
     url: route => `http://127.0.0.1:${port}${route || '/file'}`,
-    close: () => new Promise(resolve => server.close(resolve)),
+    close: () => new Promise(resolve => { server.closeAllConnections?.(); server.close(resolve); }),
   };
 }
 
@@ -370,4 +382,32 @@ test('curl check 能识别本机 curl 版本', { skip: skipCurl }, async () => {
   const missing = await adapter.check('petrel-missing-curl-binary');
   assert.equal(missing.available, false);
   assert.ok(missing.error.length > 0);
+});
+
+test('多片下载中某一片立即失败：其余在途 curl 被联动中止，错误码保留原始 httpStatus', { skip: skipCurl }, async () => {
+  // 4 片（每片 64 KiB）：part-1（起始 65536）立即 503，其余分片只回响应头不回正文。
+  // 没有联动中止时，其余分片会把 curl 的低速超时（20s）拖满 transfer 才结束。
+  const server = await startServer({ failStart: 64 * 1024, hangOthers: true });
+  const directory = makeTempDir();
+  const destination = path.join(directory, 'abort.bin');
+  const adapter = makeAdapter({ connections: 4, minPartSize: 64 * 1024 });
+  const control = createControl();
+  try {
+    const startedAt = Date.now();
+    await assert.rejects(
+      adapter.transfer(contextFor({ url: server.url(), destination, adapter, control })),
+      error => {
+        assert.equal(error.code, 'httpStatus');
+        assert.equal(error.status, 503);
+        return true;
+      },
+    );
+    const elapsed = Date.now() - startedAt;
+    assert.ok(elapsed < 3000, '失败已知后应尽快 reject（实际 ' + elapsed + 'ms）');
+    assert.equal(fs.existsSync(destination), false);
+    assert.deepEqual(leftoverStaging(directory), []);
+  } finally {
+    await server.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });
