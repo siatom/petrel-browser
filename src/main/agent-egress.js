@@ -675,7 +675,7 @@ function planEgress(payload, ctx) {
 /**
  * 创建出站闸门。beforeSend(payload, ctx) 返回 { payload } 或 { error }。
  * @param {object} [options]
- * @param {() => object} [options.getPolicy] 返回策略设置（mode / switches / siteRules），缺省/异常按 strict 默认
+ * @param {() => object} [options.getPolicy] 返回策略设置（mode / switches / siteRules），缺省/异常按 standard 默认
  * @param {(key:string) => object|undefined} [options.getSessionGrant] 按 egressGrantKey(level, origin) 查询会话授权
  * @param {(origin:string) => object|null} [options.getSiteRule] 查询站点规则；缺省用 settings.siteRules 匹配
  * @param {(info:object) => Promise<{allowed:boolean,decision?:string,timedOut?:boolean}>} [options.requestConfirm] 确认回调

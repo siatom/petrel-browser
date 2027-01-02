@@ -277,7 +277,7 @@ async function confirmDialog(): Promise<void> {
     const base = runtime.state?.policy ?? runtimePolicy.value;
     runtimePolicy.value = base
       ? { ...base, runtimeMode: nextRuntime }
-      : { mode: settings.value?.mode ?? 'strict', runtimeMode: nextRuntime };
+      : { mode: settings.value?.mode ?? 'standard', runtimeMode: nextRuntime };
     setStatus(t('settings.agentSecurity.saved'), 'success');
   } catch {
     dialog.value = null;
@@ -317,27 +317,6 @@ onBeforeUnmount(() => {
       <p v-if="status" class="as-status" role="status" :data-state="statusKind">{{ status }}</p>
       <p v-if="runtimePolicy?.warning" class="as-warning" role="status">{{ runtimePolicy.warning }}</p>
 
-      <section class="settings-card" :aria-label="t('settings.agentSecurity.mode.section')">
-        <h2>{{ t('settings.agentSecurity.mode.section') }}</h2>
-        <p>{{ t('settings.agentSecurity.mode.description') }}</p>
-        <div class="as-mode-options" role="radiogroup" :aria-label="t('settings.agentSecurity.mode.section')">
-          <button
-            v-for="mode in contract.modes"
-            :key="mode"
-            type="button"
-            role="radio"
-            class="as-mode-option"
-            :class="{ 'is-active': settings.mode === mode }"
-            :aria-checked="settings.mode === mode"
-            :disabled="Boolean(busy)"
-            @click="setMode(mode)"
-          >
-            <span class="as-mode-title">{{ modeLabel(mode) }}</span>
-            <span class="as-mode-hint">{{ modeHint(mode) }}</span>
-          </button>
-        </div>
-      </section>
-
       <section class="settings-card" :aria-label="t('agent.security.runtimeMode.title')">
         <h2>{{ t('agent.security.runtimeMode.title') }}</h2>
         <p>{{ t('agent.security.runtimeMode.description') }}</p>
@@ -355,6 +334,27 @@ onBeforeUnmount(() => {
           >
             <span class="as-mode-title">{{ modeLabel(mode) }}</span>
             <span class="as-mode-hint">{{ runtimeModeHint(mode) }}</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="settings-card" :aria-label="t('settings.agentSecurity.mode.section')">
+        <h2>{{ t('settings.agentSecurity.mode.section') }}</h2>
+        <p>{{ t('settings.agentSecurity.mode.description') }}</p>
+        <div class="as-mode-options" role="radiogroup" :aria-label="t('settings.agentSecurity.mode.section')">
+          <button
+            v-for="mode in contract.modes"
+            :key="mode"
+            type="button"
+            role="radio"
+            class="as-mode-option"
+            :class="{ 'is-active': settings.mode === mode }"
+            :aria-checked="settings.mode === mode"
+            :disabled="Boolean(busy)"
+            @click="setMode(mode)"
+          >
+            <span class="as-mode-title">{{ modeLabel(mode) }}</span>
+            <span class="as-mode-hint">{{ modeHint(mode) }}</span>
           </button>
         </div>
       </section>

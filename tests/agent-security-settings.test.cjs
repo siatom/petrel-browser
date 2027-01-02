@@ -391,44 +391,44 @@ async function main() {
     assert.deepEqual(clearSiteRules(sampleSettings()).siteRules, {});
   });
 
-  // ⑧ 恢复默认：回到严格模式默认值，并回灌。
-  await test('policy-reset 恢复严格模式默认值并回灌', async () => {
+  // ⑧ 恢复默认：回到标准模式默认值，并回灌。
+  await test('policy-reset 恢复标准模式默认值并回灌', async () => {
     const policyFile = tempPolicyFile();
     const custom = sampleSettings({
-      mode: 'standard',
+      mode: 'strict',
       switches: { ...defaultPolicySettings().switches, formValues: false, network: false },
       budgets: { taskMaxInputTokens: 420000 },
       performance: { performanceFirst: true, autoCollection: true },
       degrade: { eventLoopDelaySustainedMs: 80, sustainedSamples: 8 },
     });
     writePolicy(policyFile, custom);
-    const agent = createStubAgent('standard');
+    const agent = createStubAgent('strict');
     const result = handleAgentPolicyAction(agent, 'policy-reset', undefined, { policyFile });
     assert.equal(result.error, undefined);
-    assert.equal(result.settings.mode, 'strict');
+    assert.equal(result.settings.mode, 'standard');
     assert.deepEqual(result.settings.siteRules, {});
     assert.deepEqual(result.settings.switches, defaultPolicySettings().switches);
     assert.equal(result.settings.budgets.taskMaxInputTokens, DEFAULT_BUDGET);
     assert.deepEqual(result.settings.performance, { performanceFirst: false, autoCollection: false });
     assert.deepEqual(result.settings.degrade, PERF_BUDGET.degrade);
-    assert.equal(result.policy.mode, 'strict');
+    assert.equal(result.policy.mode, 'standard');
     assert.equal(result.policy.siteRules, 0);
     assert.equal(agent.calls.apply.length, 1);
     assert.equal(agent.calls.apply[0].meta.action, 'policy-reset');
     assert.equal(agent.calls.apply[0].meta.summary, t('agent.security.audit.reset'));
     const disk = readPolicy(policyFile);
-    assert.equal(disk.mode, 'strict');
+    assert.equal(disk.mode, 'standard');
     assert.ok(disk.updatedAt > 0);
   });
 
-  // ⑨ 容错：损坏文件回退默认 strict；写盘失败返回错误而不抛出。
-  await test('损坏策略文件回退默认 strict，写盘失败返回 saveSettingsFailed', async () => {
+  // ⑨ 容错：损坏文件回退默认 standard；写盘失败返回错误而不抛出。
+  await test('损坏策略文件回退默认 standard，写盘失败返回 saveSettingsFailed', async () => {
     const policyFile = tempPolicyFile();
     fs.writeFileSync(policyFile, '{broken json', 'utf8');
-    const agent = createStubAgent('strict');
+    const agent = createStubAgent('standard');
     const state = handleAgentPolicyAction(agent, 'policy-state', undefined, { policyFile });
     assert.equal(state.error, undefined);
-    assert.equal(state.settings.mode, 'strict');
+    assert.equal(state.settings.mode, 'standard');
     assert.deepEqual(state.settings.switches, defaultPolicySettings().switches);
     assert.equal(state.settings.budgets.taskMaxInputTokens, DEFAULT_BUDGET);
 
@@ -442,7 +442,7 @@ async function main() {
     assert.deepEqual(failed, { error: t('agent.error.saveSettingsFailed') });
     const failedReset = handleAgentPolicyAction(agent, 'policy-reset', undefined, { policyFile: dir });
     assert.deepEqual(failedReset, { error: t('agent.error.saveSettingsFailed') });
-    assert.equal(agent.getPolicyState().mode, 'strict');
+    assert.equal(agent.getPolicyState().mode, 'standard');
   });
 
   // ⑩ 未提供 policyFile（仅内存）时同样归一化并回灌。
@@ -475,13 +475,13 @@ async function main() {
   await test('真实 agent：预算与模式即时生效、站点规则计数更新、写入 system 审计', async () => {
     const h = await createAgentHarness();
     try {
-      assert.equal(h.agent.getPolicyState().mode, 'strict');
+      assert.equal(h.agent.getPolicyState().mode, 'standard');
 
       // 模式切换即时生效（沿用 set-policy-mode 的既有行为）。
-      const modeResult = handleAgentPolicyAction(h.agent, 'set-policy-mode', { mode: 'standard' }, { policyFile: h.policyFile });
+      const modeResult = handleAgentPolicyAction(h.agent, 'set-policy-mode', { mode: 'strict' }, { policyFile: h.policyFile });
       assert.equal(modeResult.error, undefined);
-      assert.equal(h.agent.getPolicyState().mode, 'standard');
-      assert.equal(h.agent.snapshot().policy.mode, 'standard');
+      assert.equal(h.agent.getPolicyState().mode, 'strict');
+      assert.equal(h.agent.snapshot().policy.mode, 'strict');
 
       // 预算即时生效：snapshot().budget.task.maxInputTokens 随任务预算配置更新。
       assert.equal(h.agent.snapshot().budget.task.maxInputTokens, DEFAULT_BUDGET);
@@ -512,13 +512,13 @@ async function main() {
       assert.equal(removeResult.removed, true);
       assert.equal(h.agent.getPolicyState().siteRules, 0);
 
-      // 恢复默认：回到严格模式 + 默认预算，运行实例同步。
+      // 恢复默认：回到标准模式 + 默认预算，运行实例同步。
       const resetResult = handleAgentPolicyAction(h.agent, 'policy-reset', undefined, { policyFile: h.policyFile });
       assert.equal(resetResult.error, undefined);
-      assert.equal(h.agent.getPolicyState().mode, 'strict');
-      assert.equal(h.agent.snapshot().policy.mode, 'strict');
+      assert.equal(h.agent.getPolicyState().mode, 'standard');
+      assert.equal(h.agent.snapshot().policy.mode, 'standard');
       assert.equal(h.agent.snapshot().budget.task.maxInputTokens, DEFAULT_BUDGET);
-      assert.equal(readPolicy(h.policyFile).mode, 'strict');
+      assert.equal(readPolicy(h.policyFile).mode, 'standard');
     } finally {
       try { h.agent.cancel(); } catch { /* 清理失败不影响测试结论 */ }
     }

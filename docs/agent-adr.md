@@ -45,7 +45,7 @@
 
 ### D4 模式默认值
 
-- 隐私策略模式 `policy.mode`：`strict | standard`。**默认 strict**（新装、配置文件缺失或损坏均回退 strict，符合“默认最严”与“读取失败回退默认最严”）；用户可在权限中心显式切换到 standard。
+- 隐私策略模式 `policy.mode`：`strict | standard`。**默认 standard**（新装、配置文件缺失或损坏均回退 standard）；用户可在权限中心显式切换到 strict。
   - strict：R1 → confirm；L2 外发每次确认且只发送脱敏版本；不启用会话/站点级放行。
   - standard：R1 → allow；L2 可经确认或会话/站点授权放行。
 - 运行模式 `runtimeMode`（A8）：`readonly | standard | agent`。`readonly` 只允许 R0/R1 工具（`READONLY_TOOL_NAMES`），对 R2/R3 返回 deny；`agent` 放宽 L1/L2 的记忆粒度但仍守硬规则与预算。
@@ -70,5 +70,5 @@
 ## 后果
 
 - 新增数据源/工具必须同时登记元数据表、数据等级、代价档位，并受 S11 外发闸门、C1 预算与 P4 性能门禁约束；未登记的工具按未知工具拒绝。
-- 默认 strict 会让 R1 动作与 L2 外发默认需要确认，用户可在权限中心切换 standard 以降低打扰；这是“默认最严”的有意取舍。
+- 默认 standard 下 R1 动作自动放行、L2 外发默认确认，用户可在权限中心切换 strict 以进一步收紧。
 - `src/shared/agent-tool-meta.js` 与 `agent.js` 的 `TOOLS` 需保持同步，由测试断言兜底。

@@ -868,8 +868,8 @@ test('§3.1 动作策略优先级矩阵：硬规则 > 无痕 > 严格模式 > �
     ['standard + R2 + 站点整体 deny：其他工具被拒绝', { tool: 'close_tab', mode: 'standard', siteRule: { action: 'deny' } }, DECISIONS.DENY, POLICY_REASONS.SITE_RULE, null],
     // 会话授权只对匹配的工具/站点生效（不同站点不匹配）
     ['standard + R2 + 其他站点会话授权：不匹配 → 默认确认', { tool: 'open_tab', mode: 'standard', sessionGrant: { tool: 'open_tab', origin: 'https://other.example', scope: 'session-site' } }, DECISIONS.CONFIRM, POLICY_REASONS.TOOL_DEFAULT, { alwaysConfirm: false, persistable: true, scopes: SCOPES_ALL }],
-    // 非法模式回退 strict
-    ['非法 mode 字符串：回退 strict（R1 收紧为确认）', { tool: 'set_theme', mode: 'bogus' }, DECISIONS.CONFIRM, POLICY_REASONS.STRICT_MODE, { alwaysConfirm: false, persistable: false, scopes: SCOPES_ONCE }],
+    // 非法模式回退 standard
+    ['非法 mode 字符串：回退 standard（R1 自动放行）', { tool: 'set_theme', mode: 'bogus' }, DECISIONS.ALLOW, POLICY_REASONS.TOOL_DEFAULT, null],
   ];
   assert.equal(ACTION_RISKS.R3, 'R3');
   for (const [name, input, action, reason, confirm] of cases) {
@@ -1341,15 +1341,11 @@ test('§6.1 S13 权限中心 action 生效：policy-set-switches 关闭/恢复 f
   assert.equal(fs.readFileSync(h.policyFile, 'utf8'), snapshot, '非法入参不得改写策略文件');
 });
 
-test('§6.2 S13 权限中心 action：set-policy-mode 切换严格/标准真实影响 R1，policy-reset 恢复默认严格', async () => {
-  const h = await createHarness(); // 默认 strict
-  assert.equal(h.agent.snapshot().policy.mode, 'strict');
+test('§6.2 S13 权限中心 action：set-policy-mode 切换严格/标准真实影响 R1，policy-reset 恢复默认标准', async () => {
+  const h = await createHarness(); // 默认 standard
+  assert.equal(h.agent.snapshot().policy.mode, 'standard');
 
-  // 切到 standard：R1 set_theme 自动放行、不弹确认。
-  const toStandard = handleAgentPolicyAction(h.agent, 'set-policy-mode', { mode: 'standard' }, { policyFile: h.policyFile });
-  assert.ok(!toStandard.error);
-  assert.equal(toStandard.state.policy.mode, 'standard');
-  assert.equal(readPolicyFile(h.policyFile).mode, 'standard', '模式切换应持久化');
+  // 默认 standard：R1 set_theme 自动放行、不弹确认。
   const auto = await runScript(h, [
     { content: '', toolCalls: [toolCall('set_theme', { mode: 'dark' })] },
     { content: '完成' },
@@ -1360,10 +1356,11 @@ test('§6.2 S13 权限中心 action：set-policy-mode 切换严格/标准真实�
   h.agent.cancel();
   await sleep(10);
 
-  // 切回 strict：R1 需确认，拒绝不执行。
+  // 切到 strict：R1 需确认，拒绝不执行，模式切换应持久化。
   const toStrict = handleAgentPolicyAction(h.agent, 'set-policy-mode', 'strict', { policyFile: h.policyFile });
   assert.ok(!toStrict.error);
   assert.equal(toStrict.state.policy.mode, 'strict');
+  assert.equal(readPolicyFile(h.policyFile).mode, 'strict', '模式切换应持久化');
   const confirmRun = await runScript(h, [
     { content: '', toolCalls: [toolCall('set_theme', { mode: 'light' })] },
     { content: '完成' },
@@ -1375,10 +1372,19 @@ test('§6.2 S13 权限中心 action：set-policy-mode 切换严格/标准真实�
   h.agent.cancel();
   await sleep(10);
 
+  // 切回 standard。
+  const toStandard = handleAgentPolicyAction(h.agent, 'set-policy-mode', { mode: 'standard' }, { policyFile: h.policyFile });
+  assert.ok(!toStandard.error);
+  assert.equal(toStandard.state.policy.mode, 'standard');
+  assert.equal(readPolicyFile(h.policyFile).mode, 'standard', '模式切换应持久化');
+
   // 非法模式被拒绝、不改写。
   const invalid = handleAgentPolicyAction(h.agent, 'set-policy-mode', { mode: 'yolo' }, { policyFile: h.policyFile });
   assert.ok(invalid.error);
-  assert.equal(h.agent.snapshot().policy.mode, 'strict');
+  assert.equal(h.agent.snapshot().policy.mode, 'standard');
+
+  // 先切到 strict，验证 policy-reset 会恢复默认 standard。
+  handleAgentPolicyAction(h.agent, 'set-policy-mode', { mode: 'strict' }, { policyFile: h.policyFile });
 
   // policy-state 返回契约供权限中心渲染。
   const state = handleAgentPolicyAction(h.agent, 'policy-state', undefined, { policyFile: h.policyFile });
@@ -1388,14 +1394,14 @@ test('§6.2 S13 权限中心 action：set-policy-mode 切换严格/标准真实�
   assert.equal(state.policy.mode, 'strict');
   assert.equal(state.policy.runtimeMode, 'standard');
 
-  // policy-reset 恢复默认：strict、全部类别开启、预算回默认。
+  // policy-reset 恢复默认：standard、全部类别开启、预算回默认。
   const reset = handleAgentPolicyAction(h.agent, 'policy-reset', undefined, { policyFile: h.policyFile });
   assert.ok(!reset.error);
-  assert.equal(reset.settings.mode, 'strict');
+  assert.equal(reset.settings.mode, 'standard');
   assert.deepEqual(reset.settings.switches, defaultPolicySettings().switches);
   assert.equal(reset.settings.budgets.taskMaxInputTokens, defaultPolicySettings().budgets.taskMaxInputTokens);
-  assert.equal(reset.policy.mode, 'strict');
-  assert.equal(readPolicyFile(h.policyFile).mode, 'strict');
+  assert.equal(reset.policy.mode, 'standard');
+  assert.equal(readPolicyFile(h.policyFile).mode, 'standard');
 });
 
 test('§6.3 站点规则（动作）deny 生效与移除：policy 文件 deny → 直接拒绝；policy-remove-site-rule 后恢复确认', async () => {

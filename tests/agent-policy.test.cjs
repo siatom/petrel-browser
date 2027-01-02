@@ -158,7 +158,7 @@ function testToolsSyncWithAgentJs() {
 }
 
 function testActionDecisionExhaustive() {
-  const modes = [['strict', 'strict'], ['standard', 'standard'], [undefined, 'strict'], ['bogus', 'strict']];
+  const modes = [['strict', 'strict'], ['standard', 'standard'], [undefined, 'standard'], ['bogus', 'standard']];
   for (const name of TOOL_NAMES) {
     const meta = TOOL_META[name];
     for (const [inputMode, effectiveMode] of modes) {
@@ -229,10 +229,13 @@ function testActionDecisionExhaustive() {
     }
   }
 
-  // 缺省入参：mode 缺省 strict。
-  assert.strictEqual(resolveActionDecision({ tool: 'set_theme' }).action, 'confirm');
-  assert.strictEqual(resolveActionDecision({ tool: 'set_theme' }).reason, 'strict-mode');
+  // 缺省入参：mode 缺省 standard。
+  assert.strictEqual(resolveActionDecision({ tool: 'set_theme' }).action, 'allow');
+  assert.strictEqual(resolveActionDecision({ tool: 'set_theme' }).reason, 'tool-default');
   assert.strictEqual(resolveActionDecision({ tool: 'set_theme' }).requires.grantKey, 'action:set_theme:*');
+  // 显式 strict 下 R1 收紧为确认。
+  assert.strictEqual(resolveActionDecision({ tool: 'set_theme', mode: 'strict' }).action, 'confirm');
+  assert.strictEqual(resolveActionDecision({ tool: 'set_theme', mode: 'strict' }).reason, 'strict-mode');
   // R0 缺省允许，无 origin 时 grantKey 带 '*'。
   const readPage = resolveActionDecision({ tool: 'read_page' });
   assert.strictEqual(readPage.action, 'allow');
@@ -533,9 +536,16 @@ function testEgressDecision() {
   assert.deepStrictEqual(l2Standard.requires.confirm, { scopes: ALL_MEMORY_SCOPES, allowRaw: true, preview: true });
   assert.strictEqual(l2Standard.requires.grantKey, 'egress:L2:' + ORIGIN);
 
-  // 缺省 mode 为 strict；strict 强制逐次确认且只能发脱敏版。
-  for (const opts of [{}, { mode: 'strict' }, { mode: 'bogus' }]) {
+  // 缺省 mode 为 standard：L2 默认确认，可原样、可记忆。
+  for (const opts of [{}, { mode: 'standard' }, { mode: 'bogus' }]) {
     const result = resolveEgressDecision({ level: 'L2', categories: ['network'], origin: ORIGIN, ...opts });
+    assert.strictEqual(result.action, 'confirm');
+    assert.strictEqual(result.reason, 'tool-default');
+    assert.deepStrictEqual(result.requires.confirm, { scopes: ALL_MEMORY_SCOPES, allowRaw: true, preview: true });
+  }
+  // strict 强制逐次确认且只能发脱敏版。
+  {
+    const result = resolveEgressDecision({ level: 'L2', categories: ['network'], mode: 'strict', origin: ORIGIN });
     assert.strictEqual(result.action, 'confirm');
     assert.strictEqual(result.reason, 'strict-mode');
     assert.deepStrictEqual(result.requires.confirm, { scopes: ['once'], allowRaw: false, preview: true });
@@ -715,7 +725,7 @@ function testStoreDefaultsAndNormalize() {
   const defaults = defaultPolicySettings();
   assert.strictEqual(POLICY_SETTINGS_VERSION, 1);
   assert.strictEqual(defaults.version, 1);
-  assert.strictEqual(defaults.mode, 'strict', '默认必须是最严模式');
+  assert.strictEqual(defaults.mode, 'standard', '默认应为标准模式');
   assert.deepStrictEqual(Object.keys(defaults.switches).sort(), [...L2_CATEGORIES].sort());
   for (const category of L2_CATEGORIES) assert.strictEqual(defaults.switches[category], true);
   assert.deepStrictEqual(defaults.siteRules, {});
@@ -728,11 +738,11 @@ function testStoreDefaultsAndNormalize() {
     assert.deepStrictEqual(normalizePolicySettings(bad), defaultPolicySettings(), '非对象应回退默认：' + String(bad));
   }
 
-  // mode 仅 strict/standard，非法回退 strict。
+  // mode 仅 strict/standard，非法回退 standard。
   assert.strictEqual(normalizePolicySettings({ mode: 'standard' }).mode, 'standard');
   assert.strictEqual(normalizePolicySettings({ mode: 'strict' }).mode, 'strict');
   for (const badMode of ['permissive', 'off', '', null, 1, 'STANDARD!']) {
-    assert.strictEqual(normalizePolicySettings({ mode: badMode }).mode, 'strict');
+    assert.strictEqual(normalizePolicySettings({ mode: badMode }).mode, 'standard');
   }
 
   // switches：缺失默认 true，只保留契约类别，非法值回退 true。
@@ -826,38 +836,38 @@ function testStoreLoadSaveFallback() {
   try {
     const file = path.join(dir, 'agent-policy.json');
 
-    // 文件不存在：默认 strict，无提示，fallback='default'。
+    // 文件不存在：默认 standard，无提示，fallback='default'。
     const missing = loadPolicySettings(file);
     assert.deepStrictEqual(missing, { settings: defaultPolicySettings(), message: '', fallback: 'default' });
-    assert.strictEqual(missing.settings.mode, 'strict');
+    assert.strictEqual(missing.settings.mode, 'standard');
 
-    // JSON 损坏：默认 strict + 非空 message + fallback='strict'。
+    // JSON 损坏：默认 standard + 非空 message + fallback='standard'。
     fs.writeFileSync(file, '{ broken json', 'utf8');
     const corrupt = loadPolicySettings(file);
     assert.deepStrictEqual(corrupt.settings, defaultPolicySettings());
     assert.ok(corrupt.message.length > 0);
     assert.strictEqual(corrupt.message, POLICY_LOAD_ERROR_MESSAGE);
-    assert.strictEqual(corrupt.fallback, 'strict');
+    assert.strictEqual(corrupt.fallback, 'standard');
 
     // 空文件同样视为损坏。
     fs.writeFileSync(file, '', 'utf8');
-    assert.strictEqual(loadPolicySettings(file).fallback, 'strict');
+    assert.strictEqual(loadPolicySettings(file).fallback, 'standard');
     assert.strictEqual(loadPolicySettings(file).message, POLICY_LOAD_ERROR_MESSAGE);
 
-    // 顶层非对象（数组/null/数字/字符串）视为非法：回退 strict 并提示。
+    // 顶层非对象（数组/null/数字/字符串）视为非法：回退 standard 并提示。
     for (const invalid of ['[]', 'null', '123', '"text"', 'true']) {
       fs.writeFileSync(file, invalid, 'utf8');
       const result = loadPolicySettings(file);
       assert.deepStrictEqual(result.settings, defaultPolicySettings(), '非法 JSON 顶层应回退默认：' + invalid);
       assert.strictEqual(result.message, POLICY_LOAD_ERROR_MESSAGE);
-      assert.strictEqual(result.fallback, 'strict');
+      assert.strictEqual(result.fallback, 'standard');
     }
 
-    // 读取失败（目录）：回退 strict 并提示。
+    // 读取失败（目录）：回退 standard 并提示。
     const directoryResult = loadPolicySettings(dir);
     assert.deepStrictEqual(directoryResult.settings, defaultPolicySettings());
     assert.strictEqual(directoryResult.message, POLICY_LOAD_ERROR_MESSAGE);
-    assert.strictEqual(directoryResult.fallback, 'strict');
+    assert.strictEqual(directoryResult.fallback, 'standard');
 
     // 成功读取：归一化后返回，fallback=null。
     fs.writeFileSync(file, JSON.stringify({ mode: 'standard', budgets: { taskMaxInputTokens: 999999999 }, siteRules: { 'https://example.com': { action: 'allow', tools: { ghost: 'allow' } } } }), 'utf8');
@@ -906,15 +916,15 @@ function testStoreLoadSaveFallback() {
       budgets: { taskMaxInputTokens: 1 },
       siteRules: { 'ftp://x': { action: 'allow' } },
     });
-    assert.strictEqual(normalizedOnSave.mode, 'strict');
+    assert.strictEqual(normalizedOnSave.mode, 'standard');
     assert.strictEqual(normalizedOnSave.budgets.taskMaxInputTokens, TOKEN_BUDGET.task.defaultMaxInputTokens);
     assert.deepStrictEqual(normalizedOnSave.siteRules, {});
-    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'sanitize.json'), 'utf8')).mode, 'strict');
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'sanitize.json'), 'utf8')).mode, 'standard');
 
-    // resetPolicySettings：恢复默认 strict 并落盘。
+    // resetPolicySettings：恢复默认 standard 并落盘。
     const reset = resetPolicySettings(nested);
     assert.deepStrictEqual({ ...reset, updatedAt: 0 }, defaultPolicySettings());
-    assert.strictEqual(loadPolicySettings(nested).settings.mode, 'strict');
+    assert.strictEqual(loadPolicySettings(nested).settings.mode, 'standard');
     assert.strictEqual(loadPolicySettings(nested).settings.updatedAt, reset.updatedAt);
 
     // 写失败抛错（父路径是文件）且不残留 tmp。
@@ -1007,7 +1017,7 @@ function testStoreSiteRuleHelpers() {
   const twoRules = setSiteRule(setSiteRule(withUpdated, 'https://a.com', { action: 'allow' }), 'https://b.com', { egress: 'confirm' });
   assert.deepStrictEqual(Object.keys(twoRules.siteRules).sort(), ['https://a.com', 'https://b.com']);
   assert.strictEqual(twoRules.updatedAt, 777);
-  assert.strictEqual(twoRules.mode, 'strict');
+  assert.strictEqual(twoRules.mode, 'standard');
 
   // removeSiteRule 纯函数。
   const beforeRemove = JSON.stringify(twoRules);
@@ -1031,9 +1041,18 @@ function testStoreSiteRuleHelpers() {
     origin: 'https://example.com/page',
     siteRule: matchSiteRule(settings, 'https://example.com/page'),
   });
-  // 默认 strict 下站点 allow 不生效（默认最严）。
-  assert.strictEqual(standardDecision.action, 'confirm');
-  assert.strictEqual(standardDecision.reason, 'strict-mode');
+  // 默认 standard 下站点 allow 生效。
+  assert.strictEqual(standardDecision.action, 'allow');
+  assert.strictEqual(standardDecision.reason, 'site-rule');
+  const strictSettings = { ...settings, mode: 'strict' };
+  const strictDecision = resolveActionDecision({
+    tool: 'click_element',
+    mode: strictSettings.mode,
+    origin: ORIGIN,
+    siteRule: matchSiteRule(strictSettings, ORIGIN),
+  });
+  assert.strictEqual(strictDecision.action, 'confirm');
+  assert.strictEqual(strictDecision.reason, 'strict-mode');
   const standardSettings = { ...settings, mode: 'standard' };
   const allowedDecision = resolveActionDecision({
     tool: 'click_element',

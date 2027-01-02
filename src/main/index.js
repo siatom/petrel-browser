@@ -221,6 +221,7 @@ let ai;
 let aiTesting = false;
 let agent;
 let agentOpen = false;
+let agentSessionStarted = false;
 let agentWidth = 380;
 let agentPosition = 'right';
 let agentWidthTimer;
@@ -2681,6 +2682,11 @@ function toggleAgent(open = !agentOpen) {
     // P2 / PF1：侧栏打开时才按需加载并创建 Agent 实例（启动路径不再加载 agent.js 与创建实例）。
     const instance = ensureAgent();
     if (instance) {
+      // 浏览器启动后首次打开侧栏不延续上次对话，改为新对话；之后同一浏览器会话内保留对话进度。
+      if (!agentSessionStarted) {
+        agentSessionStarted = true;
+        if (typeof instance.beginSession === 'function') instance.beginSession();
+      }
       flushAgentState();
       send('agent:state', mergeDegradeState(instance.snapshot(), degradeSnapshot()));
     }
@@ -3156,7 +3162,11 @@ async function manageAgent(event, action, value) {
   const instance = ensureAgent();
   if (!instance) return { error: t('agent.error.notReady') };
   if (action === 'state') return { state: mergeDegradeState(instance.snapshot(), degradeSnapshot()) };
-  if (action === 'send') return instance.send(value);
+  if (action === 'send') {
+    // 首次发送时才创建实例，需等待会话/技能异步初始化完成后再入队，避免误报“尚未就绪”。
+    if (typeof instance.whenReady === 'function') await instance.whenReady();
+    return instance.send(value);
+  }
   if (action === 'cancel') return instance.cancel();
   if (action === 'confirm-tool') return instance.confirmTool(value);
   if (action === 'reset') return instance.reset();

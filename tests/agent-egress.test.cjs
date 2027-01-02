@@ -713,7 +713,7 @@ async function testEgressGate() {
 
   // ---- 确认：allow-session 但无痕 / 严格（scope 不含 session-site）→ 不触发 onGrant，退回脱敏版 ----
   for (const ctx of [{ incognito: true }, {}]) {
-    const settings = ctx.incognito ? standardSettings() : defaultPolicySettings();
+    const settings = ctx.incognito ? standardSettings() : { ...defaultPolicySettings(), mode: 'strict' };
     const grants = [];
     const audits = [];
     const gate = createEgressGate({
@@ -831,7 +831,7 @@ async function testEgressGate() {
     assert.strictEqual(rules.length, 0);
   }
 
-  // ---- 默认策略（getPolicy 返回 null / 抛错）按 strict 处理 ----
+  // ---- 默认策略（getPolicy 返回 null / 抛错）按 standard 处理 ----
   {
     const audits = [];
     const gate = createEgressGate({
@@ -842,9 +842,8 @@ async function testEgressGate() {
     const result = await gate.beforeSend(gatePayload(), { origin: ORIGIN, runtimeMode: 'agent' });
     assert.ok(result.payload && !result.error);
     const tool = JSON.parse(result.payload.messages[1].content);
-    assert.ok(tool.elements[1].value.startsWith('<已脱敏:'), '策略读取失败时按 strict（allowRaw=false）处理');
-    assert.ok(!JSON.stringify(result.payload).includes(EMAIL));
-    assert.strictEqual(audits[0].reason, 'strict-mode');
+    assert.ok(!tool.elements[1].value.startsWith('<已脱敏:'), '策略读取失败时按 standard 默认处理');
+    assert.strictEqual(audits[0].reason, 'tool-default');
   }
 
   // ---- onAudit 抛错不影响外发结果 ----

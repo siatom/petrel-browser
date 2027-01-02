@@ -313,7 +313,7 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
   const initialSettings = storedSettings ? settingsMod().normalizeAgentSettings(storedSettings) : null;
   let maxSteps = initialSettings ? initialSettings.maxSteps : settingsMod().DEFAULT_MAX_STEPS;
   let contextWindow = initialSettings ? initialSettings.contextWindow : settingsMod().DEFAULT_CONTEXT_WINDOW;
-  // 策略设置：提供 policyFile 时从文件读取（缺失/损坏回退 strict），否则使用默认最严（strict）。
+  // 策略设置：提供 policyFile 时从文件读取（缺失/损坏回退 standard），否则使用默认 standard。
   const initialPolicy = policyFile ? policyStoreMod().loadPolicySettings(policyFile) : { settings: policyStoreMod().defaultPolicySettings(), message: '' };
   let policySettings = initialPolicy.settings;
   let policyWarning = initialPolicy.message || '';
@@ -368,6 +368,9 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
   let deniedKeys = new Set();
   let saveTimer;
   let savedLastId = '';
+  // 上次启动恢复的会话 id；浏览器启动后首次打开侧栏时用它判断是否需要改开新对话。
+  let restoredSessionId = '';
+  let pendingFreshSession = false;
   const dirtyIds = new Set();
   let selection = loadSelection();
 
@@ -990,10 +993,12 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
     }
     loaded.sort((a, b) => b.updatedAt - a.updatedAt);
     conversations = loaded;
+    restoredSessionId = '';
     const last = loaded.find(item => item.id === lastId);
     if (last) {
       currentId = last.id;
       messages = last.messages;
+      restoredSessionId = last.id;
     }
   }
 
@@ -1021,7 +1026,9 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
     }
     try {
       const data = await store.init();
-      applyConversations(data.conversations, data.lastId);
+      const restoreLast = !pendingFreshSession;
+      pendingFreshSession = false;
+      applyConversations(data.conversations, restoreLast ? data.lastId : '');
       applySkills(data.skills);
       savedLastId = data.lastId || '';
       if (data.encryptionAvailable === false) storageWarning = t('agent.error.noEncryption');
@@ -1093,6 +1100,7 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
     const created = { id: randomUUID(), title: '', createdAt: Date.now(), updatedAt: Date.now(), messages };
     conversations.unshift(created);
     currentId = created.id;
+    restoredSessionId = '';
     if (conversations.length > MAX_CONVERSATIONS) conversations = conversations.slice(0, MAX_CONVERSATIONS);
     return created;
   }
@@ -2825,14 +2833,26 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
     },
     flush,
     whenReady: () => initPromise,
-    send(text) {
+    send(value) {
       if (!ready) return { error: t('agent.error.notReady') };
       if (running) return { error: t('agent.error.busy') };
+      const options = value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+      const text = options ? options.text : value;
       if (typeof text !== 'string' || !text.trim()) return { error: t('agent.error.emptyInput') };
       const service = getAI();
       if (!service) return { error: t('agent.error.notReady') };
       const model = selectedModel();
       if (!model) return { error: t('agent.error.noModel') };
+      if (options?.newConversation === true) {
+        // 首页简洁提问框开始对话：保留历史对话，但每次都从新对话开始。
+        messages = [];
+        currentId = '';
+        error = '';
+        artifactStore.clear();
+        liveImages.clear();
+        resetCompactionState();
+      }
+      restoredSessionId = '';
       const content = text.trim().slice(0, 8000);
       const conv = ensureConversation();
       messages.push({ id: randomUUID(), role: 'user', content, createdAt: Date.now() });
@@ -2996,11 +3016,32 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
       messages = [];
       currentId = '';
       error = '';
+      restoredSessionId = '';
       artifactStore.clear();
       resetCompactionState();
       liveImages.clear();
       flush();
       emit();
+      return { state: snapshot() };
+    },
+    // 浏览器启动后首次打开侧栏：上次退出时恢复的对话不自动延续，改为新对话；历史对话仍保留。
+    beginSession() {
+      if (!ready) {
+        pendingFreshSession = true;
+        return {};
+      }
+      pendingFreshSession = false;
+      if (restoredSessionId && currentId === restoredSessionId && !running) {
+        messages = [];
+        currentId = '';
+        error = '';
+        artifactStore.clear();
+        liveImages.clear();
+        resetCompactionState();
+        flush();
+        emit();
+      }
+      restoredSessionId = '';
       return { state: snapshot() };
     },
     openChat(value) {
@@ -3012,6 +3053,7 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
       currentId = conv.id;
       messages = conv.messages;
       error = '';
+      restoredSessionId = '';
       resetCompactionState();
       flush();
       emit();
@@ -3022,6 +3064,7 @@ function createAgent({ getAI, browser, selectionFile, settingsFile, dataDir, pol
       const id = typeof value === 'string' ? value : '';
       const conv = conversations.find(item => item.id === id);
       if (!conv) return { error: t('agent.error.invalidChat') };
+      if (id === restoredSessionId) restoredSessionId = '';
       if (id === currentId) {
         stopRun();
         messages = [];

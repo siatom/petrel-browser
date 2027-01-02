@@ -25,8 +25,8 @@ const categories = computed<{ id: CategoryId; label: string }[]>(() => [
   { id: 'performance', label: t('settings.category.performance') },
   { id: 'ai', label: t('settings.category.ai') },
   { id: 'translation', label: t('settings.category.translation') },
-  { id: 'engines', label: t('settings.category.engines') },
   { id: 'adblock', label: t('settings.category.adblock') },
+  { id: 'engines', label: t('settings.category.engines') },
   { id: 'downloads', label: t('settings.category.downloads') },
   { id: 'shortcuts', label: t('settings.category.shortcuts') },
   { id: 'about', label: t('settings.category.about') },
@@ -35,7 +35,7 @@ const activeCategory = computed<CategoryId>({
   get: () => settingsView.section,
   set: value => { settingsView.section = value; },
 });
-// 设置页的 AI 分类与 petrel://ai 共用 AISettingsTabs（模型 / 智能体 / 隐私与权限 / 审计日志 四个页签），
+// 设置页的 AI 分类与 petrel://ai 共用 AISettingsTabs（模型 / 智能体 / 技能 / 隐私与权限 / 审计日志 五个页签），
 // 仅在首次进入该分类后挂载，避免不必要的读取。
 const aiVisited = ref(false);
 const translationVisited = ref(false);
@@ -45,10 +45,10 @@ const resetTokens = reactive<Record<CategoryId, number>>({
   appearance: 0, shortcuts: 0, font: 0, security: 0, performance: 0, ai: 0, translation: 0,
   engines: 0, adblock: 0, downloads: 0, about: 0,
 });
-// AI 分类内四个页签共用同一分区，恢复默认按当前页签生效；审计日志页没有默认项可恢复。
-type AiTab = 'model' | 'agent' | 'security' | 'audit';
+// AI 分类内五个页签共用同一分区，恢复默认按当前页签生效；技能与审计日志页没有默认项可恢复。
+type AiTab = 'model' | 'agent' | 'skills' | 'security' | 'audit';
 const aiTab = ref<AiTab>('model');
-const canReset = computed(() => !(activeCategory.value === 'ai' && aiTab.value === 'audit'));
+const canReset = computed(() => !(activeCategory.value === 'ai' && (aiTab.value === 'audit' || aiTab.value === 'skills')));
 function bumpReset(category: CategoryId): void {
   resetTokens[category] += 1;
 }

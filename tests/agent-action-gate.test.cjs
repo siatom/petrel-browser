@@ -233,7 +233,7 @@ async function main() {
 
   // ② 严格模式默认：R1 set_theme 也需确认；确认载荷符合冻结契约；allow 执行 / deny 不执行。
   await test('严格模式 R1 需确认：载荷字段、allow 执行、deny 不执行', async create => {
-    const h = await create();
+    const h = await create({ policy: { mode: 'strict' } });
     const snapshot0 = h.agent.snapshot();
     assert.deepEqual(snapshot0.policy, { mode: 'strict', runtimeMode: 'standard', caps: getRuntimeModeCaps('standard') });
     assert.equal(snapshot0.confirm, null);
@@ -286,7 +286,7 @@ async function main() {
 
   // ②b 非法 id / 非法 decision 返回错误且不清空队列。
   await test('confirmTool 校验 id 与 decision，错误时队列保持不变', async create => {
-    const h = await create();
+    const h = await create({ policy: { mode: 'strict' } });
     h.service.script(
       { content: '', toolCalls: [toolCall('set_theme', { mode: 'dark' }, 'c1')] },
       { content: '完成' },
@@ -313,7 +313,7 @@ async function main() {
 
   // ③ 本次运行内被拒绝的相同工具+参数再次请求：不重复弹窗、直接 deniedBefore；新任务可再次确认。
   await test('同一次运行内拒绝后相同工具参数不再弹窗（deniedBefore），新任务恢复', async create => {
-    const h = await create();
+    const h = await create({ policy: { mode: 'strict' } });
     const { confirms } = await h.run([
       { content: '', toolCalls: [toolCall('set_theme', { mode: 'dark' }, 'c1')] },
       { content: '', toolCalls: [toolCall('set_theme', { mode: 'dark' }, 'c2')] },
@@ -464,7 +464,7 @@ async function main() {
   // ⑦ 只读运行模式：R2/R3 直接拒绝不弹确认，R1 自动放行，运行不中断。
   await test('runtimeMode=readonly：R2/R3 直接拒绝不弹确认，R1 放行，运行继续', async create => {
     const ro = await create({ runtimeMode: 'readonly' });
-    assert.deepEqual(ro.agent.snapshot().policy, { mode: 'strict', runtimeMode: 'readonly', caps: getRuntimeModeCaps('readonly') });
+    assert.deepEqual(ro.agent.snapshot().policy, { mode: 'standard', runtimeMode: 'readonly', caps: getRuntimeModeCaps('readonly') });
     const { confirms, state } = await ro.run([
       {
         content: '',
@@ -597,6 +597,7 @@ async function main() {
     const calls = [];
     let answer = true;
     const h = await create({
+      policy: { mode: 'strict' },
       onConfirm: payload => {
         calls.push(payload);
         return answer;
@@ -626,52 +627,52 @@ async function main() {
     assert.equal(outputs[outputs.length - 1].error, t('agent.error.deniedBefore'));
   });
 
-  // ⑪ setPolicyMode：校验、写回 policyFile 并即时切换行为；损坏文件回退 strict 并给出警告。
-  await test('setPolicyMode 写回策略文件并切换行为；损坏配置回退 strict', async create => {
+  // ⑪ setPolicyMode：校验、写回 policyFile 并即时切换行为；损坏文件回退 standard 并给出警告。
+  await test('setPolicyMode 写回策略文件并切换行为；损坏配置回退 standard', async create => {
     const h = await create();
-    assert.deepEqual(h.agent.getPolicyState(), { mode: 'strict', runtimeMode: 'standard', siteRules: 0, warning: '' });
+    assert.deepEqual(h.agent.getPolicyState(), { mode: 'standard', runtimeMode: 'standard', siteRules: 0, warning: '' });
     assert.ok(h.agent.setPolicyMode('loose').error, '非法模式应返回错误');
-    assert.equal(h.agent.snapshot().policy.mode, 'strict');
+    assert.equal(h.agent.snapshot().policy.mode, 'standard');
 
-    const changed = h.agent.setPolicyMode('standard');
+    const changed = h.agent.setPolicyMode('strict');
     assert.ok(!changed.error);
-    assert.equal(changed.state.policy.mode, 'standard');
+    assert.equal(changed.state.policy.mode, 'strict');
     const saved = JSON.parse(fs.readFileSync(h.policyFile, 'utf8'));
-    assert.equal(saved.mode, 'standard');
+    assert.equal(saved.mode, 'strict');
     assert.equal(saved.version, 1);
-    assert.equal(h.agent.setPolicyMode('standard').state.policy.mode, 'standard');
+    assert.equal(h.agent.setPolicyMode('strict').state.policy.mode, 'strict');
 
-    const auto = await h.run([
+    const needConfirm = await h.run([
       { content: '', toolCalls: [toolCall('set_theme', { mode: 'dark' }, 'p1')] },
       { content: '完成' },
     ]);
-    assert.equal(auto.confirms.length, 0, '切换标准模式后 R1 自动执行');
-    assert.equal(h.browserState.controls.length, 1);
+    assert.equal(needConfirm.confirms.length, 1, '严格模式下 R1 需要确认');
 
-    const back = h.agent.setPolicyMode('strict');
-    assert.equal(back.state.policy.mode, 'strict');
-    assert.equal(JSON.parse(fs.readFileSync(h.policyFile, 'utf8')).mode, 'strict');
-    const needConfirm = await h.run([
+    const back = h.agent.setPolicyMode('standard');
+    assert.equal(back.state.policy.mode, 'standard');
+    assert.equal(JSON.parse(fs.readFileSync(h.policyFile, 'utf8')).mode, 'standard');
+    const auto = await h.run([
       { content: '', toolCalls: [toolCall('set_theme', { mode: 'light' }, 'p2')] },
       { content: '完成' },
     ]);
-    assert.equal(needConfirm.confirms.length, 1, '切回严格模式后 R1 重新需要确认');
+    assert.equal(auto.confirms.length, 0, '切换标准模式后 R1 自动执行');
 
-    // 损坏的策略文件：回退 strict 并暴露警告
+    // 损坏的策略文件：回退 standard 并暴露警告
     const broken = await create({ policy: '{not-json' });
     const state = broken.agent.snapshot();
-    assert.equal(state.policy.mode, 'strict');
+    assert.equal(state.policy.mode, 'standard');
     assert.ok(typeof state.policyWarning === 'string' && state.policyWarning.length > 0, '应暴露策略读取警告');
     const guarded = await broken.run([
       { content: '', toolCalls: [toolCall('set_theme', { mode: 'dark' }, 'p3')] },
       { content: '完成' },
     ]);
-    assert.equal(guarded.confirms.length, 1, '损坏配置回退 strict 后 R1 仍需确认');
+    assert.equal(guarded.confirms.length, 0, '损坏配置回退 standard 后 R1 自动执行');
+    assert.equal(broken.browserState.controls.length, 1);
   });
 
   // ⑫ 无页面时 origin 为空：策略仍按工具默认判定，确认 origin 为空字符串。
   await test('无页面时 origin 为空，确认仍按策略执行', async create => {
-    const h = await create({ hasPage: false });
+    const h = await create({ hasPage: false, policy: { mode: 'strict' } });
     const { confirms } = await h.run([
       { content: '', toolCalls: [toolCall('set_theme', { mode: 'dark' }, 'e1')] },
       { content: '完成' },

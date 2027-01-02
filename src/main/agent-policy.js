@@ -53,13 +53,13 @@ const INCOGNITO_MODE = 'incognito';
 const EGRESS_MODE = 'egress';
 const ACTION_MODE = 'action';
 
-/** 归一化策略模式：缺省/非法一律回退 strict（默认最严）。 */
+/** 归一化策略模式：缺省/非法一律回退 standard（默认标准）。 */
 function normalizePolicyMode(value) {
   if (typeof value === 'string') {
     const lower = value.trim().toLowerCase();
     if (POLICY_MODE_LIST.includes(lower)) return lower;
   }
-  return POLICY_MODES.STRICT;
+  return POLICY_MODES.STANDARD;
 }
 
 /** 归一化运行模式：缺省/非法回退 standard。 */
@@ -210,7 +210,7 @@ function normalizeCategories(value) {
  * @param {object} input
  * @param {string} input.tool 工具名
  * @param {object} [input.args] 工具参数（仅透传，判定不读取参数内容）
- * @param {'strict'|'standard'} [input.mode] 隐私策略模式，缺省/非法一律 strict
+ * @param {'strict'|'standard'} [input.mode] 隐私策略模式，缺省/非法一律 standard
  * @param {'readonly'|'standard'|'agent'} [input.runtimeMode] 运行模式，缺省 standard
  * @param {boolean} [input.incognito] 是否无痕标签
  * @param {string} [input.origin] 当前站点 origin（可传完整页面 URL，按 origin 归一化）
@@ -323,7 +323,7 @@ function resolveActionDecision(input) {
  * @param {object} input
  * @param {'L0'|'L1'|'L2'|'L3'} input.level 数据分级（缺失/非法按 L2 保守处理）
  * @param {string[]} [input.categories] 命中的 L2 敏感类别（L2_CATEGORIES 子集）
- * @param {'strict'|'standard'} [input.mode] 隐私策略模式，缺省/非法一律 strict
+ * @param {'strict'|'standard'} [input.mode] 隐私策略模式，缺省/非法一律 standard
  * @param {'readonly'|'standard'|'agent'} [input.runtimeMode] 运行模式，缺省 standard
  * @param {boolean} [input.incognito] 是否无痕标签
  * @param {string} [input.origin] 当前站点 origin

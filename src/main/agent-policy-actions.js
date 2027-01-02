@@ -58,7 +58,7 @@ function invalidAction() {
   return { error: t('agent.error.invalidAction') };
 }
 
-/** 读取落盘策略（文件缺失/损坏由 loadPolicySettings 回退 strict 默认，不抛错）。 */
+/** 读取落盘策略（文件缺失/损坏由 loadPolicySettings 回退 standard 默认，不抛错）。 */
 function readSettings(policyFile) {
   if (!policyFile) return defaultPolicySettings();
   return loadPolicySettings(policyFile).settings;

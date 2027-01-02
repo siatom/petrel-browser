@@ -1,6 +1,6 @@
 'use strict';
 
-// 燕灵 Agent 策略持久化（S6）：默认最严（strict），配置文件缺失/损坏/非法均回退 strict。
+// 燕灵 Agent 策略持久化（S6）：默认标准（standard），配置文件缺失/损坏/非法均回退 standard。
 // 纯 Node 模块：不 require('electron')，可在纯 Node 单测运行；加密落盘对接留给 S13（外层包装即可）。
 // 存储格式（JSON）：
 //   {
@@ -29,7 +29,7 @@ const { isKnownTool } = require('../shared/agent-tool-meta');
 const { normalizeOrigin } = require('./agent-policy');
 
 const POLICY_SETTINGS_VERSION = 1;
-const POLICY_LOAD_ERROR_MESSAGE = 'AI 权限策略配置读取失败，已回退为严格模式默认值';
+const POLICY_LOAD_ERROR_MESSAGE = 'AI 权限策略配置读取失败，已回退为标准模式默认值';
 const ACTION_DECISION_VALUES = Object.freeze(['allow', 'confirm', 'deny']);
 const EGRESS_DECISION_VALUES = Object.freeze(['allow', 'confirm']);
 const SESSION_GRANT_SCOPES = Object.freeze([CONFIRM_SCOPES.SESSION_SITE, CONFIRM_SCOPES.SITE_RULE]);
@@ -51,13 +51,13 @@ function pickDecision(value, allowed) {
   return typeof value === 'string' && allowed.includes(value) ? value : null;
 }
 
-/** 默认策略设置：模式 strict（默认最严）、全部 L2 类别开关开启、无站点规则、预算取契约默认值。 */
+/** 默认策略设置：模式 standard、全部 L2 类别开关开启、无站点规则、预算取契约默认值。 */
 function defaultPolicySettings() {
   const switches = {};
   for (const category of L2_CATEGORIES) switches[category] = true;
   return {
     version: POLICY_SETTINGS_VERSION,
-    mode: POLICY_MODES.STRICT,
+    mode: POLICY_MODES.STANDARD,
     switches,
     siteRules: {},
     budgets: { taskMaxInputTokens: TOKEN_BUDGET.task.defaultMaxInputTokens },
@@ -110,7 +110,7 @@ function normalizeSiteRules(value) {
   return result;
 }
 
-/** 归一化策略设置：非法/缺失字段逐项回退默认（默认 strict），永不抛错。 */
+/** 归一化策略设置：非法/缺失字段逐项回退默认（默认 standard），永不抛错。 */
 function normalizePolicySettings(value) {
   const base = defaultPolicySettings();
   if (!isPlainObject(value)) return base;
@@ -173,8 +173,8 @@ function normalizePolicySettings(value) {
 
 /**
  * 读取策略设置：
- * - 文件不存在：默认 strict、message 为空、fallback='default'；
- * - 读取失败 / JSON 损坏 / 顶层非法：默认 strict、message 非空、fallback='strict'；
+ * - 文件不存在：默认 standard、message 为空、fallback='default'；
+ * - 读取失败 / JSON 损坏 / 顶层非法：默认 standard、message 非空、fallback='standard'；
  * - 成功：归一化后返回、fallback=null。
  */
 function loadPolicySettings(file) {
@@ -185,16 +185,16 @@ function loadPolicySettings(file) {
     if (error && error.code === 'ENOENT') {
       return { settings: defaultPolicySettings(), message: '', fallback: 'default' };
     }
-    return { settings: defaultPolicySettings(), message: POLICY_LOAD_ERROR_MESSAGE, fallback: 'strict' };
+    return { settings: defaultPolicySettings(), message: POLICY_LOAD_ERROR_MESSAGE, fallback: 'standard' };
   }
   let parsed;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return { settings: defaultPolicySettings(), message: POLICY_LOAD_ERROR_MESSAGE, fallback: 'strict' };
+    return { settings: defaultPolicySettings(), message: POLICY_LOAD_ERROR_MESSAGE, fallback: 'standard' };
   }
   if (!isPlainObject(parsed)) {
-    return { settings: defaultPolicySettings(), message: POLICY_LOAD_ERROR_MESSAGE, fallback: 'strict' };
+    return { settings: defaultPolicySettings(), message: POLICY_LOAD_ERROR_MESSAGE, fallback: 'standard' };
   }
   return { settings: normalizePolicySettings(parsed), message: '', fallback: null };
 }
@@ -223,7 +223,7 @@ function savePolicySettings(file, settings) {
   return normalized;
 }
 
-/** 恢复默认（默认最严）并落盘。 */
+/** 恢复默认（默认标准）并落盘。 */
 function resetPolicySettings(file) {
   return savePolicySettings(file, defaultPolicySettings());
 }
