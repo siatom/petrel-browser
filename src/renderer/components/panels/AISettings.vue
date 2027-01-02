@@ -36,6 +36,9 @@ const ids = computed(() => {
     test: prefix + 'test',
     save: prefix + 'save',
     cancel: prefix + 'cancel',
+    speechProvider: prefix + 'speech-provider',
+    speechModel: prefix + 'speech-model',
+    speechStatus: prefix + 'speech-status',
   };
 });
 
@@ -72,6 +75,12 @@ const protocolLabels = computed(() => Object.fromEntries(protocolOptions.value.m
 
 const providersList = ref<AIProvider[]>([]);
 const translation = ref<AIModelSelection | null>(null);
+// 燕灵语音输入的语音识别模型选择（独立于对话/翻译模型；仅 OpenAI 兼容接口支持转写）。
+const speech = ref<AIModelSelection | null>(null);
+const speechProviderId = ref('');
+const speechModel = ref('');
+const speechStatus = ref('');
+const speechStatusKind = ref('');
 const editor = ref<ProviderForm | null>(null);
 const modelInput = ref('');
 const nameRef = ref<HTMLInputElement>();
@@ -194,7 +203,72 @@ function tileInitial(tile: ProviderTile): string {
 function applySettings(settings: AISettings): void {
   providersList.value = Array.isArray(settings.providers) ? settings.providers : [];
   translation.value = settings.translation ?? null;
+  speech.value = settings.speech ?? null;
+  speechProviderId.value = speech.value?.providerId ?? '';
+  speechModel.value = speech.value?.model ?? '';
   presetOrder.value = Array.isArray(settings.presetOrder) ? settings.presetOrder : [];
+}
+
+const speechProviders = computed(() => providersList.value.filter(provider => (
+  provider.protocol === 'openai' && (provider.enabled || provider.id === speech.value?.providerId)
+)));
+
+const speechDirty = computed(() => {
+  const providerId = speechProviderId.value;
+  const model = speechModel.value.trim();
+  const current = speech.value;
+  if (!providerId && !model) return Boolean(current);
+  if (!current) return true;
+  return current.providerId !== providerId || current.model !== model;
+});
+
+const speechWarning = computed(() => {
+  const current = speech.value;
+  if (!current) return '';
+  const provider = providersList.value.find(item => item.id === current.providerId);
+  if (!provider) return t('aiPanel.speech.unavailableMissing');
+  if (!provider.enabled) return t('aiPanel.speech.unavailableDisabled', { provider: provider.name });
+  if (provider.protocol !== 'openai') return t('aiPanel.speech.unavailableProtocol', { provider: provider.name });
+  return '';
+});
+
+function clearSpeechStatus(): void {
+  speechStatus.value = '';
+  speechStatusKind.value = '';
+}
+
+async function applySpeech(): Promise<void> {
+  if (busy.value || !ready.value || !speechDirty.value) return;
+  const providerId = speechProviderId.value;
+  const model = speechModel.value.trim();
+  if (!providerId && model) {
+    speechStatus.value = t('aiPanel.speech.needProvider');
+    speechStatusKind.value = 'error';
+    return;
+  }
+  if (providerId && !model) {
+    speechStatus.value = t('aiPanel.speech.needModel');
+    speechStatusKind.value = 'error';
+    return;
+  }
+  busy.value = 'speech';
+  clearSpeechStatus();
+  try {
+    const result = await bridge.manageAI('set-speech', providerId ? { providerId, model } : null);
+    if (result.error) {
+      speechStatus.value = result.error;
+      speechStatusKind.value = 'error';
+      return;
+    }
+    if (result.settings) applySettings(result.settings);
+    speechStatus.value = providerId ? t('aiPanel.speech.saved') : t('aiPanel.speech.cleared');
+    speechStatusKind.value = 'success';
+  } catch {
+    speechStatus.value = t('common.actionFailed');
+    speechStatusKind.value = 'error';
+  } finally {
+    if (busy.value === 'speech') busy.value = '';
+  }
 }
 
 function protocolLabel(value: string): string {
@@ -452,6 +526,10 @@ watch(() => [props.active, state.translationStatus] as const, async () => {
   busy.value = '';
   providersList.value = [];
   translation.value = null;
+  speech.value = null;
+  speechProviderId.value = '';
+  speechModel.value = '';
+  clearSpeechStatus();
   previousFocus = null;
   draggingKey.value = '';
   if (!props.active) return;
@@ -481,7 +559,7 @@ function requestReset(): void {
   if (busy.value || !ready.value) return;
   status.value = '';
   statusKind.value = '';
-  if (!providersList.value.length && !translation.value) {
+  if (!providersList.value.length && !translation.value && !speech.value) {
     editor.value = null;
     status.value = t('aiPanel.status.reset');
     statusKind.value = 'success';
@@ -732,6 +810,52 @@ async function confirmRemoveProvider(): Promise<void> {
       </section>
       <p v-if="status && !editor" :id="ids.status" class="ai-status" role="status" :data-state="statusKind">{{ status }}</p>
 
+      <section class="translation-card ai-speech" :aria-label="t('aiPanel.speech.title')">
+        <div class="ai-list-heading">
+          <div>
+            <h2>{{ t('aiPanel.speech.title') }}</h2>
+            <p>{{ t('aiPanel.speech.description') }}</p>
+          </div>
+        </div>
+        <div class="ai-speech-fields">
+          <label class="ai-speech-field">
+            <span>{{ t('aiPanel.speech.provider') }}</span>
+            <select
+              :id="ids.speechProvider"
+              v-model="speechProviderId"
+              :disabled="!ready || Boolean(busy)"
+              @change="clearSpeechStatus"
+            >
+              <option value="">{{ t('aiPanel.speech.providerNone') }}</option>
+              <option v-for="provider in speechProviders" :key="provider.id" :value="provider.id">{{ provider.name }}</option>
+            </select>
+          </label>
+          <label class="ai-speech-field">
+            <span>{{ t('aiPanel.speech.model') }}</span>
+            <input
+              :id="ids.speechModel"
+              v-model="speechModel"
+              type="text"
+              maxlength="256"
+              autocomplete="off"
+              spellcheck="false"
+              :placeholder="t('aiPanel.speech.modelPlaceholder')"
+              :disabled="!ready || Boolean(busy) || !speechProviderId"
+              @input="clearSpeechStatus"
+              @keydown.enter.prevent="applySpeech"
+            >
+          </label>
+          <button
+            type="button"
+            class="settings-link ai-speech-save"
+            :disabled="!ready || Boolean(busy) || !speechDirty"
+            @click="applySpeech"
+          >{{ t('aiPanel.speech.save') }}</button>
+        </div>
+        <p v-if="speechWarning && !speechStatus" class="ai-field-hint ai-speech-warning">{{ speechWarning }}</p>
+        <p v-if="speechStatus" :id="ids.speechStatus" class="ai-status" role="status" :data-state="speechStatusKind">{{ speechStatus }}</p>
+      </section>
+
       <div v-if="editor" class="ai-editor-overlay" @mousedown.self="cancelEdit" @keydown.esc.stop.prevent="cancelEdit">
         <fieldset :id="ids.dialog" class="translation-card ai-editor-dialog" role="dialog" aria-modal="true" :aria-labelledby="ids.title" :disabled="!ready || Boolean(busy)">
           <div class="ai-editor-head">
@@ -901,6 +1025,16 @@ async function confirmRemoveProvider(): Promise<void> {
 .ai-settings :deep(.translation-key-input input) { padding-inline-end: 60px; }
 .ai-key-visibility { position: absolute; inset-inline-end: 5px; top: 50%; transform: translateY(-50%); padding: 6px 8px; border-radius: 4px; color: var(--muted); font-size: calc(12px * var(--ui-font-scale, 1)); }
 .ai-key-visibility:hover { background: var(--surface); color: var(--green); }
+.ai-speech-fields { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; }
+.ai-speech-field { display: grid; gap: 5px; flex: 1 1 180px; min-width: 0; font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--muted); }
+.ai-speech-field select, .ai-speech-field input { width: 100%; min-width: 0; height: 34px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--input); color: var(--text); font-size: calc(13px * var(--ui-font-scale, 1)); }
+.ai-speech-field select:focus-visible, .ai-speech-field input:focus-visible { outline: 2px solid var(--focus-strong); outline-offset: 1px; }
+.ai-speech-field select:disabled, .ai-speech-field input:disabled { opacity: .6; }
+.ai-speech-save { flex: none; height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 7px; color: var(--green); font-size: calc(13px * var(--ui-font-scale, 1)); }
+.ai-speech-save:not(:disabled):hover { background: var(--hover); }
+.ai-speech-save:disabled { color: var(--muted); opacity: .6; }
+.ai-speech-warning { margin: 10px 0 0; color: var(--danger); }
+.ai-speech .ai-status { margin-top: 10px; }
 @keyframes ai-editor-fade { from { opacity: 0; } }
 @keyframes ai-editor-rise { from { opacity: 0; transform: translateY(6px) scale(.98); } }
 @media (max-width: 640px) {

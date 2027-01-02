@@ -4,6 +4,8 @@ const {
   allowPagePermission,
   pagePermissionRequestHandler,
   applyPagePermissionPolicy,
+  shellAudioPermissionAllowed,
+  applyShellPermissionPolicy,
   isDocumentPictureInPictureRequest,
 } = require('../src/main/page-capabilities');
 
@@ -35,6 +37,36 @@ handlers.request(null, 'fullscreen', value => { granted = value; });
 assert.equal(granted, true);
 handlers.request(null, 'media', value => { granted = value; });
 assert.equal(granted, false);
+
+// 应用外壳权限策略：仅外壳自身可申请音频采集（media + audio），其余窗口/权限/视频一律拒绝。
+const shell = { id: 'shell' };
+const page = { id: 'page' };
+assert.equal(shellAudioPermissionAllowed(shell, shell, 'media', { mediaTypes: ['audio'] }), true);
+assert.equal(shellAudioPermissionAllowed(shell, shell, 'media', { mediaTypes: ['audio', 'video'] }), false);
+assert.equal(shellAudioPermissionAllowed(shell, shell, 'media', { mediaTypes: ['video'] }), false);
+assert.equal(shellAudioPermissionAllowed(shell, shell, 'media', { mediaTypes: [] }), false);
+assert.equal(shellAudioPermissionAllowed(shell, shell, 'media', { mediaType: 'audio' }), true);
+assert.equal(shellAudioPermissionAllowed(shell, shell, 'media', { mediaType: 'video' }), false);
+assert.equal(shellAudioPermissionAllowed(shell, shell, 'media', undefined), true);
+assert.equal(shellAudioPermissionAllowed(shell, shell, 'geolocation', { mediaTypes: ['audio'] }), false);
+assert.equal(shellAudioPermissionAllowed(page, shell, 'media', { mediaTypes: ['audio'] }), false);
+assert.equal(shellAudioPermissionAllowed(null, shell, 'media', { mediaTypes: ['audio'] }), false);
+assert.equal(shellAudioPermissionAllowed(shell, null, 'media', { mediaTypes: ['audio'] }), false);
+const shellHandlers = {};
+applyShellPermissionPolicy({
+  setPermissionRequestHandler: handler => { shellHandlers.request = handler; },
+  setPermissionCheckHandler: handler => { shellHandlers.check = handler; },
+}, shell);
+assert.equal(shellHandlers.check(shell, 'media', 'file://', { mediaType: 'audio' }), true);
+assert.equal(shellHandlers.check(page, 'media', 'https://example.com', { mediaType: 'audio' }), false);
+assert.equal(shellHandlers.check(shell, 'notifications', 'file://', {}), false);
+let shellGranted = null;
+shellHandlers.request(shell, 'media', value => { shellGranted = value; }, { mediaTypes: ['audio'] });
+assert.equal(shellGranted, true);
+shellHandlers.request(page, 'media', value => { shellGranted = value; }, { mediaTypes: ['audio'] });
+assert.equal(shellGranted, false);
+shellHandlers.request(shell, 'media', value => { shellGranted = value; }, { mediaTypes: ['audio', 'video'] });
+assert.equal(shellGranted, false);
 
 // 文档画中画：about:blank、disposition 'other'、无 features。
 assert.equal(isDocumentPictureInPictureRequest({ url: 'about:blank', disposition: 'other', features: '' }), true);
