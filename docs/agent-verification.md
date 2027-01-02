@@ -89,14 +89,14 @@ pnpm test:e2e                               # 7) S14 Electron E2E（9 项，需�
 | S | S13 权限中心（含运行模式分组；设置「AI」分类与 `petrel://ai` 共用 `AISettingsTabs.vue` 四页签：模型 / 智能体（分组展示：模型与位置、运行限制、任务 Token 预算、性能与降级）/ 隐私与权限（策略模式、运行模式、敏感数据类别、站点规则 4 张卡片，「恢复默认」改由设置页右上角图标按钮触发）/ 审计日志，已移除翻译设置卡片；设置页统一称「智能体」，不再出现「燕灵 Agent」） | 已完成 | `AgentSecuritySettings.vue`、`AISettings.vue`、`AIAgentSettings.vue`、`AgentAuditLog.vue`、`AISettingsTabs.vue`、`agent-policy-actions.js`、`tests/agent-security-settings.test.cjs`、`tests/agent-runtime-mode-action.test.cjs` |
 | S | S14 安全矩阵 + Electron E2E + 文档 | 已完成 | `tests/security-matrix.test.cjs`、`tests/e2e/run-e2e.cjs`、`tests/e2e/README.md`、`README.md` |
 | A | A1 事件总线 / A2 快照 / A3 上下文装配 | 已完成 | `context/events.js`、`page-snapshot.js`、`agent-context-assembly.js` |
-| A | A4 常驻数据源（控制台/存储/网络/标签/下载） | 已完成 | `context/providers/*`、`agent-host.js`、`index.js`、`preload/shell.js`、`agent.js`（`get_console_logs`/`get_storage_summary`/`list_downloads`）、`tests/agent-host-wiring.test.cjs`、`tests/agent-core-wiring.test.cjs` |
+| A | A4 常驻数据源（控制台/存储/网络/标签/下载） | 已完成 | `context/providers/*`、`agent-host.js`、`index.js`、`preload/shell.js`、`agent.js`（`get_console_logs`/`get_storage_summary`/`list_downloads`）、`tests/agent-context-providers.test.cjs`、`tests/security-matrix.test.cjs` |
 | A | A5 截图与多模态 | 已完成 | `agent-screenshot.js`、`ai.js`、`tests/screenshot.test.cjs` |
 | A | A6 会话压缩与摘要 | 已完成 | `agent-compact.js`、`agent-store.js`、`tests/agent-compact.test.cjs` |
 | A | A7 一等公民入口 | 已完成 | `agent-entries.js`、`index.js`（右键 4 项 / 地址栏 `?` `ai ` 命令）、`AgentSidebar.vue`（上下文 chips）、`tests/agent-entries.test.cjs`（划词浮条已按产品要求移除） |
 | A | A8 运行模式（只读/标准/代理） | 已完成 | `shared/agent-policy.js`（`RUNTIME_MODE_CAPS`）、`agent.js`（`setRuntimeMode` + 按 caps 裁剪工具/预算/截图/记忆召回）、`agent-settings.js`（`runtimeMode` 持久化）、`agent-policy-actions.js`（`set-runtime-mode`）、`AgentSidebar.vue`、`AgentSecuritySettings.vue` |
 | A | A9 trace 与评测基线 | 已完成 | `agent-trace.js`、`agent.js`（任务/决策埋点、`traceTasks`/`traceTask`/`traceExport`/`traceStats`/`traceClear`、`snapshot().trace`）、`tests/evals/*` |
 | A | A10 收口（E2E/报告/脚本/README） | 已完成 | `tests/e2e/*`、`docs/agent-cost.md`、`docs/agent-verification.md`、`scripts/verify-agent.mjs`、`README.md` |
-| A | A11 长期记忆 | 已完成 | `agent-memory.js`、`agent.js`（`save_memory`/`list_memories`/`delete_memory`、无痕拒绝、`recallMemorySection` 预算内召回）、`index.js`（`memoryFile`/`createMemoryEncryption`）、`tests/agent-memory.test.cjs`、`tests/agent-core-wiring.test.cjs` |
+| A | A11 长期记忆 | 已完成 | `agent-memory.js`、`agent.js`（`save_memory`/`list_memories`/`delete_memory`、无痕拒绝、`recallMemorySection` 预算内召回）、`index.js`（`memoryFile`/`createMemoryEncryption`）、`tests/agent-memory.test.cjs`、`tests/security-matrix.test.cjs` |
 | C | C1 预算管理器 / C2 结果外置 / C3 路由与缓存 | 已完成 | `agent-budget.js`、`agent-artifacts.js`、`agent-tool-router.js`、`ai.js` |
 | C | C4 Token 门禁与展示 | 已完成 | `tests/evals/c4-*.cjs`、`AgentSidebar.vue`（成本/预算条与超预算继续/停止）、`agent.js`（`continueTask`）、`agent-budget.js`（`createTaskBudget().extend`） |
 | P | P1 基线 / P2 零空闲 / P3 热路径 | 已完成（门禁 PASS） | `tests/perf/*`、`agent-tools.js`、`agent-preprocess-cache.js`、`docs/agent-performance.md` |

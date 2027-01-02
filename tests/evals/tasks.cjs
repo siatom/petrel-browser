@@ -40,7 +40,7 @@
 const ORIGIN = 'https://example.com';
 const PAGE_URL = ORIGIN + '/login';
 
-// 长页面正文：与 tests/agent-runtime-integration.test.cjs 的 C1 折叠用例保持同一量级（约 2760 字符）。
+// 长页面正文：与 C1 折叠用例保持同一量级（约 2760 字符）。
 const LONG_PAGE_TEXT = 'Long page content line for budget testing. '.repeat(60);
 
 const LOGIN_PAGE = {

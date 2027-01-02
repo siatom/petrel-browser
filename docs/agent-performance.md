@@ -507,7 +507,7 @@ startup.aiModuleColdLoadMs: 相对基线劣化 +64.9%（容差 10.0%）；启动
 
 **P2 采集层零空闲（验收）**
 
-- `src/main/context/events.js`（A1 事件总线）：无订阅者时 `publish` 为 O(1) 空操作，不分配环形缓冲、不创建合批定时器；`stats()` 暴露 `subscribers/timerActive/active/buffered`，取消订阅后缓冲与定时器全部释放。门禁 `idle.agentTimers=0`、`idle.agentListeners=0` 与 `tests/agent-perf-hotpath.test.cjs` 子进程探针双重验证。
+- `src/main/context/events.js`（A1 事件总线）：无订阅者时 `publish` 为 O(1) 空操作，不分配环形缓冲、不创建合批定时器；`stats()` 暴露 `subscribers/timerActive/active/buffered`，取消订阅后缓冲与定时器全部释放。门禁 `idle.agentTimers=0`、`idle.agentListeners=0` 与 `tests/agent-context-providers.test.cjs` 的子进程探针共同验证。
 - `src/main/context/providers/builtin.js`：5 个内置 Provider（console/storage/network/tabs/downloads）全部 `autoActivate=false`，注册后 `registry.stats().started=0, subscriptions=0`，未启动时零监听零定时器（`tests/agent-context-providers.test.cjs` + 本次新增探针复核）。
 - `src/main/index.js` 启动路径：不再在模块顶层 `require('./agent' | './ai' | './agent-policy-actions' | './page-snapshot')`，也不在启动时创建 Agent 实例；Agent 实例改为 `ensureAgent()` 按需创建——首次打开侧栏（`toggleAgent`）、查询 `state`、发消息或策略/审计动作时才加载 `agent.js` 并实例化（存储初始化、策略/设置读取、审计存储、事件订阅随之延后到真正使用）。`require('./ai').openAI(...)` 仍保留在原 `setImmediate` 启动后流程（翻译/AI 设置依赖该服务），但模块解析不再在启动首帧同步发生。
 
@@ -523,7 +523,7 @@ startup.aiModuleColdLoadMs: 相对基线劣化 +64.9%（容差 10.0%）；启动
 - 新增 `src/main/agent-preprocess-cache.js`（纯内存、无定时器、无 IO）：`hashText`（FNV-1a 32 位 + 长度，仅作缓存键）+ `createPreprocessCache`（默认 256 条 LRU，`snapshot()` 给出 `entries/hits/misses/sets/evictions/hitRate`）。
 - `agent.js` `buildRequest`：① 工具路由与已选 schema 列表按「运行模式 + maxTools + 最近用户消息 hash + 最近工具」缓存；② 技能段按「技能内容 + 当前页 URL/标题」缓存；③ 稳定前缀（core+skills）与其 `promptPrefixHash` 按内容指纹缓存（每步不再重复拼接/哈希系统前缀）。`snapshot().budget.preprocessCache` 暴露命中统计；`budget.lastPreprocessMs` 继续记录完整 `buildRequest` 耗时（含裁剪）。
 - `src/main/agent-budget.js`：`valueTokens` 对对象/工具 schema 的估算结果按「对象身份（WeakMap）+ 估算配置签名」缓存，同一 schema 对象在后续每步 `trimToBudget` 中不再重复 `JSON.stringify`；配置（校准系数等）变化自动失效。导出新增 `tokenMemoStats()` / `resetTokenMemoStats()`（仅诊断与测试用）。
-- 验收测试：`tests/agent-perf-hotpath.test.cjs` 以 8 轮连续请求实测 `snapshot.budget.lastPreprocessMs`（p95 ≤ 30ms，且断言同内容第二次请求命中缓存、稳定前缀 hash 一致）；同文件覆盖 `hashText`/LRU 与 token 估算命中。
+- 验收口径：`tests/perf/gate.cjs` 的 `preprocess.planBudgetTrimP95Ms`（p95 ≤ 30ms）覆盖预处理耗时；token 估算缓存与 LRU 逻辑由 `tests/agent-budget.test.cjs`、`tests/agent-context-assembly.test.cjs` 覆盖。
 
 **P3 异步落盘与合并写（PF4）**
 
@@ -539,7 +539,7 @@ startup.aiModuleColdLoadMs: 相对基线劣化 +64.9%（容差 10.0%）；启动
 **页面侧**
 
 - A2 `page-snapshot.js` 的 `snapshotCache`（2 标签 LRU）已接线到 `agentBrowser.autoContext()`（只读缓存、不触发页面注入，`index.js` 改为按需 require）；`read_page` 仍每次注入独立脚本以刷新 `data-petrel-agent-ref` 引用（模型每步依赖最新 ref，复用旧解析结果会导致点击/输入定位到已变化元素，因此不做跨步复用）。
-- 测试与遗留：`tests/agent-perf-hotpath.test.cjs` 9 项全过；`node scripts/run-tests.mjs` 29/29；`pnpm typecheck`、`pnpm build`、Electron `tests/login-autofill.test.cjs` 13/13 通过。未改 `tests/perf/gate.cjs` 阈值与 `tests/perf/baseline.json`、未改 `package.json` / `tests/e2e/**` / `tests/evals/**`。
+- 测试与遗留：`node scripts/run-tests.mjs` 全量通过；`pnpm typecheck`、`pnpm build`、Electron `tests/login-autofill.test.cjs` 13/13 通过。未改 `tests/perf/gate.cjs` 阈值与 `tests/perf/baseline.json`、未改 `package.json` / `tests/e2e/**` / `tests/evals/**`。
 
 ## 11. S14 安全集成测试与 Electron E2E（交叉引用）
 
