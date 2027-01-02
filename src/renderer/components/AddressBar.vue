@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { activeEngine, defaultGoogleTemplate, engine, engineDisplayName, engineSpec, engineSpecOf, groups, isChat, placeholder } from '../store/engine';
+import { activeEngine, defaultGoogleTemplate, engineSpec, engineSpecOf, isChat, placeholder } from '../store/engine';
+import EnginePicker from './EnginePicker.vue';
 import { bridge, type AddressSuggestion } from '../api/bridge';
 import { act, activeTab, state } from '../store/browser';
 import { onAddressInput, onFocus } from '../store/browser';
@@ -42,7 +43,6 @@ function openSiteControls(event: MouseEvent): void {
 }
 const blank = computed(() => Boolean(tab.value && !state.panel && !url.value && !tab.value.loading));
 const suggestionEngine = computed(() => blank.value ? engineSpec.value : 'Google');
-const engineLabel = computed(() => engineDisplayName(activeEngine.value));
 function changeEngine(): void {
   closeSuggestions();
   inputRef.value?.focus();
@@ -291,16 +291,7 @@ function restore(): void {
 
 <template>
   <form id="address-form" class="field" @submit.prevent="submit" @contextmenu="onFormContextMenu">
-    <label v-if="blank" class="engine-picker" @pointerdown="closeSuggestions">
-      <img :src="activeEngine.icon" width="16" height="16" alt="" draggable="false">
-      <select id="engine" v-model="engine" :title="t('address.switchEngineTitle', { engine: engineLabel })" :aria-label="t('address.switchEngineLabel', { engine: engineLabel })" @change="changeEngine">
-        <optgroup v-for="group in groups" :key="group.label" :label="group.label">
-          <option v-for="item in group.items" :key="item.id" :value="item.id" :style="{ '--engine-icon': 'url(&quot;' + item.icon + '&quot;)' }">
-            {{ engineDisplayName(item) }}
-          </option>
-        </optgroup>
-      </select>
-    </label>
+    <EnginePicker v-if="blank" id="engine" @pointerdown="closeSuggestions" @change="changeEngine" />
     <img v-else-if="state.panel" class="brand-icon" :src="petrelIcon" width="16" height="16" alt="" draggable="false">
     <button
       v-else-if="site"
@@ -438,54 +429,4 @@ function restore(): void {
 .address-copy:hover { background: var(--hover); color: var(--green); }
 .address-copy:active { background: var(--pressed); }
 @media (prefers-reduced-motion: reduce) { .address-copy { transition: none; } }
-.engine-picker {
-  position: relative;
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 26px;
-  height: 26px;
-  margin: 0 -4px 0 -8px;
-  border-radius: 6px;
-}
-.engine-picker:hover, .engine-picker:has(select:open) { background: var(--hover); }
-.engine-picker:has(select:focus-visible) { outline: 2px solid var(--focus-strong); }
-.engine-picker select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-#engine, #engine::picker(select) { appearance: base-select; }
-#engine::picker(select) {
-  margin-top: 9px;
-  min-width: 164px;
-  padding: 5px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: 0 4px 14px #0002;
-  font-family: var(--ui-font-family, "Segoe UI", "Microsoft YaHei UI", sans-serif);
-  font-size: calc(13px * var(--ui-font-scale, 1));
-  line-height: 18px;
-}
-#engine optgroup { padding: 0; color: var(--muted); font-weight: 500; font-family: var(--ui-font-family, "Segoe UI", "Microsoft YaHei UI", sans-serif); font-size: calc(11px * var(--ui-font-scale, 1)); line-height: 20px; }
-#engine optgroup + optgroup { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
-#engine option {
-  color: var(--text);
-  font-family: var(--ui-font-family, "Segoe UI", "Microsoft YaHei UI", sans-serif);
-  font-size: calc(13px * var(--ui-font-scale, 1));
-  line-height: 18px;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 7px 10px;
-  border-radius: 6px;
-  cursor: pointer;
-}
-#engine option::before {
-  content: "";
-  flex: 0 0 16px;
-  height: 16px;
-  background: var(--engine-icon) center / contain no-repeat;
-}
-#engine option:checked { background: var(--subtle); color: var(--green); }
-#engine option:hover, #engine option:focus-visible { background: var(--hover); }
-#engine option::checkmark { order: 1; margin-left: auto; font-size: calc(12px * var(--ui-font-scale, 1)); }
 </style>
