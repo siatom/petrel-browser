@@ -159,6 +159,18 @@ function testIntentKeywordsZh() {
       maxTools: 18,
     },
     {
+      text: '打开deepseek.com',
+      group: 'browser',
+      expect: ['navigate', 'open_tab'],
+      maxTools: 18,
+    },
+    {
+      text: '访问 https://example.com 看看',
+      group: 'browser',
+      expect: ['navigate', 'open_tab'],
+      maxTools: 18,
+    },
+    {
       text: '搜索历史记录',
       group: 'history',
       expect: ['search_history', 'clear_history'],
@@ -204,6 +216,8 @@ function testIntentKeywordsEn() {
     { text: 'Change the theme to dark and font size', group: 'settings', expect: ['set_theme', 'set_font'] },
     { text: 'click the login button and type the password', group: 'page', expect: ['click_element', 'type_text', 'fill_saved_login'] },
     { text: 'Open a new tab and reload it', group: 'browser', expect: ['open_tab', 'page_history'] },
+    { text: 'open deepseek.com', group: 'browser', expect: ['navigate', 'open_tab'] },
+    { text: 'please visit example.com', group: 'browser', expect: ['navigate'] },
     { text: 'search history entries', group: 'history', expect: ['search_history'] },
     { text: 'save this as a skill', group: 'skills', expect: ['save_skill'] },
     { text: 'scroll down the page', group: 'page', expect: ['scroll_page'] },

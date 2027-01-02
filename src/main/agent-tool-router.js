@@ -41,7 +41,9 @@ const INTENT_GROUPS = Object.freeze({
   ]),
   browser: Object.freeze([
     '标签', '后退', '前进', '刷新', '打开网页', '关闭',
+    '打开', '访问', '前往', '导航', '网址', '网站', '链接',
     'tab', 'back', 'forward', 'reload',
+    'open', 'visit', 'navigate', 'browse', 'url', 'website', 'link', 'go to',
   ]),
   bookmarks: Object.freeze(['书签', 'bookmark']),
   history: Object.freeze(['历史', '历史记录', 'history']),

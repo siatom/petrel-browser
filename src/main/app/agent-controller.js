@@ -381,7 +381,11 @@ const agentBrowser = {
         const url = httpUrl(input.url.trim()) || address(input.url.trim());
         if (!httpUrl(url)) return { error: '无效的网址（仅支持 http/https）' };
         const tab = tabs.get(getActive());
-        if (!tab) return { error: '没有可用标签页' };
+        // 没有打开任何标签页时直接新建标签打开，避免用户要求“打开某网址”时在空窗口里卡死。
+        if (!tab) {
+          createTab(url, true);
+          return { ok: true, url, openedNewTab: true };
+        }
         navigate(tab, url);
         return { ok: true, url };
       }
