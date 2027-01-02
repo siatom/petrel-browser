@@ -393,13 +393,15 @@ test('A4 network-capture 上游：请求完成时发布 network:request 摘要�
 
 test('index.js 顶层 require 不新增 providers/runtime-mode/agent-entries 等重模块', () => {
   const source = fs.readFileSync(path.join(ROOT, 'src/main/index.js'), 'utf8');
-  const topLevelRequires = source.split(/\r?\n/)
+  const controllerSource = fs.readFileSync(path.join(ROOT, 'src/main/app/agent-controller.js'), 'utf8');
+  const topLevelRequires = [source, controllerSource].map(text => text.split(/\r?\n/)
     .filter(line => /^const .*require\(|^let .*require\(|^var .*require\(|^require\(/.test(line))
-    .join('\n');
+    .join('\n')).join('\n');
   for (const heavy of ['context/providers', 'context/runtime-mode', 'agent-entries', 'agent-policy-store', 'agent-policy-actions', 'agent-memory']) {
     assert.ok(!topLevelRequires.includes(heavy), 'index.js 顶层不应 require ' + heavy);
   }
-  // 关键接线点存在
+  // 关键接线点存在（宿主接线位于 index.js 与 app/agent-controller.js 两个文件）
+  const wiring = source + '\n' + controllerSource;
   for (const marker of [
     "send('agent:entry', entry)",
     "action === 'degrade-state'",
@@ -412,14 +414,14 @@ test('index.js 顶层 require 不新增 providers/runtime-mode/agent-entries 等
     'createMemoryEncryption()',
     "memoryFile: path.join(app.getPath('userData'), 'agent', 'memory.bin')",
     'setActiveTabIdResolver',
-    'onStart: row => publishDownloadEvent',
-    'onDone: row => publishDownloadEvent',
+    'onStart: row => agentController.publishDownloadEvent',
+    'onDone: row => agentController.publishDownloadEvent',
     'disposeAgentHost()',
     'handleAddressAiCommand',
     'buildAgentEntryMenuItems(selectionText)',
     'mergeDegradeState(instance.snapshot(), degradeSnapshot())',
   ]) {
-    assert.ok(source.includes(marker), 'index.js 缺少接线标记：' + marker);
+    assert.ok(wiring.includes(marker), '缺少接线标记：' + marker);
   }
 });
 
