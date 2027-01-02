@@ -109,6 +109,7 @@ function createBookmarkMenu({ owner, rendererUrl, getState, onAction }) {
   return {
     open: openAt,
     close: () => close(false),
+    update,
     prewarm: ensurePopup,
   };
 }
