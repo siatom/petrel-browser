@@ -216,11 +216,12 @@ h1 { margin: 0; }
 .agent-menu[data-runtime="agent"] { --agent-mode-color: light-dark(#6a4fb3, #c3b0ec); }
 .home-agent-launcher { display: flex; flex-direction: column; gap: 10px; padding: 13px 12px 12px 16px; background: color-mix(in srgb, var(--agent-mode-color) 4%, var(--surface)); border: 1px solid color-mix(in srgb, var(--agent-mode-color) 34%, var(--home-line)); border-radius: 20px; box-shadow: 0 8px 24px var(--shadow); text-align: left; transition: border-color .15s ease, box-shadow .15s ease, background .15s ease; }
 .home-agent-launcher:focus-within { border-color: color-mix(in srgb, var(--agent-mode-color) 60%, var(--home-line)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--agent-mode-color) 14%, transparent), 0 8px 24px var(--shadow); }
-.home-agent-launcher-row { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 48px; }
-.home-agent-launcher-icon { flex: none; width: 16px; height: 16px; color: var(--agent-mode-color); }
+.home-agent-launcher-row { display: flex; align-items: flex-start; gap: 10px; min-width: 0; min-height: 48px; }
 .home-agent-launcher-row textarea { flex: 1; width: 0; min-width: 0; height: 24px; max-height: 160px; padding: 0; border: 0; outline: none; resize: none; overflow-y: hidden; background: transparent; color: var(--text); font-family: inherit; font-size: calc(15px * var(--ui-font-scale, 1)); line-height: 24px; }
 .home-agent-launcher-row textarea::placeholder { color: var(--placeholder); }
-.home-agent-launcher-send { display: grid; place-items: center; flex: none; width: 34px; height: 34px; padding: 0; border-radius: 10px; background: color-mix(in srgb, var(--agent-mode-color) 12%, var(--home-button)); color: var(--agent-mode-color); }
+.home-agent-launcher-footer { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.home-agent-launcher-options { flex: 1; min-width: 0; }
+.home-agent-launcher-send { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border-radius: 10px; background: color-mix(in srgb, var(--agent-mode-color) 12%, var(--home-button)); color: var(--agent-mode-color); }
 .home-agent-launcher-send .lucide-icon { width: 16px; height: 16px; }
 .home-agent-launcher-send:disabled { color: var(--placeholder); cursor: default; opacity: .6; }
 .home-agent-error { margin: 10px 0 0; color: var(--danger); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 1.6; }

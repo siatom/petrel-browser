@@ -305,12 +305,24 @@ function submit(): void {
       <div v-show="mode === 'agent' && !agentStarted" class="home-content home-agent-start">
         <form class="home-agent-launcher" :data-runtime="agentConfig.runtimeMode" @submit.prevent="submitAgent">
           <div class="home-agent-launcher-row">
-            <svg class="lucide-icon home-agent-launcher-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></svg>
             <textarea
               ref="agentInputRef" v-model="agentDraft" rows="1" :aria-label="t('home.agent.launchPlaceholder')"
               :placeholder="t('home.agent.launchPlaceholder')" autocomplete="off" spellcheck="false"
               @input="onAgentInput" @compositionstart="agentComposing = true" @compositionend="endAgentComposition" @keydown="onAgentKeydown"
             ></textarea>
+          </div>
+          <div class="home-agent-launcher-footer">
+            <div class="home-agent-launcher-options">
+              <AgentComposerOptions
+                :runtime-mode="agentConfig.runtimeMode"
+                :policy-mode="agentConfig.policyMode"
+                :models="agentConfig.models"
+                :selection="agentConfig.selection"
+                :disabled="agentStarting"
+                @state="applyAgentState"
+                @error="showAgentError"
+              />
+            </div>
             <button type="submit" class="home-agent-launcher-send" :disabled="agentStarting || !agentDraft.trim()" :aria-label="t('agent.send')" :title="t('agent.send')">
               <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/>
@@ -318,15 +330,6 @@ function submit(): void {
               </svg>
             </button>
           </div>
-          <AgentComposerOptions
-            :runtime-mode="agentConfig.runtimeMode"
-            :policy-mode="agentConfig.policyMode"
-            :models="agentConfig.models"
-            :selection="agentConfig.selection"
-            :disabled="agentStarting"
-            @state="applyAgentState"
-            @error="showAgentError"
-          />
         </form>
         <p v-if="agentError" class="home-agent-error" role="alert">{{ agentError }}</p>
       </div>

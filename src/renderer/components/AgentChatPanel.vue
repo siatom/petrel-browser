@@ -833,7 +833,8 @@ onBeforeUnmount(() => {
       <div class="agent-head-main">
         <div class="agent-heading">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>
+            <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>
+            <path d="M20 3v4"/><path d="M22 5h-4"/>
           </svg>
           <span>{{ t('agent.title') }}</span>
         </div>
@@ -982,7 +983,7 @@ onBeforeUnmount(() => {
     <div ref="listRef" class="agent-messages" @scroll="onScroll">
       <div v-if="!session.messages.length" class="agent-empty">
         <div v-if="props.variant !== 'home'" class="agent-empty-icon">
-          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></svg>
         </div>
         <h2>{{ t('agent.emptyTitle') }}</h2>
         <p>{{ t('agent.emptyHint') }}</p>
@@ -1112,7 +1113,6 @@ onBeforeUnmount(() => {
     </div>
     <form class="agent-composer" :data-runtime="runtimeMode" @submit.prevent="submit">
       <div class="agent-composer-row">
-        <svg v-if="props.variant === 'sidebar'" class="lucide-icon agent-input-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></svg>
         <textarea
           ref="inputRef"
           v-model="draft"
@@ -1124,6 +1124,66 @@ onBeforeUnmount(() => {
           @input="resizeInput"
           @keydown="onKeydown"
         ></textarea>
+      </div>
+      <div class="agent-composer-footer">
+        <div class="agent-composer-options">
+          <AgentComposerOptions
+            :runtime-mode="runtimeMode"
+            :policy-mode="policyMode"
+            :models="session.models"
+            :selection="session.selection"
+            @state="syncOptionsState"
+            @error="showOptionsError"
+          >
+            <template #trailing>
+              <span
+                v-if="showContextRing"
+                ref="costBtnRef"
+                class="agent-ring"
+                :class="{ 'is-active': costOpen, 'has-alert': budgetBannerVisible }"
+                :data-level="contextLevel"
+                role="img"
+                tabindex="0"
+                :aria-label="t('agent.context.ringLabel', { percent: contextPercent })"
+                @mouseenter="openCost"
+                @mouseleave="scheduleCostClose"
+                @focus="openCost"
+                @blur="scheduleCostClose"
+              >
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <circle class="agent-ring-track" cx="10" cy="10" :r="RING_RADIUS" />
+                  <circle
+                    class="agent-ring-value"
+                    cx="10"
+                    cy="10"
+                    :r="RING_RADIUS"
+                    :stroke-dasharray="RING_LENGTH"
+                    :stroke-dashoffset="contextRingOffset"
+                  />
+                </svg>
+                <span class="agent-ring-text">{{ contextPercent }}</span>
+              </span>
+              <button
+                v-else-if="showMetrics"
+                ref="costBtnRef"
+                type="button"
+                class="icon agent-cost-entry"
+                :class="{ 'is-active': costOpen, 'is-warn': taskBudget?.status === 'warn', 'has-alert': budgetBannerVisible }"
+                :title="t('agent.cost.open')"
+                :aria-label="t('agent.cost.open')"
+                :aria-expanded="costOpen"
+                aria-haspopup="dialog"
+                @mouseenter="openCost"
+                @mouseleave="scheduleCostClose"
+                @focus="openCost"
+                @blur="scheduleCostClose"
+                @click="openCost"
+              >
+                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M7 16v-4"/><path d="M12 16V8"/><path d="M17 16V5"/></svg>
+              </button>
+            </template>
+          </AgentComposerOptions>
+        </div>
         <button v-if="session.running" type="button" class="agent-send" :title="t('agent.stop')" :aria-label="t('agent.stop')" @click="stop">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="12" height="12" x="6" y="6" rx="1"/></svg>
         </button>
@@ -1135,62 +1195,6 @@ onBeforeUnmount(() => {
           <svg v-else class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.714 3.048a.498.498 0 0 0-.683.627l2.843 7.627a2 2 0 0 1 0 1.396l-2.842 7.627a.498.498 0 0 0 .682.627l18-8.5a.5.5 0 0 0 0-.904z"/><path d="M6 12h16"/></svg>
         </button>
       </div>
-      <AgentComposerOptions
-        :runtime-mode="runtimeMode"
-        :policy-mode="policyMode"
-        :models="session.models"
-        :selection="session.selection"
-        @state="syncOptionsState"
-        @error="showOptionsError"
-      >
-        <template #trailing>
-          <span
-            v-if="showContextRing"
-            ref="costBtnRef"
-            class="agent-ring"
-            :class="{ 'is-active': costOpen, 'has-alert': budgetBannerVisible }"
-            :data-level="contextLevel"
-            role="img"
-            tabindex="0"
-            :aria-label="t('agent.context.ringLabel', { percent: contextPercent })"
-            @mouseenter="openCost"
-            @mouseleave="scheduleCostClose"
-            @focus="openCost"
-            @blur="scheduleCostClose"
-          >
-            <svg viewBox="0 0 20 20" aria-hidden="true">
-              <circle class="agent-ring-track" cx="10" cy="10" :r="RING_RADIUS" />
-              <circle
-                class="agent-ring-value"
-                cx="10"
-                cy="10"
-                :r="RING_RADIUS"
-                :stroke-dasharray="RING_LENGTH"
-                :stroke-dashoffset="contextRingOffset"
-              />
-            </svg>
-            <span class="agent-ring-text">{{ contextPercent }}</span>
-          </span>
-          <button
-            v-else-if="showMetrics"
-            ref="costBtnRef"
-            type="button"
-            class="icon agent-cost-entry"
-            :class="{ 'is-active': costOpen, 'is-warn': taskBudget?.status === 'warn', 'has-alert': budgetBannerVisible }"
-            :title="t('agent.cost.open')"
-            :aria-label="t('agent.cost.open')"
-            :aria-expanded="costOpen"
-            aria-haspopup="dialog"
-            @mouseenter="openCost"
-            @mouseleave="scheduleCostClose"
-            @focus="openCost"
-            @blur="scheduleCostClose"
-            @click="openCost"
-          >
-            <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M7 16v-4"/><path d="M12 16V8"/><path d="M17 16V5"/></svg>
-          </button>
-        </template>
-      </AgentComposerOptions>
     </form>
     <div v-if="props.variant === 'home' && !session.messages.length" class="agent-home-suggestions">
       <button v-for="item in suggestions" :key="item" type="button" class="agent-suggestion" @click="useSuggestion(item)">{{ item }}</button>
@@ -1469,15 +1473,16 @@ onBeforeUnmount(() => {
 .agent-confirm-btn.is-allow:hover { background: var(--primary-hover); }
 .agent-composer { display: flex; flex-direction: column; gap: 9px; flex: none; margin: 0 10px 10px; padding: 11px 10px 10px; border: 1px solid color-mix(in srgb, var(--agent-mode-color) 32%, var(--line)); border-radius: 16px; background: color-mix(in srgb, var(--agent-mode-color) 4%, var(--surface)); transition: border-color .15s ease, box-shadow .15s ease, background .15s ease; }
 .agent-composer:focus-within { border-color: color-mix(in srgb, var(--agent-mode-color) 58%, var(--line)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--agent-mode-color) 14%, transparent); }
-.agent-composer-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: calc(41.6px * var(--ui-font-scale, 1) + 16px); }
+.agent-composer-row { display: flex; align-items: flex-start; gap: 8px; min-width: 0; min-height: calc(41.6px * var(--ui-font-scale, 1) + 16px); }
+.agent-composer-footer { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.agent-composer-options { flex: 1; min-width: 0; }
 .agent-input { flex: 1; min-width: 0; max-height: 140px; resize: none; overflow-y: hidden; padding: 8px 6px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font-size: calc(13px * var(--ui-font-scale, 1)); line-height: 1.6; }
 /* 侧边栏输入区完全沿用新标签页燕灵输入框的样式，仅宽度随侧边栏自适应。 */
 .agent-panel.is-sidebar .agent-composer { gap: 10px; padding: 13px 12px 12px 16px; border: 1px solid color-mix(in srgb, var(--agent-mode-color) 34%, var(--home-line)); border-radius: 20px; box-shadow: 0 8px 24px var(--shadow); text-align: left; }
 .agent-panel.is-sidebar .agent-composer:focus-within { border-color: color-mix(in srgb, var(--agent-mode-color) 60%, var(--home-line)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--agent-mode-color) 14%, transparent), 0 8px 24px var(--shadow); }
 .agent-panel.is-sidebar .agent-composer-row { gap: 10px; min-height: 48px; }
-.agent-input-icon { flex: none; width: 16px; height: 16px; color: var(--agent-mode-color); }
 .agent-panel.is-sidebar .agent-input { width: 0; height: 24px; max-height: 160px; padding: 0; border-radius: 0; font-family: inherit; font-size: calc(15px * var(--ui-font-scale, 1)); line-height: 24px; }
-.agent-panel.is-sidebar .agent-send { width: 34px; height: 34px; padding: 0; border-radius: 10px; background: color-mix(in srgb, var(--agent-mode-color) 12%, var(--home-button)); color: var(--agent-mode-color); }
+.agent-panel.is-sidebar .agent-send { width: 32px; height: 32px; padding: 0; border-radius: 10px; background: color-mix(in srgb, var(--agent-mode-color) 12%, var(--home-button)); color: var(--agent-mode-color); }
 .agent-panel.is-sidebar .agent-send:not(:disabled):hover { background: color-mix(in srgb, var(--agent-mode-color) 12%, var(--home-button)); }
 .agent-panel.is-sidebar .agent-send:disabled { background: color-mix(in srgb, var(--agent-mode-color) 12%, var(--home-button)); color: var(--placeholder); opacity: .6; }
 .agent-panel.is-sidebar .agent-send .lucide-icon { width: 16px; height: 16px; }
@@ -1487,7 +1492,7 @@ onBeforeUnmount(() => {
 .agent-input::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 .agent-input:focus-visible { outline: none; }
 .agent-input::placeholder { color: var(--placeholder); }
-.agent-send { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 10px; background: var(--primary); color: #fff; }
+.agent-send { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 10px; background: var(--primary); color: #fff; }
 .agent-send:not(:disabled):hover { background: var(--primary-hover); }
 .agent-send:disabled { background: var(--field); color: var(--muted); opacity: .6; }
 .agent-send .lucide-icon { width: 17px; height: 17px; }
@@ -1526,15 +1531,16 @@ onBeforeUnmount(() => {
 .agent-panel.is-home .agent-composer-row { gap: 10px; min-height: calc(49.5px * var(--ui-font-scale, 1) + 16px); }
 .agent-panel.is-home .agent-input { padding: 8px 4px; border: 0; border-radius: 10px; background: transparent; font-size: calc(15px * var(--ui-font-scale, 1)); line-height: 1.65; max-height: 170px; }
 .agent-panel.is-home .agent-input:focus-visible { outline: none; }
-.agent-panel.is-home .agent-send { width: 38px; height: 38px; border-radius: 50%; }
+.agent-panel.is-home .agent-send { width: 32px; height: 32px; border-radius: 50%; }
 .agent-panel.is-home .agent-send .lucide-icon { width: 17px; height: 17px; }
 .agent-panel.is-home .agent-home-suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; flex: none; align-self: center; width: min(720px, 100%); padding: 16px 12px 6px; }
 .agent-panel.is-home .agent-home-suggestions .agent-suggestion { padding: 8px 14px; border-radius: 999px; font-size: calc(12px * var(--ui-font-scale, 1)); text-align: center; background: var(--home-glow); }
 .agent-panel.is-home .agent-home-suggestions .agent-suggestion:hover { border-color: var(--shortcut-border); background: var(--hover); color: var(--green); }
 .agent-panel.is-home .agent-message.is-user { max-width: 78%; }
-.agent-panel.is-home .agent-bubble { padding: 9px 13px; font-size: calc(14px * var(--ui-font-scale, 1)); line-height: 1.7; }
+.agent-panel.is-home .agent-bubble { padding: 7px 12px; font-size: calc(14px * var(--ui-font-scale, 1)); line-height: 1.6; }
 .agent-panel.is-home .agent-text { font-size: calc(14px * var(--ui-font-scale, 1)); line-height: 1.8; }
 .agent-panel.is-home .agent-md :deep(p) { margin: 0 0 10px; }
+.agent-panel.is-home .agent-md :deep(> :last-child) { margin-bottom: 0; }
 .agent-panel.is-home .agent-md :deep(pre) { padding: 11px 12px; font-size: calc(13px * var(--ui-font-scale, 1)); }
 .agent-panel.is-home .agent-md :deep(code) { font-size: calc(13px * var(--ui-font-scale, 1)); }
 .agent-panel.is-home .agent-md :deep(table) { font-size: calc(13px * var(--ui-font-scale, 1)); }
