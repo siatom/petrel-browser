@@ -871,6 +871,7 @@ function testSupportsVision() {
     ['ollama', 'bakllava', undefined, true],
     ['ollama', 'minicpm-v', undefined, true],
     ['ollama', 'qwen2.5-vl:7b', undefined, true],
+    ['ollama', 'qwen3.5:9b', undefined, true],
     ['ollama', 'llama3.2-vision', undefined, true],
     ['ollama', 'llama3', undefined, false],
     ['ollama', 'qwen2.5', undefined, false],

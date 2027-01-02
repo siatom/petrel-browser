@@ -48,8 +48,9 @@ function normalizePresetOrder(value) {
 // A5 视觉能力：模型能力判定 + 多模态内容块映射
 // ---------------------------------------------------------------------------
 
-// Ollama 本地模型需按模型名识别视觉能力（仅 llava/vision 等带视觉编码器的模型可接收图像）。
-const OLLAMA_VISION_PATTERN = /llava|bakllava|vision|minicpm-v|moondream|gemma3|cogvlm|internvl|qwen[\w.-]*vl|llama[\w.-]*vision/i;
+// Ollama 本地模型需按模型名识别视觉能力：llava/vision 等带视觉编码器的模型，以及原生多模态的 qwen3.5+ 系列
+// （Ollama /api/show 对 qwen3.5 的 capabilities 含 vision）。
+const OLLAMA_VISION_PATTERN = /llava|bakllava|vision|minicpm-v|moondream|gemma3|cogvlm|internvl|qwen[\w.-]*vl|qwen3\.[5-9]|llama[\w.-]*vision/i;
 // 语义明确的图像 MIME；缺失/非法时按 PNG 处理。
 const IMAGE_MIME_PATTERN = /^image\/[\w.+-]+$/;
 const DEFAULT_IMAGE_MIME = 'image/png';
