@@ -17,7 +17,6 @@ const ids = computed(() => {
   return {
     form: prefix + 'form',
     palette: prefix + 'palette',
-    save: prefix + 'save',
     status: prefix + 'status',
     model: prefix + 'model',
     warning: prefix + 'model-warning',
@@ -37,17 +36,19 @@ interface ModelOption {
   model: string;
 }
 
-const formRef = ref<HTMLFormElement>();
-const languageRef = ref<HTMLSelectElement>();
+const language = ref('简体中文');
 const palette = ref(0);
 const statusText = ref('');
-const saveDisabled = ref(true);
+// 读取完成后才允许修改，避免读到默认值前就把空配置写回去。
+const ready = ref(false);
 const providers = ref<AIProviderSummary[]>([]);
 const currentModel = ref<AIModelSelection | null>(null);
 const selectedModel = ref('');
 const modelWarning = ref('');
 let revision = 0;
 let previousStatus: string | undefined;
+// 所有修改即时生效：保存请求串行排队，避免快速连续操作时并发写盘乱序覆盖。
+let persistChain: Promise<void> = Promise.resolve();
 
 function modelKey(providerId: string, model: string): string {
   return JSON.stringify([providerId, model]);
@@ -100,22 +101,52 @@ function onModelChange(): void {
   modelWarning.value = selection && modelOptions.value.some(option => option.key === selectedModel.value)
     ? ''
     : warningFor(selection);
+  if (!ready.value) return;
+  persist({ language: language.value, palette: palette.value, model: selection });
+}
+
+function onLanguageChange(event: Event): void {
+  if (!ready.value) return;
+  const value = (event.target as HTMLSelectElement | null)?.value ?? '';
+  if (!languages.includes(value)) return;
+  language.value = value;
+  persist({ language: value, palette: palette.value });
 }
 
 function selectPalette(value: number): void {
+  if (!ready.value || palette.value === value) return;
   palette.value = value;
+  persist({ language: language.value, palette: value });
 }
 
 function fill(settings: TranslationSettings | null | undefined, providerList?: AIProviderSummary[]): void {
-  if (settings) {
-    if (languageRef.value) languageRef.value.value = settings.language;
-  }
+  if (settings && languages.includes(settings.language)) language.value = settings.language;
   palette.value = settings?.palette ?? 0;
   if (providerList) providers.value = providerList;
   currentModel.value = settings?.model ?? null;
   const key = currentModel.value ? modelKey(currentModel.value.providerId, currentModel.value.model) : '';
   selectedModel.value = modelOptions.value.some(option => option.key === key) ? key : '';
   modelWarning.value = warningFor(currentModel.value);
+}
+
+function persist(value: { language: string; palette: number; model?: AIModelSelection | null }): void {
+  const request = ++revision;
+  persistChain = persistChain.catch(() => {}).then(async () => {
+    try {
+      const result = await bridge.manageTranslation('save', value);
+      if (request !== revision) return;
+      if (result.error) {
+        statusText.value = result.error;
+        return;
+      }
+      ready.value = true;
+      fill(result.settings, result.providers ?? providers.value);
+      statusText.value = t('translation.saved.auto');
+    } catch {
+      if (request !== revision) return;
+      statusText.value = t('common.actionFailed');
+    }
+  });
 }
 
 watch(
@@ -127,7 +158,7 @@ watch(
     if (!active) {
       if (wasActive) {
         revision++;
-        formRef.value?.reset();
+        ready.value = false;
       }
       return;
     }
@@ -135,74 +166,38 @@ watch(
     if (!opening && !statusChanged) return;
     const request = ++revision;
     statusText.value = state.translationStatus;
-    saveDisabled.value = true;
+    ready.value = false;
     const result = await bridge.manageTranslation('read');
     if (request !== revision) return;
-    saveDisabled.value = Boolean(result.error);
-    if (result.error) statusText.value = result.error;
-    else fill(result.settings, result.providers ?? []);
-  },
-  { immediate: true },
-);
-
-// 页面右上角「恢复默认」按钮触发：恢复默认目标语言、配色与未选择翻译模型。
-watch(() => props.resetToken, () => {
-  if (props.active) void resetDefaults();
-});
-
-async function resetDefaults(): Promise<void> {
-  const request = ++revision;
-  saveDisabled.value = true;
-  try {
-    const result = await bridge.manageTranslation('save', { language: '简体中文', palette: 0, model: null });
-    if (request !== revision) return;
-    saveDisabled.value = false;
     if (result.error) {
       statusText.value = result.error;
       return;
     }
-    fill(result.settings, result.providers ?? providers.value);
-    statusText.value = t('translation.saved.withoutModel');
-  } catch {
-    if (request !== revision) return;
-    saveDisabled.value = false;
-    statusText.value = t('common.actionFailed');
-  }
-}
+    ready.value = true;
+    fill(result.settings, result.providers ?? []);
+  },
+  { immediate: true },
+);
 
-async function submit(): Promise<void> {
-  const form = formRef.value;
-  if (!form) return;
-  if (modelOptions.value.length && !selectedModel.value) {
-    statusText.value = t('translation.error.selectModelFirst');
-    return;
-  }
-  saveDisabled.value = true;
-  const request = revision;
-  const value = Object.fromEntries(new FormData(form)) as Record<string, string>;
-  const model = parseModelKey(selectedModel.value);
-  const result = await bridge.manageTranslation('save', { language: value.language, palette: palette.value, model });
-  if (request !== revision) return;
-  saveDisabled.value = false;
-  if (result.error) statusText.value = result.error;
-  else {
-    fill(result.settings, result.providers ?? providers.value);
-    statusText.value = model
-      ? t('translation.saved.withModel')
-      : t('translation.saved.withoutModel');
-  }
-}
+// 页面右上角「恢复默认」按钮触发：恢复默认目标语言、配色与未选择翻译模型，同样即时生效。
+watch(() => props.resetToken, () => {
+  if (!props.active) return;
+  language.value = '简体中文';
+  palette.value = 0;
+  selectedModel.value = '';
+  persist({ language: '简体中文', palette: 0, model: null });
+});
 </script>
 
 <template>
   <div class="translation-settings">
-    <form :id="ids.form" ref="formRef" class="translation-form" @submit.prevent="submit">
+    <div :id="ids.form" class="translation-form">
       <div class="translation-card">
         <h2>{{ t('translation.preferences') }}</h2>
         <p>{{ t('translation.preferencesDescription') }}</p>
         <button type="button" class="settings-link" @click="openSettings('ai')">{{ t('translation.manageModels') }}</button>
         <label class="model-select-field">{{ t('translation.model') }}
-          <select :id="ids.model" v-model="selectedModel" name="model" :disabled="!modelOptions.length" @change="onModelChange">
+          <select :id="ids.model" v-model="selectedModel" name="model" :disabled="!ready || !modelOptions.length" @change="onModelChange">
             <option v-if="!modelOptions.length" value="" disabled>{{ t('translation.noModels') }}</option>
             <optgroup v-for="group in modelGroups" :key="group.providerId" :label="group.providerName">
               <option v-for="option in group.options" :key="option.key" :value="option.key">{{ option.model }}</option>
@@ -210,8 +205,8 @@ async function submit(): Promise<void> {
           </select>
         </label>
         <p v-if="modelWarning" :id="ids.warning" class="translation-model-warning" role="status">{{ modelWarning }}</p>
-        <label>{{ t('translation.targetLanguage') }}<select ref="languageRef" name="language">
-          <option v-for="language in languages" :key="language">{{ language }}</option>
+        <label>{{ t('translation.targetLanguage') }}<select v-model="language" name="language" :disabled="!ready" @change="onLanguageChange">
+          <option v-for="item in languages" :key="item" :value="item">{{ item }}</option>
         </select></label>
       </div>
       <fieldset class="translation-card">
@@ -223,18 +218,16 @@ async function submit(): Promise<void> {
             type="button"
             :data-palette="option.value"
             :aria-pressed="palette === option.value"
+            :disabled="!ready"
             @click="selectPalette(option.value)"
           >{{ option.label }}<span>{{ t('translation.paletteSample') }}</span></button>
         </div>
       </fieldset>
       <div class="translation-footer">
         <p>{{ t('translation.privacyNote') }}</p>
-        <div class="translation-actions">
-          <button :id="ids.save" class="translation-save" :disabled="saveDisabled">{{ t('translation.save') }}</button>
-        </div>
       </div>
       <p :id="ids.status" class="translation-status" role="status">{{ statusText }}</p>
-    </form>
+    </div>
   </div>
 </template>
 
