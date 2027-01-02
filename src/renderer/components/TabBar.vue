@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { act, shortcutText, state } from '../store/browser';
 import type { TabState } from '../api/bridge';
 import defaultTabIcon from '../../../assets/icons/default-bookmark.svg';
@@ -9,6 +9,30 @@ import { t } from '../i18n';
 
 const tabsRef = ref<HTMLElement>();
 const vertical = computed(() => state.ui.tabBarPosition === 'left');
+let stopResize: (() => void) | undefined;
+
+function startResize(event: MouseEvent): void {
+  if (!vertical.value) return;
+  event.preventDefault();
+  const startX = event.clientX;
+  const startWidth = state.ui.tabBarWidth || 224;
+  const move = (moveEvent: MouseEvent) => {
+    act('tab-bar-width', startWidth + moveEvent.clientX - startX);
+  };
+  const up = () => {
+    document.removeEventListener('mousemove', move);
+    document.removeEventListener('mouseup', up);
+    document.body.classList.remove('tabbar-resizing');
+    stopResize = undefined;
+  };
+  stopResize?.();
+  document.body.classList.add('tabbar-resizing');
+  document.addEventListener('mousemove', move);
+  document.addEventListener('mouseup', up);
+  stopResize = up;
+}
+
+onBeforeUnmount(() => stopResize?.());
 
 function selectTab(id: number): void {
   act('select', id);
@@ -69,7 +93,8 @@ watch(() => [state.active, state.tabs.length] as const, async () => {
 </script>
 
 <template>
-  <div class="top">
+  <div class="top" :style="vertical ? { width: (state.ui.tabBarWidth || 224) + 'px' } : undefined">
+    <div v-if="vertical" class="tabbar-resize" role="separator" aria-orientation="vertical" :title="t('tabbar.resize')" @mousedown="startResize"></div>
     <div class="tabs-scroll">
       <div id="tabs" ref="tabsRef" role="tablist" :aria-label="t('tabbar.list')" :aria-orientation="vertical ? 'vertical' : 'horizontal'" @contextmenu="onStripContext">
         <div

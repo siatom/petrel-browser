@@ -9,6 +9,7 @@ export interface UiAppearance {
   font: string;
   size: UiFontSize;
   tabBarPosition: TabBarPosition;
+  tabBarWidth?: number;
 }
 
 export interface ThemeState {
@@ -742,6 +743,7 @@ export interface BookmarkQuickState {
   url: string;
   parentId: string;
   folders: { id: string; title: string; path: string }[];
+  existingUrls?: string[];
   dark: boolean;
   language?: string;
   ui?: UiAppearance;

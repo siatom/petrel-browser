@@ -11,17 +11,20 @@ const state = reactive<BookmarkQuickState>({
   url: '',
   parentId: '',
   folders: [],
+  existingUrls: [],
   dark: false,
 });
 
 const panelRef = ref<HTMLElement>();
 const nameRef = ref<HTMLInputElement>();
+const urlRef = ref<HTMLInputElement>();
 const title = ref('');
+const url = ref('');
 const parentId = ref('');
 const error = ref('');
 let resizeObserver: ResizeObserver | undefined;
 
-const canSave = computed(() => title.value.trim().length > 0);
+const canSave = computed(() => title.value.trim().length > 0 && url.value.trim().length > 0);
 
 function act(action: string, value?: unknown): void {
   window.bookmarkQuick.act(action, value);
@@ -32,8 +35,18 @@ function reportSize(): void {
   if (height) act('size', Math.ceil(height));
 }
 
+function normalizeUrl(value: string): string {
+  try {
+    const parsed = new URL(value);
+    return ['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password ? parsed.href : '';
+  } catch {
+    return '';
+  }
+}
+
 function resetFromState(): void {
   title.value = state.title;
+  url.value = state.url;
   parentId.value = state.parentId;
   error.value = '';
   void nextTick(() => {
@@ -51,8 +64,21 @@ function save(): void {
     nameRef.value?.focus();
     return;
   }
+  const href = normalizeUrl(url.value.trim());
+  if (!href) {
+    error.value = t('bookmarks.error.invalidUrl');
+    urlRef.value?.focus();
+    urlRef.value?.select();
+    return;
+  }
+  if (href !== state.url && (state.existingUrls ?? []).includes(href)) {
+    error.value = t('bookmarks.error.duplicateUrl');
+    urlRef.value?.focus();
+    urlRef.value?.select();
+    return;
+  }
   error.value = '';
-  act('save', { key: state.key, title: value, parentId: parentId.value });
+  act('save', { key: state.key, title: value, url: href, parentId: parentId.value });
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -64,6 +90,7 @@ function onKeydown(event: KeyboardEvent): void {
 
 watch(() => state.session, () => resetFromState());
 watch(title, () => { if (error.value) error.value = ''; });
+watch(url, () => { if (error.value) error.value = ''; });
 
 window.bookmarkQuick.onState(next => {
   applyWindowAppearance({ dark: next.dark, language: next.language, ui: next.ui });
@@ -87,7 +114,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="overlay" @mousedown.self="act('close')" @contextmenu.prevent>
-    <form ref="panelRef" class="popover" :aria-label="t('bookmark.quick.label')" @submit.prevent="save">
+    <form ref="panelRef" class="popover" :aria-label="t('bookmark.quick.label')" novalidate @submit.prevent="save">
       <div class="popover-header">
         <strong>{{ t('bookmark.quick.title') }}</strong>
         <button class="close" type="button" :title="t('bookmark.quick.close')" :aria-label="t('bookmark.quick.close')" @click="act('close')">
@@ -97,6 +124,10 @@ onBeforeUnmount(() => {
       <label class="field">
         <span>{{ t('bookmark.quick.name') }}</span>
         <input ref="nameRef" v-model="title" type="text" maxlength="256" autocomplete="off" :aria-invalid="Boolean(error)">
+      </label>
+      <label class="field">
+        <span>{{ t('bookmark.quick.url') }}</span>
+        <input ref="urlRef" v-model="url" type="url" maxlength="2048" autocomplete="off" spellcheck="false" :aria-invalid="Boolean(error)">
       </label>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <label class="field">

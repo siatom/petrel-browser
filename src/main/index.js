@@ -34,7 +34,10 @@ const { openDocumentPictureInPicture, closeDocumentPictureInPicture, closeAllDoc
 const { readerState, canReadPage } = require('./reader');
 const { defaultFontSettings, isDefaultFontSettings, normalizeFontSettings, loadFontSettings, saveFontSettings, fontWebPreferences, cdpFontSizes, cdpFontFamilies } = require('./font-settings');
 const { listSystemFonts } = require('./font-list');
-const { defaultUiSettings, normalizeUiSettings, loadUiSettings, saveUiSettings } = require('./ui-settings');
+const {
+  defaultUiSettings, normalizeUiSettings, loadUiSettings, saveUiSettings,
+  TAB_BAR_WIDTH_MIN, TAB_BAR_WIDTH_MAX,
+} = require('./ui-settings');
 const {
   defaultShortcutSettings, loadShortcutSettings, saveShortcutSettings,
   shortcutActionList, shortcutActionForInput, setShortcutSetting, resetShortcutSetting,
@@ -126,7 +129,6 @@ const windowIcon = path.join(__dirname, process.platform === 'win32'
 const tabBarHeight = 42;
 const toolbarHeight = 46;
 const chromeHeight = tabBarHeight + toolbarHeight;
-const tabBarWidth = 224;
 const bookmarkBarHeight = 33;
 const tabs = new Map();
 const closedTabs = [];
@@ -175,6 +177,7 @@ let tabMenu;
 let tabMenuTargetId = null;
 let bookmarkMenu;
 let bookmarkMenuTargetKey = null;
+let bookmarkMenuAnchor = { x: 0, y: 0 };
 let bookmarkQuick;
 let bookmarkQuickKey = null;
 let bookmarkQuickSession = 0;
@@ -221,6 +224,7 @@ let agentOpen = false;
 let agentWidth = 380;
 let agentPosition = 'right';
 let agentWidthTimer;
+let tabBarWidthTimer;
 const agentMinWidth = 280;
 const agentMaxWidth = 680;
 const agentMinPageWidth = 360;
@@ -1165,6 +1169,7 @@ function bookmarkQuickState() {
     url: item.url ?? '',
     parentId: item.parentId ?? '',
     folders: bookmarkFolderList(bookmarks).map(folder => ({ id: folder.id, title: folder.title, path: folder.path })),
+    existingUrls: bookmarks.filter(entry => entry.url && (entry.id ?? entry.url) !== bookmarkQuickKey).map(entry => entry.url),
     dark: nativeTheme.shouldUseDarkColors,
     language: i18n.getLanguage(),
     ui: uiAppearanceSnapshot(),
@@ -1185,12 +1190,15 @@ function saveBookmarkQuick(value) {
   const key = item.id ?? item.url;
   const title = typeof value?.title === 'string' ? value.title.trim().slice(0, 256) : '';
   if (!title) return;
+  const url = typeof value?.url === 'string' ? value.url.trim() : (item.url ?? '');
   const parentId = typeof value?.parentId === 'string' && value.parentId ? value.parentId : undefined;
   try {
     let next = bookmarks;
-    if (title !== item.title) next = updateBookmarks(next, 'bookmark-rename', { key, title }, httpUrl);
     if ((item.parentId ?? undefined) !== parentId) {
       next = updateBookmarks(next, 'bookmark-move', { keys: [key], parentId }, httpUrl);
+    }
+    if (title !== item.title || url !== (item.url ?? '')) {
+      next = updateBookmarks(next, 'bookmark-edit', { key, title, url }, httpUrl);
     }
     if (next !== bookmarks) saveBookmarks(next);
   } catch (error) {
@@ -1282,8 +1290,7 @@ function runBookmarkMenuAction(action, value) {
       send('browser:bookmark-command', { action: 'rename', key: item.id ?? item.url });
       break;
     }
-    case 'edit': if (item) bookmarkCommand('edit', item); break;
-    case 'move': if (item) bookmarkCommand('move', item); break;
+    case 'edit': if (item?.url) openBookmarkQuick(bookmarkMenuAnchor, item.id ?? item.url); break;
     case 'delete': if (item) deleteBookmark(item); break;
     case 'add-current': {
       const tab = tabs.get(active);
@@ -1291,7 +1298,7 @@ function runBookmarkMenuAction(action, value) {
       const url = httpUrl(page?.getURL());
       if (!url) break;
       const existing = bookmarks.find(entry => entry.url === url);
-      if (existing) bookmarkCommand('edit', existing);
+      if (existing) openBookmarkQuick(bookmarkMenuAnchor, existing.id ?? existing.url);
       else saveBookmarks([...bookmarks, { url, title: page.getTitle() || url, favicon: tab.favicon, parentId: item?.id ?? item?.parentId }]);
       break;
     }
@@ -1336,6 +1343,26 @@ function setTabBarPosition(position) {
   setUiSettings({ tabBarPosition: position });
 }
 
+function setTabBarWidth(value) {
+  const width = Number(value);
+  if (!Number.isFinite(width)) return;
+  const next = Math.min(Math.max(Math.round(width), TAB_BAR_WIDTH_MIN), TAB_BAR_WIDTH_MAX);
+  if (next === uiSettings.tabBarWidth) return;
+  uiSettings = { ...uiSettings, tabBarWidth: next };
+  layout();
+  schedulePublish();
+  if (tabBarWidthTimer) clearTimeout(tabBarWidthTimer);
+  tabBarWidthTimer = setTimeout(() => {
+    tabBarWidthTimer = undefined;
+    try {
+      saveUiSettings(path.join(app.getPath('userData'), 'ui-settings.json'), uiSettings);
+    } catch {
+      // 宽度保存失败不影响当前布局。
+    }
+  }, 400);
+  tabBarWidthTimer.unref?.();
+}
+
 function chromeTop() {
   return verticalTabBar() ? toolbarHeight : chromeHeight;
 }
@@ -1348,7 +1375,7 @@ function layout() {
   const fullscreen = htmlFullscreen || window.isFullScreen();
   const top = fullscreen ? 0 : chromeTop() + (passwordOffer ? 48 : 0) + (showBookmarkBar() ? bookmarkBarHeight : 1);
   // 垂直标签栏位于左侧边栏；全屏时与浏览器顶部栏一起隐藏。
-  const rail = fullscreen ? 0 : verticalTabBar() ? tabBarWidth : 0;
+  const rail = fullscreen ? 0 : verticalTabBar() ? uiSettings.tabBarWidth : 0;
   // 海燕侧栏可停靠左右两侧，网页视图让出侧栏宽度以保持并排可见。
   const sidebar = htmlFullscreen ? 0 : agentSidebarWidth(width);
   const pageWidth = Math.max(0, width - rail - sidebar);
@@ -1739,7 +1766,7 @@ function runTabMenuAction(action, value) {
   }
 }
 
-function buildBookmarkMenu(key, onRename, onDelete) {
+function buildBookmarkMenu(key, onRename, onDelete, onEdit) {
   const item = bookmarks.find(entry => (entry.id ?? entry.url) === key);
   const entries = [];
   if (item?.url) entries.push(menuItem('external-link', {
@@ -1753,8 +1780,7 @@ function buildBookmarkMenu(key, onRename, onDelete) {
   if (item && entries.length) entries.push({ type: 'separator' });
   if (item) entries.push(
     menuItem('pencil', { id: 'bookmark-rename', label: t('bookmark.menu.rename'), click: () => onRename?.(item) }),
-    ...(item.url ? [menuItem('file-pen-line', { id: 'bookmark-edit', label: t('bookmark.menu.edit'), click: () => bookmarkCommand('edit', item) })] : []),
-    menuItem('folder-input', { id: 'bookmark-move', label: t('bookmark.menu.move'), click: () => bookmarkCommand('move', item) }),
+    ...(item.url ? [menuItem('file-pen-line', { id: 'bookmark-edit', label: t('bookmark.menu.edit'), click: () => (onEdit ? onEdit(item) : bookmarkCommand('edit', item)) })] : []),
     menuItem('trash-2', { id: 'bookmark-delete', label: t('bookmark.menu.delete'), click: () => { deleteBookmark(item); onDelete?.(item); } }),
   );
   if (entries.length) entries.push({ type: 'separator' });
@@ -1812,6 +1838,7 @@ function showBookmarkContextMenu(value) {
   if (key !== undefined && key !== null && typeof key !== 'string') return;
   if (typeof key === 'string' && !bookmarks.some(entry => (entry.id ?? entry.url) === key)) return;
   bookmarkMenuTargetKey = typeof key === 'string' ? key : null;
+  bookmarkMenuAnchor = { x, y };
   bookmarkMenu?.open({ x, y });
 }
 
@@ -1867,7 +1894,9 @@ function showBookmarkPopup(value) {
       let renameKey;
       let deleted = false;
       const [width, height] = host.getContentSize();
-      buildBookmarkMenu(key, item => { renameKey = item.id ?? item.url; }, () => { deleted = true; }).popup({
+      buildBookmarkMenu(key, item => { renameKey = item.id ?? item.url; }, () => { deleted = true; }, item => {
+        if (item?.url) openBookmarkQuick(position, item.id ?? item.url);
+      }).popup({
         window: host, callback: () => dismiss(renameKey, deleted),
         x: Math.round(Math.max(0, Math.min(position.x, width))),
         y: Math.round(Math.max(0, Math.min(position.y, height))),
@@ -1886,7 +1915,7 @@ function titleBarOverlay() {
   const dark = nativeTheme.shouldUseDarkColors;
   const vertical = verticalTabBar();
   return {
-    color: vertical ? (dark ? '#1d2320' : '#f5f4ee') : (dark ? '#171d1a' : '#eae9e1'),
+    color: vertical ? (dark ? '#1d2320' : '#f5f4ee') : (dark ? '#171d1a' : '#e3e5dc'),
     symbolColor: dark ? '#e4ebe4' : '#353c32',
     height: tabBarHeight,
   };
@@ -2555,7 +2584,7 @@ function panelForward(tab) {
 
 function agentSidebarWidth(winWidth) {
   if (!agentOpen) return 0;
-  const rail = verticalTabBar() && !window?.isFullScreen() ? tabBarWidth : 0;
+  const rail = verticalTabBar() && !window?.isFullScreen() ? uiSettings.tabBarWidth : 0;
   const max = Math.max(agentMinWidth, Math.min(agentMaxWidth, winWidth - rail - agentMinPageWidth));
   return Math.min(Math.max(agentWidth, agentMinWidth), max);
 }
@@ -2597,7 +2626,7 @@ function setAgentWidth(value) {
   const width = Number(value);
   if (!Number.isFinite(width)) return;
   const [winWidth] = window.getContentSize();
-  const rail = verticalTabBar() && !window.isFullScreen() ? tabBarWidth : 0;
+  const rail = verticalTabBar() && !window.isFullScreen() ? uiSettings.tabBarWidth : 0;
   const max = Math.max(agentMinWidth, Math.min(agentMaxWidth, winWidth - rail - agentMinPageWidth));
   const next = Math.min(Math.max(Math.round(width), agentMinWidth), max);
   if (next === agentWidth) return;
@@ -4350,6 +4379,7 @@ function handle(event, action, value) {
     case 'language-set': setLanguage(value); break;
     case 'font-set': setFontSettings(value); break;
     case 'ui-set': setUiSettings(value); break;
+    case 'tab-bar-width': setTabBarWidth(value); break;
     case 'shortcut-capture': shortcutCapture = value === true; break;
     case 'shortcut-set':
       shortcutCapture = false;
@@ -4939,6 +4969,7 @@ app.whenReady().then(async () => {
     if (topSitesTimer) clearTimeout(topSitesTimer);
     if (resizeTimer) clearTimeout(resizeTimer);
     if (agentWidthTimer) clearTimeout(agentWidthTimer);
+    if (tabBarWidthTimer) clearTimeout(tabBarWidthTimer);
     agent?.flush?.();
     if (prewarmTimers.length) for (const timer of prewarmTimers) clearTimeout(timer);
     prewarmTimers.length = 0;

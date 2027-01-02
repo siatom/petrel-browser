@@ -114,10 +114,6 @@ onBeforeUnmount(() => {
           <span class="menu-icon" aria-hidden="true" :style="iconStyle('file-pen-line')"></span>
           <span class="menu-label">{{ t('bookmark.menu.edit') }}</span>
         </button>
-        <button class="menu-item" type="button" role="menuitem" @click="run('move')">
-          <span class="menu-icon" aria-hidden="true" :style="iconStyle('folder-input')"></span>
-          <span class="menu-label">{{ t('bookmark.menu.move') }}</span>
-        </button>
         <button class="menu-item" type="button" role="menuitem" @click="run('delete')">
           <span class="menu-icon" aria-hidden="true" :style="iconStyle('trash-2')"></span>
           <span class="menu-label">{{ t('bookmark.menu.delete') }}</span>

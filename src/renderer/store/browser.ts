@@ -20,7 +20,7 @@ export const state = reactive<BrowserState>({
   pageControls: { zoomFactor: 1, canZoomIn: false, canZoomOut: false, canResetZoom: false, fullScreen: false, devToolsOpen: false },
   theme: { mode: 'system', dark: false, message: '' },
   font: { size: 16, standard: '', serif: '', sansSerif: '', monospace: '', math: '', message: '' },
-  ui: { font: '', size: 'standard', tabBarPosition: 'top', message: '' },
+  ui: { font: '', size: 'standard', tabBarPosition: 'top', tabBarWidth: 224, message: '' },
   shortcuts: { items: [], message: '' },
   performance: {
     hardwareAcceleration: true, hardwareAccelerationActive: true, backgroundThrottling: true,
