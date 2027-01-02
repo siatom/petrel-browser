@@ -243,13 +243,6 @@ onBeforeUnmount(() => {
         <span class="menu-label">{{ t('toolsmenu.find') }}</span>
         <span class="menu-shortcut">{{ formatShortcut(state.shortcuts?.['find'], 'Ctrl+F') }}</span>
       </button>
-      <div class="menu-separator" role="separator"></div>
-      <button class="menu-item" type="button" role="menuitem" @click="run('about')">
-        <span class="menu-icon menu-icon-info" aria-hidden="true">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
-        </span>
-        <span class="menu-label">{{ t('toolsmenu.about') }}</span>
-      </button>
     </div>
   </div>
 </template>
@@ -270,8 +263,6 @@ onBeforeUnmount(() => {
 }
 .menu-item:not(:disabled):hover, .menu-item:not(:disabled):focus-visible { background: var(--hover); outline: none; }
 .menu-icon { flex: none; width: 16px; height: 16px; background-repeat: no-repeat; }
-.menu-icon-info { display: grid; place-items: center; }
-.menu-icon-info svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .menu-icon-svg { display: grid; place-items: center; }
 .menu-icon-svg svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -299,12 +290,12 @@ onBeforeUnmount(() => {
 .appearance-label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 .appearance-glyph { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .appearance-glyph .dot { fill: currentColor; stroke: none; }
-.appearance-options { display: flex; align-items: center; gap: 4px; padding: 3px; border: 1px solid var(--line); border-radius: 9px; background: var(--input); }
+.appearance-options { display: flex; align-items: center; gap: 4px; }
 .appearance-button { display: grid; place-items: center; width: 32px; height: 30px; border-radius: 7px; color: var(--muted); transition: background .15s ease, color .15s ease; }
 .appearance-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .appearance-button:not(.is-active):hover { background: var(--hover); color: var(--text); }
-.appearance-button.is-active { background: color-mix(in srgb, var(--green) 20%, var(--input)); color: var(--green); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 55%, transparent); }
-.appearance-button.is-active:hover { background: color-mix(in srgb, var(--green) 28%, var(--input)); color: var(--green); }
+.appearance-button.is-active { background: color-mix(in srgb, var(--green) 20%, transparent); color: var(--green); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 55%, transparent); }
+.appearance-button.is-active:hover { background: color-mix(in srgb, var(--green) 28%, transparent); color: var(--green); }
 .appearance-button:focus-visible { outline-offset: -2px; }
 @media (prefers-reduced-motion: reduce) { .appearance-button { transition: none; } }
 </style>
