@@ -47,6 +47,7 @@ const { agentEvents, AGENT_EVENTS } = require('./context/events');
 const { consoleEventPayload } = require('./agent-host');
 const { t } = i18n;
 const { createDownloadController } = require('./app/download-controller');
+const { createDownloadEnginesController } = require('./app/download-engines-controller');
 const { createBookmarkController } = require('./app/bookmark-controller');
 const { createPasswordController } = require('./app/password-controller');
 const { createHistoryController } = require('./app/history-controller');
@@ -280,8 +281,13 @@ async function manageAbout(event, action, value) {
 const downloadController = createDownloadController({
   app, dialog, t,
   isTrustedShell: trustShell,
-  getPanel: () => panel,
   getWindow: () => window,
+});
+
+// 下载引擎（aria2c / curl / gopeed）注册表与设置控制器：候选列表给下载会话，commandFor('aria2c') 给更新器。
+const downloadEnginesController = createDownloadEnginesController({
+  app, t,
+  isTrustedShell: trustShell,
 });
 
 const historyController = createHistoryController({
@@ -2301,6 +2307,7 @@ app.whenReady().then(async () => {
   }));
   bookmarkController.loadBookmarks();
   downloadController.load();
+  downloadEnginesController.load();
   agentController.loadPreferences();
   historyController.init();
   bookmarkController.loadBarMode();
@@ -2434,7 +2441,7 @@ app.whenReady().then(async () => {
     onSave: bookmarkController.saveBookmarkQuick,
     onRemove: bookmarkController.removeBookmarkQuick,
   }));
-  aboutUpdater = createUpdater({ onChange: () => publish(), aria2Command: downloadController.aria2Command });
+  aboutUpdater = createUpdater({ onChange: () => publish(), aria2Command: () => downloadEnginesController.commandFor('aria2c') });
   aboutUpdater.start();
   // P3 / PF7：Agent 实例改为按需创建（见 ensureAgent）；启动路径不再 require('./agent') 或创建实例。
   siteControls = createSiteControls({
@@ -2539,7 +2546,7 @@ app.whenReady().then(async () => {
   downloads = createDownloads({
     dialog, window, session: profile, downloadsPath: app.getPath('downloads'),
     file: path.join(app.getPath('userData'), 'downloads.json'),
-    aria2Command: downloadController.aria2Command,
+    engines: { list: () => downloadEnginesController.candidates() },
     downloadOptions: () => ({
       directory: downloadController.settings.directory || app.getPath('downloads'),
       ask: downloadController.settings.ask,
@@ -2556,7 +2563,7 @@ app.whenReady().then(async () => {
   sleepScanTimer = setInterval(sleepIdleTabs, 30000);
   sleepScanTimer.unref?.();
   ipcMain.on('i18n:sync', event => { event.returnValue = i18n.catalog(); });
-  ipcMain.handle('aria2:settings', downloadController.aria2Settings);
+  ipcMain.handle('download-engines:settings', downloadEnginesController.handle);
   ipcMain.handle('download:settings', downloadController.manageDownloadSettings);
   ipcMain.handle('font:list', async event => ({ fonts: trustShell(event) ? await listSystemFonts() : [] }));
   ipcMain.handle('browser:state', event => trustShell(event) ? buildStateMessage(true) : null);
