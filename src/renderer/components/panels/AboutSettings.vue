@@ -19,7 +19,7 @@ const defaultBrowserDetail = computed(() => {
   const browser = state.defaultBrowser;
   if (!browser.ready) return t('settings.defaultBrowser.detail.checking');
   if (!browser.supported) return t('settings.defaultBrowser.detail.unsupported');
-  if (browser.isDefault) return t('settings.defaultBrowser.detail.isDefault');
+  if (browser.isDefault) return '';
   if (browser.readonly) return t('settings.defaultBrowser.detail.readonly');
   if (browser.registered) return t('settings.defaultBrowser.detail.registered');
   return t('settings.defaultBrowser.detail.unregistered');
@@ -80,7 +80,7 @@ watch(() => props.resetToken, () => {
           </svg>
           <span>{{ defaultBrowserBadge }}</span>
         </span>
-        <p>{{ defaultBrowserDetail }}</p>
+        <p v-if="defaultBrowserDetail">{{ defaultBrowserDetail }}</p>
         <p v-if="state.defaultBrowser.ready && state.defaultBrowser.supported && !state.defaultBrowser.isDefault && !state.defaultBrowser.readonly && state.defaultBrowser.registered" class="default-browser-registered">
           {{ t('settings.defaultBrowser.registeredNote') }}
         </p>

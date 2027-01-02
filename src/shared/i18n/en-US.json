@@ -90,7 +90,6 @@
   "settings.defaultBrowser.badge.notDefault": "Not the system default browser",
   "settings.defaultBrowser.detail.checking": "Checking the default browser status…",
   "settings.defaultBrowser.detail.unsupported": "This system does not support setting the default browser from within the app.",
-  "settings.defaultBrowser.detail.isDefault": "Petrel is currently the system default browser. Web links will open in Petrel.",
   "settings.defaultBrowser.detail.registered": "Petrel is registered with the system. You can set it as the default browser in Windows \"Default apps\".",
   "settings.defaultBrowser.detail.unregistered": "Click the button below to register Petrel with the system, then set Petrel as the default browser in the Windows \"Default apps\" settings that open.",
   "settings.defaultBrowser.detail.readonly": "Running in development mode (unpackaged): the system default browser status is checked only and the registry is never modified. Use the installed build to set the default browser.",
