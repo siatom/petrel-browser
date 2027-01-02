@@ -1,6 +1,6 @@
 'use strict';
 
-// 红隼 Agent 工具元数据表（S2 冻结）。策略引擎、外发闸门、工具路由与审计均以此表为准。
+// 燕灵 Agent 工具元数据表（S2 冻结）。策略引擎、外发闸门、工具路由与审计均以此表为准。
 // 键必须与 src/main/agent.js 的 TOOLS 一一对应；新增工具须同时更新本表，否则策略引擎按未知工具拒绝。
 
 const { ACTION_RISKS, EGRESS_LEVELS } = require('./agent-policy');

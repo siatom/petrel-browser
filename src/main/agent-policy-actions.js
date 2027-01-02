@@ -1,6 +1,6 @@
 'use strict';
 
-// 红隼 Agent 权限中心（S13）：设置页经 agent:manage 读写策略配置的统一入口。
+// 燕灵 Agent 权限中心（S13）：设置页经 agent:manage 读写策略配置的统一入口。
 // 纯 Node 模块（不 require('electron')），流程固定为：
 //   校验入参 → 读盘归一化 → 纯函数改写 → 原子落盘 → 回灌运行实例（agent.applyPolicySettings，使模式/开关/预算即时生效）。
 //

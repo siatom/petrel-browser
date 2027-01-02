@@ -26,7 +26,7 @@ import ConfirmDialog from './ConfirmDialog.vue';
 import { language, t } from '../i18n';
 
 const props = withDefaults(defineProps<{
-  // sidebar：红隼侧栏（宽度由外层控制）；home：新标签页内嵌对话卡片。
+  // sidebar：燕灵侧栏（宽度由外层控制）；home：新标签页内嵌对话卡片。
   variant?: 'sidebar' | 'home';
   // home 变体下是否处于可见状态：任务运行或等待确认时离开新标签页，会请求打开侧栏以保持确认条可见。
   active?: boolean;
@@ -405,7 +405,7 @@ async function handleEntry(payload: AgentEntryPayload): Promise<void> {
   selectionChip.value = { text, preview: selectionPreview(text) };
   selectionPinned.value = true;
   if (action === 'ask') {
-    // 问红隼：保留 chip、聚焦输入框，不自动发送。
+    // 问燕灵：保留 chip、聚焦输入框，不自动发送。
     void nextTick(() => {
       resizeInput();
       inputRef.value?.focus();

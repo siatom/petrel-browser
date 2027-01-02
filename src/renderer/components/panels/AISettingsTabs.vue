@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, ref } from 'vue';
 import { t } from '../../i18n';
 
 // 设置「AI」分类与 petrel://ai 页面共用的四页签布局：
-// 「模型」（模型提供商配置）、「智能体」（红隼 Agent + 任务 Token 预算 + 性能开关）、
+// 「模型」（模型提供商配置）、「智能体」（燕灵 Agent + 任务 Token 预算 + 性能开关）、
 // 「隐私与权限」（策略/类别/站点规则）与「审计日志」（筛选、刷新、导出、清空）。
 // 四个重组件保持异步加载；`idPrefix` 用于同窗口同时挂载设置页与 petrel://ai 时区分元素 ID。
 // 设置页右上角的「恢复默认」按钮通过 `resetToken` 通知当前激活页签恢复各自默认值。

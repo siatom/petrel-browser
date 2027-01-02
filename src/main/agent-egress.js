@@ -1,6 +1,6 @@
 'use strict';
 
-// 红隼 Agent 出站闸门（S11）：在请求发往模型前对最终 payload（system + messages + tools）做请求级扫描与分流。
+// 燕灵 Agent 出站闸门（S11）：在请求发往模型前对最终 payload（system + messages + tools）做请求级扫描与分流。
 // 纯逻辑 + 可注入回调：无 Electron 依赖、不做 IO/网络/存储，可在纯 Node 单测运行。
 //
 // 口径（与 docs/agent-adr.md、src/shared/agent-policy.js 一致）：

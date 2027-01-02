@@ -8,7 +8,7 @@ import { t } from '../i18n';
 
 type HomeMode = 'search' | 'agent';
 
-// 红隼对话面板按需加载：未切换到「问红隼」时不加载对话逻辑与样式，保持新标签页首屏轻量。
+// 燕灵对话面板按需加载：未切换到「问燕灵」时不加载对话逻辑与样式，保持新标签页首屏轻量。
 const AgentChatPanel = defineAsyncComponent(() => import('./AgentChatPanel.vue'));
 const agentPanelRef = ref<{ focus?: () => void } | null>(null);
 
@@ -17,7 +17,7 @@ let composing = false;
 const tab = computed(() => activeTab());
 const homeHidden = computed(() => Boolean(state.panel) || Boolean(tab.value?.error) || Boolean(tab.value && !tab.value.home && (tabUrl(tab.value) || tab.value.loading)));
 
-// 新标签页默认搜索模式；切换到「问红隼」后在同一页面内直接与 Agent 对话，不需要打开侧栏。
+// 新标签页默认搜索模式；切换到「问燕灵」后在同一页面内直接与 Agent 对话，不需要打开侧栏。
 const mode = ref<HomeMode>('search');
 const agentOpened = ref(false);
 

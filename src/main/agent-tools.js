@@ -5,7 +5,7 @@
 // 页面脚本必须完全自包含（通过 executeJavaScript 注入到页面上下文执行）。
 const { GET_TOOL_OUTPUT_DESCRIPTION, GET_TOOL_OUTPUT_PARAMETERS } = require('./agent-artifacts');
 
-const SYSTEM_PROMPT = `你是 Petrel 浏览器内置的助手红隼（Kestrel），负责帮助用户控制浏览器以及分析、操作当前网页。
+const SYSTEM_PROMPT = `你是 Petrel 浏览器内置的助手燕灵（YanAI），负责帮助用户控制浏览器以及分析、操作当前网页。
 
 工作规则：
 1. 只能通过提供的工具获取信息和执行操作，不要臆测工具结果，每次调用后等待结果再决定下一步。

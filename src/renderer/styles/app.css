@@ -17,7 +17,7 @@
 .translation-card label { display: grid; gap: 8px; margin-top: 16px; font-size: calc(13px * var(--ui-font-scale, 1)); font-weight: 500; }
 .translation-card input, .translation-card select { width: 100%; min-width: 0; background: var(--input); color: inherit; padding: 11px 12px; border: 1px solid var(--line); border-radius: 7px; font: inherit; font-size: calc(14px * var(--ui-font-scale, 1)); }
 .translation-card input:focus-visible, .translation-card select:focus-visible { outline: 2px solid var(--focus-strong); outline-offset: 1px; }
-/* 模型选择控件（翻译模型 / 红隼 Agent 默认模型）共用同一套样式。 */
+/* 模型选择控件（翻译模型 / 燕灵 Agent 默认模型）共用同一套样式。 */
 .model-select-field { display: grid; gap: 8px; font-size: calc(13px * var(--ui-font-scale, 1)); font-weight: 500; }
 .model-select-field select { width: 100%; min-width: 0; background: var(--input); color: inherit; padding: 11px 12px; border: 1px solid var(--line); border-radius: 7px; font: inherit; font-size: calc(14px * var(--ui-font-scale, 1)); }
 .model-select-field select:focus-visible { outline: 2px solid var(--focus-strong); outline-offset: 1px; }
