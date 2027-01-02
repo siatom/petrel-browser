@@ -529,6 +529,15 @@ export interface DownloadRow {
   speed?: number;
   path?: string;
   missing?: boolean;
+  error?: string;
+}
+
+export interface DownloadProgressPatch {
+  id: string;
+  received?: number;
+  total?: number;
+  speed?: number;
+  connections?: number;
 }
 
 export interface BookmarkCommand {
@@ -847,6 +856,7 @@ export interface BrowserBridge {
   onSettingsSection(callback: (section: string) => void): void;
   initialState(): Promise<BrowserStateUpdate | null>;
   onDownloads(callback: (rows: DownloadRow[]) => void): void;
+  onDownloadProgress(callback: (rows: DownloadProgressPatch[]) => void): void;
   onFocus(callback: () => void): void;
   onBookmarkCommand(callback: (command: BookmarkCommand) => void): void;
   onResize(callback: (width: number) => void): void;

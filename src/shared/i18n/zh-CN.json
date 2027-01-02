@@ -370,6 +370,7 @@
   "download.error.readSettings": "无法读取下载设置，已使用默认值。",
   "download.error.sizeMismatch": "下载文件长度不符",
   "download.error.htmlResponse": "下载返回了 HTML 页面",
+  "download.error.fallbackFailed": "内置下载引擎回退失败",
   "download.dialog.saveTitle": "保存下载",
   "font.error.readSettings": "无法读取字体设置，已使用默认值。",
   "encrypted.error.unavailable": "系统加密服务不可用，无法保存设置。",

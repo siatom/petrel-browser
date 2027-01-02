@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('browser', {
   onSettingsSection: callback => ipcRenderer.on('browser:settings-section', (_, section) => callback(section)),
   initialState: () => ipcRenderer.invoke('browser:state'),
   onDownloads: callback => ipcRenderer.on('browser:downloads', (_, rows) => callback(rows)),
+  onDownloadProgress: callback => ipcRenderer.on('browser:download-progress', (_, rows) => callback(rows)),
   onFocus: callback => ipcRenderer.on('browser:focus', () => callback()),
   onBookmarkCommand: callback => ipcRenderer.on('browser:bookmark-command', (_, command) => callback(command)),
   onResize: callback => ipcRenderer.on('browser:resize', (_, width) => callback(width)),

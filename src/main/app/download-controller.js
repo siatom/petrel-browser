@@ -13,6 +13,8 @@ function createDownloadController(deps) {
   let aria2PathFile = '';
   let downloadSettings = defaultDownloadSettings();
   let downloadSettingsMessage = '';
+  // aria2 探测结果缓存：面板打开/设置读取直接命中，只有手动检查或保存新路径时才重新 spawn aria2c。
+  const aria2States = new Map();
 
   function aria2Command() {
     return aria2Path || process.env.PETREL_ARIA2C || 'aria2c';
@@ -39,8 +41,7 @@ function createDownloadController(deps) {
     aria2Path = value;
   }
 
-  async function aria2State(command = aria2Command()) {
-    const result = await checkAria2(command);
+  function buildAria2State(command, result) {
     return {
       command,
       resolved: result.available ? resolveAria2Command(command) : '',
@@ -50,13 +51,28 @@ function createDownloadController(deps) {
     };
   }
 
+  async function probeAria2State(command = aria2Command()) {
+    const result = await checkAria2(command);
+    const state = buildAria2State(command, result);
+    aria2States.set(command, state);
+    return state;
+  }
+
+  async function aria2State(command = aria2Command(), { force = false } = {}) {
+    if (!force && aria2States.has(command)) {
+      const cached = aria2States.get(command);
+      return { ...cached, custom: aria2Path, fromEnv: !aria2Path && !!process.env.PETREL_ARIA2C };
+    }
+    return probeAria2State(command);
+  }
+
   async function aria2Settings(event, action, value) {
     if (!isTrustedShell(event) || (getPanel() !== 'downloads' && getPanel() !== 'settings')) return { error: t('aria2.error.panelClosed') };
     try {
       if (action === 'read') return { state: await aria2State() };
       if (action === 'check') {
         const command = normalizeAria2Command(value) || aria2Command();
-        return { state: await aria2State(command) };
+        return { state: await aria2State(command, { force: true }) };
       }
       if (action === 'save') {
         if (typeof value === 'string' && (value.length > 4096 || /[\r\n]/.test(value))) {
@@ -66,9 +82,15 @@ function createDownloadController(deps) {
         if (next) {
           const check = await checkAria2(next);
           if (!check.available) return { error: check.error, state: await aria2State() };
+          saveAria2Path(next);
+          aria2States.clear();
+          const state = buildAria2State(next, check);
+          aria2States.set(next, state);
+          return { state };
         }
-        saveAria2Path(next);
-        return { state: await aria2State() };
+        saveAria2Path('');
+        aria2States.clear();
+        return { state: await probeAria2State() };
       }
       return { error: t('aria2.error.invalidAction') };
     } catch {

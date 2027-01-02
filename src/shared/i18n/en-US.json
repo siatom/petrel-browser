@@ -370,6 +370,7 @@
   "download.error.readSettings": "Unable to read the download settings. Defaults are being used.",
   "download.error.sizeMismatch": "Downloaded file size does not match",
   "download.error.htmlResponse": "The download returned an HTML page",
+  "download.error.fallbackFailed": "Failed to fall back to the built-in download engine",
   "download.dialog.saveTitle": "Save download",
   "font.error.readSettings": "Unable to read the font settings. Defaults are being used.",
   "encrypted.error.unavailable": "System encryption is unavailable; settings cannot be saved.",

@@ -143,6 +143,19 @@ export async function initStore(): Promise<void> {
   bridge.onDownloads(rows => {
     downloads.rows = rows;
   });
+  // 进度增量只更新活跃行的进度字段，避免整表替换导致分组/排序计算与全部行重渲染。
+  bridge.onDownloadProgress(patches => {
+    if (!Array.isArray(patches) || !patches.length) return;
+    const byId = new Map(downloads.rows.map(row => [row.id, row]));
+    for (const patch of patches) {
+      const row = byId.get(patch.id);
+      if (!row) continue;
+      if (typeof patch.received === 'number') row.received = patch.received;
+      if (typeof patch.total === 'number') row.total = patch.total;
+      if (typeof patch.speed === 'number') row.speed = patch.speed;
+      if (typeof patch.connections === 'number') row.connections = patch.connections;
+    }
+  });
   bridge.onFocus(() => {
     for (const callback of focusCallbacks) callback();
   });

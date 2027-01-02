@@ -16,6 +16,7 @@ const statusLabels = computed<Record<string, string>>(() => ({
   interrupted: t('downloads.status.interrupted'),
 }));
 const numberFormat = computed(() => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 1 }));
+const dateFormat = computed(() => new Intl.DateTimeFormat(locale.value, { year: 'numeric', month: 'long', day: 'numeric' }));
 const panelOpen = computed(() => state.panel === 'downloads');
 const query = ref('');
 const copiedId = ref('');
@@ -31,21 +32,32 @@ interface DownloadGroup {
   rows: DownloadRow[];
 }
 
+// 按日分组标签与日期格式化器都是稳定的，缓存后避免每次进度刷新为每行重建 Intl.DateTimeFormat。
+const dayLabelCache = new Map<string, string>();
+watch(language, () => dayLabelCache.clear());
+
 function dayKey(timestamp: number): string {
   const date = new Date(timestamp);
   return date.getFullYear() + '-' + date.getMonth() + '-' + date.getDate();
 }
 
 function dayLabel(timestamp: number): string {
+  const key = dayKey(timestamp);
+  const cacheKey = locale.value + '|' + key;
+  const cached = dayLabelCache.get(cacheKey);
+  if (cached) return cached;
   const date = new Date(timestamp);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const target = new Date(date);
   target.setHours(0, 0, 0, 0);
   const days = Math.round((today.getTime() - target.getTime()) / 86400000);
-  if (days === 0) return t('downloads.today');
-  if (days === 1) return t('downloads.yesterday');
-  return new Intl.DateTimeFormat(locale.value, { year: 'numeric', month: 'long', day: 'numeric' }).format(date);
+  let label: string;
+  if (days === 0) label = t('downloads.today');
+  else if (days === 1) label = t('downloads.yesterday');
+  else label = dateFormat.value.format(date);
+  dayLabelCache.set(cacheKey, label);
+  return label;
 }
 
 const groups = computed<DownloadGroup[]>(() => {
@@ -88,6 +100,7 @@ function metadata(row: DownloadRow): string {
   const labels: (string | undefined)[] = [statusLabels.value[row.state] ?? t('downloads.status.failed')];
   if (row.state === 'active') labels.push(t('downloads.connections', { count: row.connections ?? 0 }));
   else if (row.total) labels.push(size(row.total));
+  if (row.error && row.state !== 'active') labels.push(row.error);
   return labels.filter(Boolean).join(' · ');
 }
 

@@ -2545,6 +2545,9 @@ app.whenReady().then(async () => {
       ask: downloadController.settings.ask,
     }),
     publish: rows => send('browser:downloads', rows),
+    publishProgress: rows => send('browser:download-progress', rows),
+    shouldPublish: () => panel === 'downloads',
+    observeResponse: handler => security.observeResponse(profile, handler),
     // A4 事件上游：下载开始/结束摘要（无订阅者时 publishDownloadEvent 直接返回）。
     onStart: row => agentController.publishDownloadEvent(AGENT_EVENTS.DOWNLOAD_START, row),
     onDone: row => agentController.publishDownloadEvent(AGENT_EVENTS.DOWNLOAD_DONE, row),

@@ -36,6 +36,8 @@ function createSecurity({ settingsFile, onChange }) {
   // 记录本次会话中无法建立 HTTPS 连接的主机，避免对该主机的每次导航都先失败一次再回退 HTTP。
   const httpsFallbackHosts = new Set();
   const wiredSessions = new WeakSet();
+  // 其它模块（如下载模块）的响应头观察者：共享同一个 onHeadersReceived 监听，避免后注册者覆盖安全监听。
+  const responseObservers = new WeakMap();
 
   function notify() {
     onChange?.();
@@ -138,6 +140,16 @@ function createSecurity({ settingsFile, onChange }) {
       }
     });
     webRequest.onHeadersReceived({ urls: resourcePatterns }, (details, callback) => {
+      const observers = responseObservers.get(session);
+      if (observers) {
+        for (const observer of observers) {
+          try {
+            observer(details);
+          } catch {
+            // 观察者异常不得影响响应头处理。
+          }
+        }
+      }
       try {
         const headers = details.responseHeaders;
         if (settings.blockThirdPartyCookies && headers && isThirdPartyRequest(details)) {
@@ -149,6 +161,21 @@ function createSecurity({ settingsFile, onChange }) {
         callback({});
       }
     });
+  }
+
+  // 注册响应头观察者，返回取消订阅函数。必须复用 attachSession 的单一 onHeadersReceived 监听，
+  // 禁止其它模块自行注册 session.webRequest.onHeadersReceived（Electron 仅保留最后一个监听）。
+  function observeResponse(session, handler) {
+    if (!session || typeof handler !== 'function') return () => {};
+    let observers = responseObservers.get(session);
+    if (!observers) {
+      observers = new Set();
+      responseObservers.set(session, observers);
+    }
+    observers.add(handler);
+    return () => {
+      observers.delete(handler);
+    };
   }
 
   function upgradeUrl(url) {
@@ -192,6 +219,7 @@ function createSecurity({ settingsFile, onChange }) {
     reset,
     refreshEncryption,
     attachSession,
+    observeResponse,
     snapshot,
     upgradeUrl,
     noteHttpsFailure,
