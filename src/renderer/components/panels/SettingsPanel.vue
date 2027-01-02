@@ -757,7 +757,7 @@ function applyCustomUrls(): void {
           <DownloadSettings v-show="activeCategory === 'downloads'" :active="activeCategory === 'downloads'" :reset-token="resetTokens.downloads" />
           <ShortcutSettings v-show="activeCategory === 'shortcuts'" :active="panelOpen && activeCategory === 'shortcuts'" :reset-token="resetTokens.shortcuts" />
           <div v-show="activeCategory === 'about'" id="settings-section-about" class="settings-section" role="tabpanel" :aria-label="t('settings.category.about')">
-            <AboutSettings :reset-token="resetTokens.about" />
+            <AboutSettings :active="panelOpen && activeCategory === 'about'" :reset-token="resetTokens.about" />
           </div>
         </div>
       </div>

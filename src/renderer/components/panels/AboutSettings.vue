@@ -5,7 +5,7 @@ import { t } from '../../i18n';
 import { bridge } from '../../api/bridge';
 import petrelIcon from '../../../../assets/branding/petrel-icon-160.png';
 
-const props = withDefaults(defineProps<{ resetToken?: number }>(), { resetToken: 0 });
+const props = withDefaults(defineProps<{ resetToken?: number; active?: boolean }>(), { resetToken: 0, active: false });
 const busy = computed(() => ['checking', 'downloading', 'installing'].includes(state.about.status));
 const checkDisabled = computed(() => busy.value || state.about.status === 'ready');
 const statusText = computed(() => state.about.message || (state.about.status === 'idle' ? t('about.statusIdle') : ''));
@@ -25,6 +25,7 @@ const defaultBrowserDetail = computed(() => {
   return t('settings.defaultBrowser.detail.unregistered');
 });
 const error = ref('');
+const showUpdateBanner = computed(() => ['available', 'ready'].includes(state.about.status) && Boolean(state.about.message));
 
 async function manage(action: string, value?: unknown): Promise<void> {
   error.value = '';
@@ -39,6 +40,20 @@ async function manage(action: string, value?: unknown): Promise<void> {
 function onAutoCheck(event: Event): void {
   void manage('auto-check', (event.target as HTMLInputElement).checked);
 }
+
+// 进入「关于」页面时自动检查更新，发现新版本在页面顶部提醒；同一会话内限制检查频率。
+const AUTO_CHECK_INTERVAL = 10 * 60 * 1000;
+const AUTO_CHECK_KEY = 'petrel:about-auto-check-at';
+watch(() => props.active, active => {
+  if (!active) return;
+  if (!state.about.autoCheck) return;
+  if (!['idle', 'up-to-date', 'error'].includes(state.about.status)) return;
+  const now = Date.now();
+  const last = Number(sessionStorage.getItem(AUTO_CHECK_KEY) || 0);
+  if (now - last < AUTO_CHECK_INTERVAL) return;
+  sessionStorage.setItem(AUTO_CHECK_KEY, String(now));
+  void manage('check');
+}, { immediate: true });
 
 // 页面右上角「恢复默认」按钮触发：恢复默认开启“自动检查更新”。
 watch(() => props.resetToken, () => {
@@ -55,6 +70,30 @@ watch(() => props.resetToken, () => {
         <h2>Petrel</h2>
         <p>{{ t('about.subtitle') }}</p>
       </div>
+    </div>
+    <div v-if="showUpdateBanner" class="about-update-banner" role="alert">
+      <svg class="about-update-banner-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>
+      </svg>
+      <p>{{ state.about.message }}</p>
+      <button v-if="state.about.status === 'available' && state.about.canInstall" class="about-action primary" type="button"
+        :title="t('about.download')" :aria-label="t('about.download')" @click="manage('download')">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>
+        </svg>
+      </button>
+      <button v-else-if="state.about.status === 'ready'" class="about-action primary" type="button"
+        :title="t('about.install')" :aria-label="t('about.install')" @click="manage('install')">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4"/><path d="M12 16V8"/>
+        </svg>
+      </button>
+      <button v-else-if="state.about.status === 'available' && state.about.releaseUrl" class="about-action" type="button"
+        :title="t('about.openRelease')" :aria-label="t('about.openRelease')" @click="manage('open-release')">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+        </svg>
+      </button>
     </div>
     <div class="settings-card">
       <h2>{{ t('settings.defaultBrowser.section') }}</h2>
@@ -146,6 +185,9 @@ watch(() => props.resetToken, () => {
 .about-brand img { flex: none; object-fit: contain; }
 .about-brand h2 { margin: 0 0 4px; font-size: calc(19px * var(--ui-font-scale, 1)); }
 .about-brand p { margin: 0; font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--muted); }
+.about-update-banner { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--green) 45%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--green) 10%, var(--surface)); }
+.about-update-banner-icon { flex: none; width: 20px; height: 20px; fill: none; stroke: var(--green); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.about-update-banner p { flex: 1; min-width: 0; margin: 0; font-size: calc(13px * var(--ui-font-scale, 1)); color: var(--text); line-height: 1.6; }
 .about-row { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .about-icon { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .about-row-label { flex: none; font-size: calc(13px * var(--ui-font-scale, 1)); color: var(--muted); }

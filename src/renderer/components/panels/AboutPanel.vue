@@ -20,7 +20,7 @@ const panelOpen = computed(() => state.panel === 'about');
           </button>
         </div>
       </div>
-      <AboutSettings />
+      <AboutSettings :active="panelOpen" />
     </div>
   </section>
 </template>
