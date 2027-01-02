@@ -1,4 +1,4 @@
-# ADR：海燕 Agent 数据分级、动作风险与预算契约
+# ADR：红隼 Agent 数据分级、动作风险与预算契约
 
 - 状态：已接受（冻结）
 - 适用范围：`src/main/agent.js`、`src/main/ai.js`、`src/main/context/**`、`src/main/redact.js`、`src/main/agent-policy.js`、`src/main/agent-audit.js`、`src/main/agent-egress.js`、`src/main/agent-budget.js`、`src/main/agent-artifacts.js`
@@ -10,7 +10,7 @@
 
 ## 背景
 
-海燕要成为浏览器一等公民并持续感知上下文，必须先把“什么数据能出站、什么操作要确认、一次任务最多花多少 token、采集对浏览器性能的影响上限”冻结成契约，再由各模块引用同一份常量。否则脱敏、策略、预算、采集会各自为政并返工。
+红隼要成为浏览器一等公民并持续感知上下文，必须先把“什么数据能出站、什么操作要确认、一次任务最多花多少 token、采集对浏览器性能的影响上限”冻结成契约，再由各模块引用同一份常量。否则脱敏、策略、预算、采集会各自为政并返工。
 
 ## 决策
 

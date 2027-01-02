@@ -752,7 +752,7 @@ function securitySnapshot() {
   return { ...base, savedPasswords: passwords?.list().length ?? 0 };
 }
 
-// 提供给海燕 Agent 的安全概览：当前生效的防护开关、DNS 配置与加密存储状态。
+// 提供给红隼 Agent 的安全概览：当前生效的防护开关、DNS 配置与加密存储状态。
 function agentSecurityState() {
   const base = security ? security.snapshot() : { ...defaultSecuritySettings(), encryptionAvailable: false, message: '' };
   const adblock = adBlocker?.state();
@@ -1370,13 +1370,13 @@ function chromeTop() {
 function layout() {
   if (!window || window.isDestroyed()) return;
   const [width, height] = window.getContentSize();
-  // 网页全屏（HTML Fullscreen）时页面视图铺满整个窗口，不保留浏览器界面与海燕侧栏占位。
+  // 网页全屏（HTML Fullscreen）时页面视图铺满整个窗口，不保留浏览器界面与红隼侧栏占位。
   const htmlFullscreen = Boolean(htmlFullscreenTab && htmlFullscreenTab.id === active);
   const fullscreen = htmlFullscreen || window.isFullScreen();
   const top = fullscreen ? 0 : chromeTop() + (passwordOffer ? 48 : 0) + (showBookmarkBar() ? bookmarkBarHeight : 1);
   // 垂直标签栏位于左侧边栏；全屏时与浏览器顶部栏一起隐藏。
   const rail = fullscreen ? 0 : verticalTabBar() ? uiSettings.tabBarWidth : 0;
-  // 海燕侧栏可停靠左右两侧，网页视图让出侧栏宽度以保持并排可见。
+  // 红隼侧栏可停靠左右两侧，网页视图让出侧栏宽度以保持并排可见。
   const sidebar = htmlFullscreen ? 0 : agentSidebarWidth(width);
   const pageWidth = Math.max(0, width - rail - sidebar);
   const pageX = rail + (htmlFullscreen || agentPosition !== 'left' ? 0 : sidebar);

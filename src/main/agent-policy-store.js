@@ -1,6 +1,6 @@
 'use strict';
 
-// 海燕 Agent 策略持久化（S6）：默认最严（strict），配置文件缺失/损坏/非法均回退 strict。
+// 红隼 Agent 策略持久化（S6）：默认最严（strict），配置文件缺失/损坏/非法均回退 strict。
 // 纯 Node 模块：不 require('electron')，可在纯 Node 单测运行；加密落盘对接留给 S13（外层包装即可）。
 // 存储格式（JSON）：
 //   {

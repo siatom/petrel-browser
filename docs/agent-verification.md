@@ -86,7 +86,7 @@ pnpm test:e2e                               # 7) S14 Electron E2E（9 项，需�
 | 线 | 任务 | 状态 | 位置 |
 | --- | --- | --- | --- |
 | S | S1–S12 安全基座（分级/脱敏/元数据/策略/闸门/确认/审计/出站） | 已完成 | `src/shared/agent-*.js`、`src/main/agent*.js`、`AgentSidebar.vue` |
-| S | S13 权限中心（含运行模式分组；设置「AI」分类与 `petrel://ai` 共用 `AISettingsTabs.vue` 四页签：模型 / 智能体（分组展示：模型与位置、运行限制、任务 Token 预算、性能与降级）/ 隐私与权限（策略模式、运行模式、敏感数据类别、站点规则 4 张卡片，「恢复默认」改由设置页右上角图标按钮触发）/ 审计日志，已移除翻译设置卡片；设置页统一称「智能体」，不再出现「海燕 Agent」） | 已完成 | `AgentSecuritySettings.vue`、`AISettings.vue`、`AIAgentSettings.vue`、`AgentAuditLog.vue`、`AISettingsTabs.vue`、`agent-policy-actions.js`、`tests/agent-security-settings.test.cjs`、`tests/agent-runtime-mode-action.test.cjs` |
+| S | S13 权限中心（含运行模式分组；设置「AI」分类与 `petrel://ai` 共用 `AISettingsTabs.vue` 四页签：模型 / 智能体（分组展示：模型与位置、运行限制、任务 Token 预算、性能与降级）/ 隐私与权限（策略模式、运行模式、敏感数据类别、站点规则 4 张卡片，「恢复默认」改由设置页右上角图标按钮触发）/ 审计日志，已移除翻译设置卡片；设置页统一称「智能体」，不再出现「红隼 Agent」） | 已完成 | `AgentSecuritySettings.vue`、`AISettings.vue`、`AIAgentSettings.vue`、`AgentAuditLog.vue`、`AISettingsTabs.vue`、`agent-policy-actions.js`、`tests/agent-security-settings.test.cjs`、`tests/agent-runtime-mode-action.test.cjs` |
 | S | S14 安全矩阵 + Electron E2E + 文档 | 已完成 | `tests/security-matrix.test.cjs`、`tests/e2e/run-e2e.cjs`、`tests/e2e/README.md`、`README.md` |
 | A | A1 事件总线 / A2 快照 / A3 上下文装配 | 已完成 | `context/events.js`、`page-snapshot.js`、`agent-context-assembly.js` |
 | A | A4 常驻数据源（控制台/存储/网络/标签/下载） | 已完成 | `context/providers/*`、`agent-host.js`、`index.js`、`preload/shell.js`、`agent.js`（`get_console_logs`/`get_storage_summary`/`list_downloads`）、`tests/agent-host-wiring.test.cjs`、`tests/agent-core-wiring.test.cjs` |

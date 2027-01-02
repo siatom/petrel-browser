@@ -1,6 +1,6 @@
 'use strict';
 
-// 海燕 Agent 本地审计日志（S9）。
+// 红隼 Agent 本地审计日志（S9）。
 //
 // 设计要点（契约见 docs/agent-adr.md D5-4「审计不落敏感原文」与 agent-todo.md §2.4/S9）：
 // 1. 有界：最多 maxEntries 条（默认 PERF_BUDGET.memory.auditMaxEntries = 2000），超出丢最旧并累计 evicted。

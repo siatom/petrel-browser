@@ -1,6 +1,6 @@
 'use strict';
 
-// 海燕 Agent 权限与数据分级契约（S2 冻结口径，变更须同步 docs/agent-adr.md）。
+// 红隼 Agent 权限与数据分级契约（S2 冻结口径，变更须同步 docs/agent-adr.md）。
 // 纯常量与纯数据，供主进程与单测直接 require；渲染进程通过 snapshot/i18n 获取展示文案，不直接引用本文件。
 
 /** 统一决策结果 */
