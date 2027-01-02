@@ -1,5 +1,6 @@
 const { randomUUID } = require('node:crypto');
 const presets = require('../shared/ai-providers.json');
+const { normalizeSpeechSelection, speechSelectionError, validateAudioPayload, transcribeAudio } = require('./speech');
 
 // ---------------------------------------------------------------------------
 // P3 / PF7 启动懒加载
@@ -222,7 +223,12 @@ function normalizeStore(value) {
       ids.add(id);
       return normalizeProvider(item, id);
     });
-    return { providers, translation: normalizeSelection(value.translation), presetOrder: normalizePresetOrder(value.presetOrder) };
+    return {
+      providers,
+      translation: normalizeSelection(value.translation),
+      speech: normalizeSpeechSelection(value.speech),
+      presetOrder: normalizePresetOrder(value.presetOrder),
+    };
   }
   if (value && typeof value === 'object' && ['provider', 'protocol', 'endpoint', 'key', 'model'].some(key => key in value)) {
     const legacy = normalizeLegacyAI(value);
@@ -240,11 +246,12 @@ function normalizeStore(value) {
         enabled: true,
       }],
       translation: { providerId: id, model: legacy.model },
+      speech: null,
       presetOrder: defaultPresetOrder(),
       migrated: true,
     };
   }
-  return { providers: [], translation: null, presetOrder: defaultPresetOrder() };
+  return { providers: [], translation: null, speech: null, presetOrder: defaultPresetOrder() };
 }
 
 function selectionError(state, selection) {
@@ -867,10 +874,11 @@ async function openAI(file, legacyFile) {
     }
   }
 
-  const raw = () => store.read() ?? { providers: [], translation: null, presetOrder: defaultPresetOrder() };
+  const raw = () => store.read() ?? { providers: [], translation: null, speech: null, presetOrder: defaultPresetOrder() };
   const publicState = value => ({
     providers: value.providers.map(provider => ({ ...provider, models: [...provider.models] })),
     translation: value.translation ? { ...value.translation } : null,
+    speech: value.speech ? { ...value.speech } : null,
     presetOrder: normalizePresetOrder(value.presetOrder),
   });
   let queue = Promise.resolve();
@@ -880,6 +888,7 @@ async function openAI(file, legacyFile) {
       const draft = {
         providers: current.providers.map(provider => ({ ...provider, models: [...provider.models] })),
         translation: current.translation ? { ...current.translation } : null,
+        speech: current.speech ? { ...current.speech } : null,
         presetOrder: normalizePresetOrder(current.presetOrder),
       };
       const next = await apply(draft);
@@ -895,7 +904,7 @@ async function openAI(file, legacyFile) {
     save(value) {
       if (value && typeof value === 'object' && Array.isArray(value.providers)) {
         const next = normalizeStore(value);
-        return mutate(() => ({ providers: next.providers, translation: next.translation, presetOrder: next.presetOrder }));
+        return mutate(() => ({ providers: next.providers, translation: next.translation, speech: next.speech, presetOrder: next.presetOrder }));
       }
       const legacy = normalizeLegacyAI(value);
       return mutate(state => {
@@ -984,6 +993,46 @@ async function openAI(file, legacyFile) {
         }
         state.translation = selection;
         return state;
+      });
+    },
+    setSpeech(value) {
+      const selection = normalizeSpeechSelection(value);
+      return mutate(state => {
+        if (selection) {
+          const error = speechSelectionError(state, selection);
+          if (error) throw new Error(error);
+        }
+        state.speech = selection;
+        return state;
+      });
+    },
+    speechStatus() {
+      const state = raw();
+      const selection = state.speech;
+      if (!selection) return { configured: false, error: t('ai.error.noSpeechModel') };
+      const error = speechSelectionError(state, selection);
+      if (error) return { configured: false, error };
+      const provider = state.providers.find(item => item.id === selection.providerId);
+      return { configured: true, providerName: provider?.name ?? '', model: selection.model };
+    },
+    async transcribe(payload) {
+      const input = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+      const state = raw();
+      const selection = state.speech;
+      if (!selection) return { error: t('ai.error.noSpeechModel') };
+      const error = speechSelectionError(state, selection);
+      if (error) return { error };
+      const audio = validateAudioPayload(input);
+      if (audio.error) return { error: audio.error };
+      const provider = state.providers.find(item => item.id === selection.providerId);
+      return transcribeAudio({
+        provider,
+        model: selection.model,
+        audio: audio.audio,
+        mime: audio.mime,
+        filename: audio.filename,
+        language: input.language,
+        signal: input.signal,
       });
     },
     async test(value) {

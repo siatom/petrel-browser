@@ -22,7 +22,7 @@ const { createAdblockPopup } = require('./adblock-popup');
 const { createFindPopup } = require('./find-popup');
 const { createAdBlock } = require('./adblock');
 const { createFullscreenExit } = require('./fullscreen-exit');
-const { applyPagePermissionPolicy, isDocumentPictureInPictureRequest } = require('./page-capabilities');
+const { applyPagePermissionPolicy, applyShellPermissionPolicy, isDocumentPictureInPictureRequest } = require('./page-capabilities');
 const { openDocumentPictureInPicture, closeDocumentPictureInPicture, closeAllDocumentPictureInPicture } = require('./document-pip');
 const { readerState, canReadPage } = require('./reader');
 const { fontWebPreferences } = require('./font-settings');
@@ -268,6 +268,30 @@ async function translateParagraph(event, text) {
   }
 }
 
+
+// 燕灵语音输入：先查询是否已配置可用的语音识别模型，再接收录音并转写为文字。
+// 仅信任主窗口外壳；录音数据只在内存中传递并转发至用户配置的提供商，不写盘。
+async function speechStatus(event) {
+  if (!trustShell(event)) return { error: t('common.error.notAllowed') };
+  if (!ai) return { error: t('ai.error.notReady') };
+  try {
+    return ai.speechStatus();
+  } catch (error) {
+    return { error: error.message || t('ai.error.requestError') };
+  }
+}
+
+async function speechTranscribe(event, payload) {
+  if (!trustShell(event)) return { error: t('common.error.notAllowed') };
+  if (!ai) return { error: t('ai.error.notReady') };
+  try {
+    const input = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+    const language = i18n.getLanguage().startsWith('zh') ? 'zh' : 'en';
+    return await ai.transcribe({ ...input, language });
+  } catch (error) {
+    return { error: error.message || t('ai.error.requestError') };
+  }
+}
 
 function trustShell(event) {
   return window && !window.isDestroyed() && event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame;
@@ -2358,6 +2382,7 @@ app.whenReady().then(async () => {
     showFallbackTimer.unref?.();
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  applyShellPermissionPolicy(window.webContents.session, window.webContents);
   const devServer = !app.isPackaged && process.env.VITE_DEV_SERVER_URL;
   // 独立窗口的地址统一附带主题、语言与界面字体参数，渲染端首帧即可正确显示。
   const popupAppearance = () => ({
@@ -2576,6 +2601,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('history:manage', historyController.manageHistory);
   ipcMain.handle('translation:settings', translationSettings);
   ipcMain.handle('ai:settings', aiSettings);
+  ipcMain.handle('speech:status', speechStatus);
+  ipcMain.handle('speech:transcribe', speechTranscribe);
   ipcMain.handle('agent:manage', agentController.manageAgent);
   ipcMain.handle('about:manage', manageAbout);
   ipcMain.handle('translation:request', translateParagraph);

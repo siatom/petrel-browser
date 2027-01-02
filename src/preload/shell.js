@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('browser', {
   onAddressClosed: callback => ipcRenderer.on('address:closed', (_event, reason) => callback(reason)),
   manageTranslation: (action, value) => ipcRenderer.invoke('translation:settings', action, value),
   manageAI: (action, value) => ipcRenderer.invoke('ai:settings', action, value),
+  speechStatus: () => ipcRenderer.invoke('speech:status'),
+  transcribeSpeech: payload => ipcRenderer.invoke('speech:transcribe', payload),
   manageAgent: (action, value) => ipcRenderer.invoke('agent:manage', action, value),
   onAgentState: callback => {
     const listener = (_event, state) => callback(state);

@@ -588,7 +588,20 @@ export interface AIModelSelection {
 export interface AISettings {
   providers: AIProvider[];
   translation: AIModelSelection | null;
+  speech?: AIModelSelection | null;
   presetOrder?: string[];
+}
+
+export interface SpeechStatus {
+  configured: boolean;
+  error?: string;
+  providerName?: string;
+  model?: string;
+}
+
+export interface SpeechTranscribeResult {
+  text?: string;
+  error?: string;
 }
 
 export interface TranslationSettings {
@@ -859,6 +872,8 @@ export type BrowserStateUpdate = Partial<Omit<BrowserState, 'tabs'>> & {
 export interface BrowserBridge {
   platform: string;
   manageAI(action: string, value?: unknown): Promise<{ settings?: AISettings | null; result?: string; error?: string }>;
+  speechStatus?(): Promise<SpeechStatus>;
+  transcribeSpeech?(payload: { audio: Uint8Array; mime: string }): Promise<SpeechTranscribeResult>;
   manageAgent(action: string, value?: unknown): Promise<AgentManageResult>;
   onAgentState(callback: (state: AgentState) => void): () => void;
   onAgentDelta(callback: (delta: AgentDelta) => void): () => void;

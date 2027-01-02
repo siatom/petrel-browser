@@ -22,6 +22,7 @@ import {
   selectionPreview,
 } from '../agent/agentEntry';
 import { degradeReasonList, isDegradeActive, normalizeRuntimeMode } from '../agent/runtimeMode';
+import { formatVoiceDuration, useVoiceInput } from '../agent/voiceInput';
 import AgentComposerOptions from './AgentComposerOptions.vue';
 import ConfirmDialog from './ConfirmDialog.vue';
 import { language, t } from '../i18n';
@@ -76,6 +77,29 @@ const renameDraft = ref('');
 type PendingDelete = { conv: AgentConversation };
 const pendingDelete = ref<PendingDelete | null>(null);
 const deleting = ref(false);
+// 语音输入：录音 → 转写 → 追加到草稿（不自动发送）；Phase 空闲时零开销。
+const {
+  phase: voicePhase,
+  elapsed: voiceElapsed,
+  toggle: toggleVoice,
+  cancel: cancelVoice,
+} = useVoiceInput({
+  onText: text => insertVoiceText(text),
+  onError: message => { localError.value = message; },
+});
+const voiceRecording = computed(() => voicePhase.value === 'recording');
+const voiceBusy = computed(() => voicePhase.value === 'requesting' || voicePhase.value === 'transcribing');
+const voiceStatusText = computed(() => {
+  if (voicePhase.value === 'requesting') return t('agent.voice.requesting');
+  if (voicePhase.value === 'recording') return t('agent.voice.recording', { time: formatVoiceDuration(voiceElapsed.value) });
+  if (voicePhase.value === 'transcribing') return t('agent.voice.transcribing');
+  return '';
+});
+const voiceButtonTitle = computed(() => {
+  if (voicePhase.value === 'recording') return t('agent.voice.stop');
+  if (voiceBusy.value) return t('agent.voice.busy');
+  return t('agent.voice.start');
+});
 // 上下文 chips：当前页与选区默认固定；未固定时不随消息发送。
 const pagePinned = ref(true);
 const selectionPinned = ref(true);
@@ -292,6 +316,11 @@ function onDocumentPointerDown(event: PointerEvent): void {
 }
 
 function onDocumentKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && voicePhase.value === 'recording') {
+    event.preventDefault();
+    cancelVoice();
+    return;
+  }
   if (event.key !== 'Escape' || !costOpen.value) return;
   event.preventDefault();
   closeCost();
@@ -490,6 +519,18 @@ async function handleEntry(payload: AgentEntryPayload): Promise<void> {
   }
   if (result.state) session.value = result.state;
   scrollToBottom();
+}
+
+function insertVoiceText(text: string): void {
+  const value = text.trim();
+  if (!value) return;
+  const current = draft.value;
+  draft.value = current.trim() ? current.replace(/\s+$/, '') + ' ' + value : value;
+  localError.value = '';
+  void nextTick(() => {
+    resizeInput();
+    inputRef.value?.focus();
+  });
 }
 
 async function submit(): Promise<void> {
@@ -1112,6 +1153,13 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <form class="agent-composer" :data-runtime="runtimeMode" @submit.prevent="submit">
+      <div v-if="voicePhase !== 'idle'" class="agent-voice" :data-phase="voicePhase" role="status" aria-live="polite">
+        <span class="agent-voice-dot" aria-hidden="true"></span>
+        <span class="agent-voice-text">{{ voiceStatusText }}</span>
+        <button v-if="voicePhase === 'recording'" type="button" class="agent-voice-cancel" :title="t('agent.voice.cancel')" :aria-label="t('agent.voice.cancel')" @click="cancelVoice">
+          <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
       <div class="agent-composer-row">
         <textarea
           ref="inputRef"
@@ -1184,6 +1232,19 @@ onBeforeUnmount(() => {
             </template>
           </AgentComposerOptions>
         </div>
+        <button
+          type="button"
+          class="agent-mic"
+          :class="{ 'is-recording': voiceRecording }"
+          :disabled="voiceBusy"
+          :title="voiceButtonTitle"
+          :aria-label="voiceButtonTitle"
+          :aria-pressed="voiceRecording"
+          @click="toggleVoice"
+        >
+          <svg v-if="voiceRecording" class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="12" height="12" x="6" y="6" rx="1"/></svg>
+          <svg v-else class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+        </button>
         <button v-if="session.running" type="button" class="agent-send" :title="t('agent.stop')" :aria-label="t('agent.stop')" @click="stop">
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="12" height="12" x="6" y="6" rx="1"/></svg>
         </button>
@@ -1496,6 +1557,23 @@ onBeforeUnmount(() => {
 .agent-send:not(:disabled):hover { background: var(--primary-hover); }
 .agent-send:disabled { background: var(--field); color: var(--muted); opacity: .6; }
 .agent-send .lucide-icon { width: 17px; height: 17px; }
+.agent-mic { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border-radius: 10px; background: var(--field); color: var(--muted); transition: background .15s ease, color .15s ease, box-shadow .15s ease; }
+.agent-mic:not(:disabled):hover { background: color-mix(in srgb, var(--agent-mode-color) 14%, var(--field)); color: var(--agent-mode-color); }
+.agent-mic:disabled { cursor: default; opacity: .55; }
+.agent-mic .lucide-icon { width: 16px; height: 16px; }
+.agent-mic.is-recording { background: color-mix(in srgb, var(--danger) 14%, var(--surface)); color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 16%, transparent); }
+.agent-mic.is-recording .lucide-icon { width: 13px; height: 13px; fill: currentColor; stroke: none; }
+.agent-panel.is-home .agent-mic { border-radius: 50%; }
+.agent-voice { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 0 2px; color: var(--muted); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 1.4; }
+.agent-voice[data-phase="recording"] { color: var(--danger); }
+.agent-voice-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.agent-voice[data-phase="recording"] .agent-voice-dot { animation: agent-voice-pulse 1.1s ease-in-out infinite; }
+.agent-voice[data-phase="transcribing"] .agent-voice-dot, .agent-voice[data-phase="requesting"] .agent-voice-dot { animation: agent-voice-pulse 1.1s ease-in-out infinite; }
+.agent-voice-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.agent-voice-cancel { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 6px; color: currentColor; }
+.agent-voice-cancel:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+.agent-voice-cancel .lucide-icon { width: 12px; height: 12px; }
+@keyframes agent-voice-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
 .agent-drawer { position: absolute; top: 46px; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; flex-direction: column; background: var(--canvas); }
 .agent-drawer-head { display: flex; align-items: center; gap: 6px; flex: none; height: 42px; padding: 0 8px; border-bottom: 1px solid var(--line); }
 .agent-drawer-title { flex: 1; min-width: 0; color: var(--text); font-size: calc(13px * var(--ui-font-scale, 1)); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1559,5 +1637,6 @@ onBeforeUnmount(() => {
   .agent-dot, .agent-tool[data-status="running"] .agent-tool-state .lucide-icon, .agent-text.is-streaming::after { animation: none; }
   .agent-cost-popover { animation: none; }
   .agent-tool-chevron, .agent-ring, .agent-ring-value, .agent-budget-fill, .agent-composer { transition: none; }
+  .agent-voice-dot { animation: none; }
 }
 </style>
