@@ -1324,7 +1324,6 @@ function runToolsAction(id, value) {
     case 'history': togglePanel('history', true); break;
     case 'clear-browsing-data': openDataDialog(null); break;
     case 'settings': togglePanel('settings', true); break;
-    case 'about': togglePanel('about', true); break;
     case 'find': openFind(); break;
   }
 }
