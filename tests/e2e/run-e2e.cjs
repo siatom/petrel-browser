@@ -370,7 +370,7 @@ function registerIpc() {
   ipcMain.handle('history:manage', async () => ({ rows: [], hasMore: false }));
   ipcMain.handle('browser:clear-data', async () => ({}));
   ipcMain.handle('about:manage', async () => ({ state: null }));
-  ipcMain.handle('aria2:settings', async () => ({ state: null }));
+  ipcMain.handle('download-engines:settings', async () => ({ state: null }));
   ipcMain.handle('download:settings', async () => ({ settings: null }));
   ipcMain.handle('print:manage', async () => ({ printers: [], ok: true }));
   ipcMain.on('i18n:sync', event => { event.returnValue = {}; });

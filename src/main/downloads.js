@@ -1,12 +1,13 @@
 'use strict';
 
 const fs = require('node:fs/promises');
-const { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
-const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { t } = require('./i18n');
+const { runEngineChain } = require('./download-engines/chain');
+const { transfer, checkAria2, parseProxyRule, buildAria2Args, extractProgress } = require('./download-engines/aria2');
+const { normalizeCommand, resolveCommand } = require('./download-engines/commands');
 
 // 已完成/已取消/中断记录的保留条数（活跃与暂停的下载不参与淘汰）。
 const MAX_HISTORY_ROWS = 500;
@@ -17,11 +18,21 @@ const NATIVE_TICK = 500;
 const PERSIST_DELAY = 300;
 const FALLBACK_TIMEOUT = 15_000;
 
+// 历史导出名保留：旧调用方（download-controller 之外的脚本/测试）仍按 aria2 命名引用。
+const normalizeAria2Command = normalizeCommand;
+const resolveAria2Command = resolveCommand;
+
 function createControl() {
   let paused = false;
-  let wake;
+  // 多分片引擎会有多个 waitIfPaused 等待者（curl 每个 worker 一个），必须全部唤醒。
+  const waiters = new Set();
   const pauseHandlers = new Set();
   const controller = new AbortController();
+  const wakeAll = () => {
+    const pending = [...waiters];
+    waiters.clear();
+    for (const resolve of pending) resolve();
+  };
   return {
     signal: controller.signal,
     get paused() { return paused; },
@@ -33,227 +44,18 @@ function createControl() {
     resume() {
       if (!paused) return;
       paused = false;
-      const resolve = wake;
-      wake = null;
-      resolve?.();
+      wakeAll();
     },
-    cancel() {
-      controller.abort();
-      const resolve = wake;
-      wake = null;
-      resolve?.();
-    },
+    cancel() { controller.abort(); wakeAll(); },
     waitIfPaused() {
       if (!paused || controller.signal.aborted) return Promise.resolve();
-      return new Promise(resolve => { wake = resolve; });
+      return new Promise(resolve => { waiters.add(resolve); });
     },
     onPause(handler) {
       pauseHandlers.add(handler);
       return () => pauseHandlers.delete(handler);
     },
   };
-}
-
-function normalizeAria2Command(value) {
-  return typeof value === 'string' ? value.trim().replace(/^"(.*)"$/, '$1') : '';
-}
-
-function resolveAria2Command(command) {
-  if (!command) return '';
-  if (command.includes('/') || command.includes('\\')) {
-    const resolved = path.resolve(command);
-    try {
-      return statSync(resolved).isFile() ? resolved : '';
-    } catch {
-      return '';
-    }
-  }
-  const extensions = process.platform === 'win32'
-    ? (process.env.PATHEXT || '.EXE;.CMD;.BAT;.COM').split(';').filter(Boolean).map(item => item.toLowerCase())
-    : [''];
-  for (const entry of (process.env.PATH || '').split(path.delimiter)) {
-    const directory = entry.trim().replace(/^"(.*)"$/, '$1');
-    if (!directory) continue;
-    for (const extension of extensions) {
-      const candidate = path.join(directory, command + extension);
-      try {
-        if (statSync(candidate).isFile()) return candidate;
-      } catch {}
-    }
-  }
-  return '';
-}
-
-function checkAria2(command) {
-  return new Promise(resolve => {
-    let settled = false;
-    const finish = result => {
-      if (settled) return;
-      settled = true;
-      resolve(result);
-    };
-    let child;
-    try {
-      child = spawn(command, ['--version'], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    } catch {
-      finish({ available: false, version: '', error: t('aria2.check.failed') });
-      return;
-    }
-    let output = '';
-    const timer = setTimeout(() => {
-      child.kill();
-      finish({ available: false, version: '', error: t('aria2.check.timeout') });
-    }, 5000);
-    child.stdout.setEncoding('utf8');
-    child.stderr.resume();
-    child.stdout.on('data', chunk => { output += chunk; });
-    child.once('error', error => {
-      clearTimeout(timer);
-      finish({ available: false, version: '', error: error.code === 'ENOENT' ? t('aria2.check.notFound') : t('aria2.check.failed') });
-    });
-    child.once('close', code => {
-      clearTimeout(timer);
-      if (code !== 0) {
-        finish({ available: false, version: '', error: t('aria2.check.broken') });
-        return;
-      }
-      const match = output.match(/aria2\s+version\s+([^\s]+)/i);
-      if (!match) {
-        finish({ available: false, version: '', error: t('aria2.check.notAria2') });
-        return;
-      }
-      finish({ available: true, version: match[1], error: '' });
-    });
-  });
-}
-
-// 把 Chromium 的代理规则（如 "PROXY 127.0.0.1:7890; DIRECT"）转换为 aria2 的 --all-proxy 值。
-function parseProxyRule(text) {
-  if (typeof text !== 'string') return '';
-  const rules = text.split(';').map(part => part.trim()).filter(Boolean);
-  if (!rules.length || /^DIRECT$/i.test(rules[0])) return '';
-  const match = rules[0].match(/^(PROXY|HTTPS|SOCKS5?|SOCKS4)\s+(\S+)$/i);
-  if (!match) return '';
-  const kind = match[1].toUpperCase();
-  const server = match[2];
-  return (kind.startsWith('SOCKS') ? 'socks5://' : 'http://') + server;
-}
-
-function buildAria2Args({ directory, cookieFile, userAgent, proxy = '', platform = process.platform }) {
-  const args = [
-    '--no-conf', '--no-netrc', '--follow-torrent=false', '--follow-metalink=false',
-    '--split=8', '--max-connection-per-server=8', '--min-split-size=1M',
-    '--file-allocation=none', '--auto-file-renaming=false', '--allow-overwrite=true',
-    '--continue=true', '--auto-save-interval=1', '--content-disposition-default-utf8=true',
-    // 失败尽快回退到内置引擎：单次尝试 + 较短超时，避免用户长时间等待后再重下。
-    '--max-tries=1', '--connect-timeout=5', '--timeout=10',
-    '--summary-interval=0', '--download-result=hide', '--console-log-level=warn',
-    '--enable-color=false', '--show-console-readout=true', '--human-readable=false',
-    '--dir=' + directory, '--load-cookies=' + cookieFile,
-    '--user-agent=' + userAgent, '--input-file=-',
-  ];
-  // --stop-with-process 在 Windows 版 aria2 不可用，传入会导致进程直接报错退出。
-  if (platform !== 'win32') args.push('--stop-with-process=' + process.pid);
-  if (proxy) args.push('--all-proxy=' + proxy);
-  return args;
-}
-
-const PROGRESS_PATTERN = /\[#\w+\s+(\d+)B?\/(\d+)B?(?:\(\d+%\))?\s+CN:(\d+)\s+DL:(\d+)B?(?=[\s\]])/g;
-
-function extractProgress(buffer) {
-  const samples = [...String(buffer || '').matchAll(PROGRESS_PATTERN)];
-  const sample = samples.at(-1);
-  if (!sample) return null;
-  return {
-    received: Number(sample[1]),
-    total: Number(sample[2]),
-    connections: Number(sample[3]),
-    speed: Number(sample[4]),
-    tail: sample.index + sample[0].length,
-  };
-}
-
-function codedError(code, message) {
-  const error = new Error(message);
-  error.code = code;
-  return error;
-}
-
-async function transfer({ url, destination, expectedSize, mimeType, cookies, userAgent, command, proxy = '', control, progress }) {
-  const directory = await fs.mkdtemp(path.join(path.dirname(destination), '.petrel-'));
-  const staging = path.join(directory, 'download');
-  let privateDirectory;
-  try {
-    privateDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'petrel-cookies-'));
-    const cookieFile = path.join(privateDirectory, 'cookies.txt');
-    const lines = cookies.map(cookie => [
-      cookie.domain, cookie.hostOnly ? 'FALSE' : 'TRUE', cookie.path, cookie.secure ? 'TRUE' : 'FALSE',
-      Math.floor(cookie.expirationDate ?? 0), cookie.name, cookie.value,
-    ].join('\t'));
-    await fs.writeFile(cookieFile, ['# Netscape HTTP Cookie File', ...lines, ''].join('\n'), { mode: 0o600 });
-    const args = buildAria2Args({ directory, cookieFile, userAgent, proxy });
-
-    while (true) {
-      control.signal.throwIfAborted();
-      await control.waitIfPaused();
-      control.signal.throwIfAborted();
-      const child = spawn(command || 'aria2c', args, { windowsHide: true, signal: control.signal, stdio: ['pipe', 'pipe', 'pipe'] });
-      let interrupted = false;
-      const detachPause = control.onPause(() => {
-        interrupted = true;
-        child.kill();
-      });
-      child.stdin.on('error', () => {});
-      child.stdin.end(url + '\n  out=download\n');
-      child.stderr.resume();
-      child.stdout.setEncoding('utf8');
-      let buffer = '';
-      child.stdout.on('data', chunk => {
-        buffer = (buffer + chunk).slice(-4096);
-        const sample = extractProgress(buffer);
-        if (!sample) return;
-        buffer = buffer.slice(sample.tail);
-        progress({ received: sample.received, total: sample.total, connections: sample.connections, speed: sample.speed });
-      });
-      let processError;
-      const code = await new Promise(resolve => {
-        child.once('error', error => { processError = error; });
-        child.once('close', resolve);
-      });
-      detachPause();
-      if (processError) throw processError;
-      control.signal.throwIfAborted();
-      if (interrupted) continue;
-      if (control.paused && code !== 0) continue;
-      if (code !== 0) throw new Error('aria2c exited with code ' + code);
-      break;
-    }
-
-    const size = (await fs.stat(staging)).size;
-    // 完整性与大小校验不完全依赖 expectedSize：Chromium 的 getTotalBytes() 可能是解码后长度（gzip 等），
-    // 与 aria2 实际落盘字节数口径不同。aria2 退出码 0 已代表传输完成，这里只在明显异常（0 字节）时报错。
-    if (expectedSize > 0 && size === 0) throw codedError('sizeMismatch', t('download.error.sizeMismatch'));
-    if (!expectedSize && mimeType !== 'text/html') {
-      const file = await fs.open(staging, 'r');
-      try {
-        const prefix = Buffer.alloc(512);
-        const { bytesRead } = await file.read(prefix, 0, prefix.length, 0);
-        if (/^\s*<(?:!doctype\s+html|html\b)/i.test(prefix.toString('utf8', 0, bytesRead))) {
-          throw codedError('htmlResponse', t('download.error.htmlResponse'));
-        }
-      } finally {
-        await file.close();
-      }
-    }
-    control.signal.throwIfAborted();
-    await fs.rename(staging, destination);
-    return size;
-  } finally {
-    await Promise.all([
-      fs.rm(directory, { recursive: true, force: true }),
-      privateDirectory && fs.rm(privateDirectory, { recursive: true, force: true }),
-    ]);
-  }
 }
 
 function isTerminalState(state) {
@@ -341,7 +143,7 @@ function uniqueDestination(directory, name, reserved) {
 function createDownloads(options) {
   const {
     dialog, window, session, downloadsPath, file, aria2Command, downloadOptions, publish,
-    publishProgress, shouldPublish, observeResponse, onStart, onDone,
+    publishProgress, shouldPublish, observeResponse, onStart, onDone, engines,
   } = options;
   const transferFile = typeof options.transfer === 'function' ? options.transfer : transfer;
   const downloads = new Map();
@@ -358,6 +160,15 @@ function createDownloads(options) {
   let writeSeq = 0;
   let syncedSeq = 0;
   let lastPersistErrorAt = 0;
+
+  // legacy 单引擎适配器：未注入 engines 时等价于旧版「只用 aria2c」（含 options.transfer 覆盖），行为不变。
+  const legacyAriaAdapter = {
+    id: 'aria2c', label: 'aria2c', envVar: 'PETREL_ARIA2C', defaultCommand: 'aria2c', supportsCredentials: true,
+    supports: () => true,
+    check: command => checkAria2(command),
+    transfer: ({ url, destination, expectedSize, mimeType, cookies, userAgent, command, proxy, control, progress }) =>
+      transferFile({ url, destination, expectedSize, mimeType, cookies, userAgent, command, proxy, control, progress }),
+  };
 
   for (const row of loadRows(file)) {
     downloads.set(row.id, {
@@ -376,15 +187,8 @@ function createDownloads(options) {
         missing: false,
         ...(typeof row.error === 'string' ? { error: row.error } : {}),
       },
-      mode: 'native',
-      item: null,
-      control: null,
-      settled: true,
-      reservedPath: '',
-      fallbackKey: '',
-      cancel: null,
-      pause: null,
-      resume: null,
+      mode: 'native', item: null, control: null, engineId: '', settled: true,
+      reservedPath: '', fallbackKey: '', cancel: null, pause: null, resume: null,
     });
   }
 
@@ -563,75 +367,47 @@ function createDownloads(options) {
     else if (state === 'completed') delete entry.row.error;
     entry.cancel = entry.pause = entry.resume = null;
     pendingProgress.delete(entry.row.id);
-    persist();
-    update();
-    if (typeof onDone === 'function') {
-      try { onDone(entry.row); } catch {}
-    }
+    persist(); update();
+    try { if (typeof onDone === 'function') onDone(entry.row); } catch {}
+  }
+
+  // 原生下载暂停/恢复前后同步 ticker 基准，避免速度出现瞬时尖峰。
+  function syncNativeTicker(entry) {
+    const sample = nativeTickers.get(entry.row.id);
+    if (!sample) return;
+    sample.bytes = entry.row.received;
+    sample.time = performance.now();
   }
 
   function createEntry(row, reservedPath) {
     const entry = {
-      row,
-      mode: 'native',
-      item: null,
-      control: null,
-      settled: false,
-      reservedPath: reservedPath || '',
-      fallbackKey: '',
-      cancel: null,
-      pause: null,
-      resume: null,
+      row, mode: 'native', item: null, control: null, engineId: '', settled: false,
+      reservedPath: reservedPath || '', fallbackKey: '', cancel: null, pause: null, resume: null,
     };
     entry.pause = () => {
       if (entry.settled || entry.row.state !== 'active') return;
       entry.row.state = 'paused';
       entry.row.speed = 0;
       if (entry.mode === 'native') {
-        if (entry.item) {
-          const sample = nativeTickers.get(entry.row.id);
-          if (sample) {
-            sample.bytes = entry.row.received;
-            sample.time = performance.now();
-          }
-          try { entry.item.pause(); } catch {}
-        }
-      } else if (entry.control) {
-        entry.control.pause();
-      }
-      persist();
-      update();
+        syncNativeTicker(entry);
+        try { entry.item?.pause(); } catch {}
+      } else entry.control?.pause();
+      persist(); update();
     };
     entry.resume = () => {
       if (entry.settled || entry.row.state !== 'paused') return;
       entry.row.state = 'active';
       if (entry.mode === 'native') {
-        if (entry.item) {
-          const sample = nativeTickers.get(entry.row.id);
-          if (sample) {
-            sample.bytes = entry.row.received;
-            sample.time = performance.now();
-          }
-          try { entry.item.resume(); } catch {}
-        }
-      } else if (entry.control) {
-        entry.control.resume();
-      }
-      persist();
-      update();
+        syncNativeTicker(entry);
+        try { entry.item?.resume(); } catch {}
+      } else entry.control?.resume();
+      persist(); update();
     };
     entry.cancel = () => {
       if (entry.settled) return;
-      if (entry.mode === 'aria' && entry.control) {
-        entry.control.cancel();
-        return;
-      }
+      if (entry.mode !== 'native' && entry.control) { entry.control.cancel(); return; }
       if (entry.item) {
-        try {
-          entry.item.cancel();
-        } catch {
-          finish(entry, 'cancelled');
-        }
+        try { entry.item.cancel(); } catch { finish(entry, 'cancelled'); }
         return;
       }
       if (entry.fallbackKey) cancelPendingFallback(entry);
@@ -656,9 +432,7 @@ function createDownloads(options) {
     if (total > 0) entry.row.total = total;
     nativeTickers.set(entry.row.id, { entry, bytes, time: performance.now() });
     ensureNativeTicker();
-    if (entry.row.state === 'paused') {
-      try { item.pause(); } catch {}
-    }
+    if (entry.row.state === 'paused') { try { item.pause(); } catch {} }
     item.once('done', (_, state) => {
       nativeTickers.delete(entry.row.id);
       stopNativeTickerIfIdle();
@@ -666,13 +440,11 @@ function createDownloads(options) {
       let received = entry.row.received;
       try { received = item.getReceivedBytes(); } catch {}
       entry.row.received = received;
-      if (state === 'completed') {
-        entry.row.total = received;
-        finish(entry, 'completed');
-      } else if (state === 'cancelled') {
+      if (state === 'completed') { entry.row.total = received; finish(entry, 'completed'); } else if (state === 'cancelled') {
         finish(entry, 'cancelled');
       } else {
-        finish(entry, 'interrupted');
+        // 只有链上跑过外部引擎且全失败时才给「引擎均失败」的文案，旧路径行为不变。
+        finish(entry, 'interrupted', entry.engineFailures ? t('download.error.engineChainFailed') : undefined);
       }
     });
   }
@@ -715,6 +487,8 @@ function createDownloads(options) {
     entry.mode = 'native';
     entry.control = null;
     Object.assign(entry.row, { engine: 'Chromium', connections: 1, speed: 0 });
+    delete entry.row.error;
+    entry.row.received = 0;
     persist();
     update();
     try {
@@ -735,6 +509,21 @@ function createDownloads(options) {
     if (!command) return false;
     if (!aria2Resolved.has(command)) aria2Resolved.set(command, resolveAria2Command(command));
     return !!aria2Resolved.get(command);
+  }
+
+  // 未注入 engines 时的兼容路径：与旧版「只用 aria2c，命令行取 aria2Command() / PETREL_ARIA2C」等价。
+  function legacyCandidates() {
+    const command = aria2Command?.() || process.env.PETREL_ARIA2C || 'aria2c';
+    if (!canUseAriaCommand(command)) return [];
+    return [{ id: 'aria2c', label: 'aria2c', enabled: true, command, hasCommand: true, adapter: legacyAriaAdapter }];
+  }
+
+  // 静态候选（同步，决定是否 preventDefault）：启用 + 命令可解析 + supports(cookies 尚未取到)。
+  function staticCandidates(url, expectedSize, mimeType) {
+    const list = typeof engines?.list === 'function' ? engines.list() : legacyCandidates();
+    if (!Array.isArray(list)) return [];
+    return list.filter(candidate => candidate?.adapter && candidate.enabled && candidate.hasCommand &&
+      candidate.adapter.supports({ url, cookies: null, proxy: '', expectedSize, mimeType }));
   }
 
   function takeNonGetMethod(contents, url) {
@@ -808,24 +597,29 @@ function createDownloads(options) {
     }
 
     const id = randomUUID();
-    const command = aria2Command?.() || process.env.PETREL_ARIA2C || 'aria2c';
-    const useAria = /^https?:\/\//i.test(url) && !takeNonGetMethod(contents, url) && canUseAriaCommand(command);
     const declaredTotal = Number(item.getTotalBytes());
+    const total = Number.isFinite(declaredTotal) ? Math.max(0, declaredTotal) : 0;
+    const mimeType = item.getMimeType();
+    // 只接管 http(s) GET：非 GET（由 security.js 记录）与非常规协议一律留给原生下载。
+    const usable = /^https?:\/\//i.test(url) && !takeNonGetMethod(contents, url)
+      ? staticCandidates(url, total, mimeType)
+      : [];
     const row = {
       id,
       startedAt: Date.now(),
       name: path.basename(destination),
       url,
-      total: Number.isFinite(declaredTotal) ? Math.max(0, declaredTotal) : 0,
+      total,
       path: destination,
       received: 0,
       connections: 1,
       speed: 0,
       state: 'active',
-      engine: useAria ? 'aria2c' : 'Chromium',
+      engine: usable.length ? usable[0].id : 'Chromium',
       missing: false,
     };
     const entry = createEntry(row, destination);
+    entry.engineId = usable.length ? usable[0].id : '';
     downloads.set(id, entry);
     persist();
     // A4 事件上游：可选回调（index.js 注入，用于发布 download:start / download:done 摘要事件）；异常不影响下载流程。
@@ -833,18 +627,16 @@ function createDownloads(options) {
       try { onStart(row); } catch {}
     }
 
-    if (!useAria) {
+    if (!usable.length) {
       item.setSavePath(destination);
       attachNative(entry, item);
       update();
       return;
     }
 
-    const expectedSize = row.total;
-    const mimeType = item.getMimeType();
-    // 用 aria2 时直接取消原生下载：避免 Chromium 先落盘首包/占位文件，失败时再走回退重新发起原生下载。
+    // 用外部引擎时直接取消原生下载：避免 Chromium 先落盘首包/占位文件，失败时再走回退重新发起原生下载。
     event.preventDefault();
-    entry.mode = 'aria';
+    entry.mode = 'engine';
     entry.control = createControl();
     const control = entry.control;
     update();
@@ -855,40 +647,54 @@ function createDownloads(options) {
           session.cookies.get({ url }),
           typeof session.resolveProxy === 'function' ? session.resolveProxy(url).catch(() => '') : Promise.resolve(''),
         ]);
-        const size = await transferFile({
-          url,
-          destination,
-          expectedSize,
-          mimeType,
-          cookies,
-          userAgent: session.getUserAgent(),
-          command,
-          proxy: parseProxyRule(proxyRule),
-          control,
-          progress: sample => {
-            if (entry.settled || entry.mode !== 'aria') return;
-            Object.assign(entry.row, {
-              received: sample.received,
-              total: sample.total || entry.row.total,
-              connections: sample.connections,
-              speed: sample.speed,
-            });
-            scheduleProgress(entry.row);
+        if (entry.settled) return;
+        if (control.signal.aborted) { finish(entry, 'cancelled'); return; }
+        const proxy = parseProxyRule(proxyRule);
+        const userAgent = session.getUserAgent();
+        // 逐次过滤：cookies/proxy 到位后再问适配器是否适用（如 gopeed 不能带凭据）。
+        const chain = usable.filter(candidate => candidate.adapter.supports({ url, cookies, proxy, expectedSize: total, mimeType }));
+        if (!chain.length) { requestNativeFallback(entry, contents, url, destination); return; }
+        const outcome = await runEngineChain({
+          chain, control,
+          createContext: candidate => ({
+            url, destination, expectedSize: total, mimeType, cookies, userAgent, proxy,
+            command: candidate.command, control,
+            progress: sample => {
+              // 只接受「当前尝试」的进度：按 candidate 闭包门控，避免上一引擎的迟到样本污染新引擎。
+              if (entry.settled || entry.mode !== 'engine' || entry.engineId !== candidate.id) return;
+              Object.assign(entry.row, {
+                received: Math.max(0, Math.trunc(Number(sample.received) || 0)),
+                total: sample.total > 0 ? sample.total : entry.row.total,
+                connections: Number.isFinite(sample.connections) ? sample.connections : entry.row.connections,
+                speed: Math.max(0, sample.speed || 0),
+              });
+              scheduleProgress(entry.row);
+            },
+          }),
+          onAttemptStart: candidate => {
+            if (entry.settled) return;
+            entry.engineId = candidate.id;
+            Object.assign(entry.row, { engine: candidate.id, received: 0, connections: 1, speed: 0, total });
+            delete entry.row.error;
+            persist(); update();
           },
         });
         if (entry.settled) return;
-        Object.assign(entry.row, { received: size, total: size, speed: 0 });
-        finish(entry, 'completed');
+        if (outcome.status === 'completed') {
+          Object.assign(entry.row, { received: outcome.size, total: outcome.size, speed: 0 });
+          finish(entry, 'completed');
+        } else if (outcome.status === 'cancelled') {
+          finish(entry, 'cancelled');
+        } else if (outcome.error?.code === 'htmlResponse') {
+          finish(entry, 'interrupted', outcome.error.message || t('download.error.htmlResponse'));
+        } else {
+          entry.engineFailures = outcome.attempts.length;
+          requestNativeFallback(entry, contents, url, destination);
+        }
       } catch (error) {
         if (entry.settled) return;
-        if (control.signal.aborted) {
-          finish(entry, 'cancelled');
-          return;
-        }
-        if (error?.code === 'htmlResponse') {
-          finish(entry, 'interrupted', error.message || t('download.error.htmlResponse'));
-          return;
-        }
+        if (control.signal.aborted) { finish(entry, 'cancelled'); return; }
+        entry.engineFailures = (entry.engineFailures || 0) + 1;
         requestNativeFallback(entry, contents, url, destination);
       }
     })();
@@ -898,6 +704,7 @@ function createDownloads(options) {
 
 module.exports = {
   createDownloads,
+  createControl,
   transfer,
   checkAria2,
   normalizeAria2Command,

@@ -809,14 +809,32 @@ export interface FindPopupState {
   ui?: UiAppearance;
 }
 
-export interface Aria2State {
+export interface DownloadEngineState {
+  id: string;
+  label: string;
+  enabled: boolean;
   command: string;
   resolved: string;
   custom: string;
   fromEnv: boolean;
+  envVar: string;
   available: boolean;
   version: string;
   error: string;
+  checked: boolean;
+  supportsCredentials: boolean;
+}
+
+export interface DownloadEnginesState {
+  order: string[];
+  engines: Record<string, DownloadEngineState>;
+  native: { id: 'native'; label: 'Chromium' };
+  message: string;
+}
+
+export interface DownloadEnginesResult {
+  state?: DownloadEnginesState;
+  error?: string;
 }
 
 export interface DownloadSettingsState {
@@ -847,7 +865,7 @@ export interface BrowserBridge {
   // A7 入口事件：主进程推送 'agent:entry'；当前分支 preload 可能尚未暴露，故声明为可选。
   onAgentEntry?(callback: (payload: AgentEntryPayload) => void): () => void;
   manageAbout(action: string, value?: unknown): Promise<{ state?: AboutState; error?: string }>;
-  manageAria2(action: string, value?: unknown): Promise<{ state?: Aria2State; error?: string }>;
+  manageDownloadEngines(action: string, value?: unknown): Promise<DownloadEnginesResult>;
   manageDownloadSettings(action: string, value?: unknown): Promise<DownloadSettingsResult>;
   listFonts(): Promise<{ fonts: string[] }>;
   managePrint(action: string, value?: unknown): Promise<PrintManageResult>;

@@ -291,3 +291,22 @@
   .security-status-row { align-items: flex-start; }
 }
 @media (prefers-reduced-motion: reduce) { .security-dns-config, .security-exit-options { transition: none; } }
+
+/* 多下载引擎列表：上→下即优先级；native 固定末位、不可禁用。 */
+.download-engine-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.download-engine-row {
+  display: flex; flex-direction: column; gap: 8px; min-width: 0;
+  padding: 12px 14px; border: 1px solid var(--line); border-radius: 9px;
+  transition: border-color .15s ease, opacity .15s ease;
+}
+.download-engine-row.is-disabled { background: var(--subtle); }
+.download-engine-row.is-unavailable { border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); }
+.download-engine-locked { opacity: .78; }
+.download-engine-toggle { padding: 0; border: 0; border-radius: 0; gap: 10px; cursor: pointer; }
+.download-engine-toggle:hover { background: transparent; }
+.download-engine-name { color: var(--text); font-size: calc(13px * var(--ui-font-scale, 1)); font-weight: 600; }
+.download-engine-row .download-controls { margin-bottom: 0; }
+.download-engine-row .download-engine-detail { flex: 1; }
+.download-engine-row .download-engine-form { width: 100%; }
+.download-engine-row .download-setting-hint { margin: 0; }
+.download-engine-locked .download-setting-hint { margin-top: 2px; }

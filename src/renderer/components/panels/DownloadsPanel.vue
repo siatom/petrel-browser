@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { act, downloads, openSettings, state } from '../../store/browser';
 import { bridge } from '../../api/bridge';
-import type { Aria2State, DownloadRow } from '../../api/bridge';
+import type { DownloadEngineState, DownloadEnginesState, DownloadRow } from '../../api/bridge';
 import DownloadFileIcon from './DownloadFileIcon.vue';
 import { language, t } from '../../i18n';
 import PageWidthToggle from '../PageWidthToggle.vue';
@@ -21,8 +21,9 @@ const panelOpen = computed(() => state.panel === 'downloads');
 const query = ref('');
 const copiedId = ref('');
 const toast = ref('');
-const aria2 = ref<Aria2State | null>(null);
-const aria2Busy = ref(false);
+const engines = ref<DownloadEnginesState | null>(null);
+const enginesBusy = ref(false);
+const enginesFailed = ref(false);
 let toastTimer: number | undefined;
 let copiedTimer: number | undefined;
 
@@ -84,6 +85,20 @@ const hasRows = computed(() => downloads.rows.length > 0);
 const hasMatches = computed(() => groups.value.length > 0);
 const emptyText = computed(() => hasRows.value ? t('downloads.emptyNoMatch') : t('downloads.empty'));
 const hasClearable = computed(() => downloads.rows.some(row => row.state !== 'active' && row.state !== 'paused'));
+
+// 顶部引擎摘要：可用且启用的引擎按优先级拼接（如 aria2c 1.37.0 › curl 8.23.0）；一个都没有则显示内置下载。
+const activeEngines = computed<DownloadEngineState[]>(() => {
+  if (!engines.value) return [];
+  return engines.value.order
+    .map(id => engines.value?.engines[id])
+    .filter((engine): engine is DownloadEngineState => !!engine && engine.enabled && engine.available);
+});
+const hasEngine = computed(() => activeEngines.value.length > 0);
+const engineSummary = computed(() => {
+  if (enginesFailed.value) return t('downloadEngines.readFailed');
+  if (!activeEngines.value.length) return t('downloadEngines.nativeLabel');
+  return activeEngines.value.map(engine => (engine.version ? engine.label + ' ' + engine.version : engine.label)).join(' › ');
+});
 
 function size(bytes: number): string {
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
@@ -165,18 +180,24 @@ function onSearch(event: Event): void {
   query.value = (event.target as HTMLInputElement).value;
 }
 
-async function refreshAria2(action: 'read' | 'check'): Promise<void> {
-  aria2Busy.value = true;
+async function refreshEngines(action: 'read' | 'refresh'): Promise<void> {
+  enginesBusy.value = true;
   try {
-    const result = await bridge.manageAria2(action);
-    if (result.state) aria2.value = result.state;
+    const result = await bridge.manageDownloadEngines(action);
+    if (result.error) {
+      enginesFailed.value = true;
+      engines.value = null;
+      return;
+    }
+    enginesFailed.value = false;
+    if (result.state) engines.value = result.state;
+  } catch {
+    // IPC 失败（窗口销毁等）不允许冒泡成未捕获拒绝：清空摘要并给出提示文案。
+    enginesFailed.value = true;
+    engines.value = null;
   } finally {
-    aria2Busy.value = false;
+    enginesBusy.value = false;
   }
-}
-
-function checkAria2(): void {
-  void refreshAria2('check');
 }
 
 function openDownloadSettings(): void {
@@ -189,7 +210,7 @@ watch(panelOpen, open => {
     return;
   }
   act('downloads-sync');
-  void refreshAria2('read');
+  void refreshEngines('read');
 }, { immediate: true });
 
 onBeforeUnmount(() => {
@@ -238,21 +259,20 @@ onBeforeUnmount(() => {
         >
       </label>
 
-      <div id="download-engine" class="download-controls" :class="{ 'is-unavailable': aria2 && !aria2.available }">
-        <span class="download-engine-dot" :class="{ 'is-ok': aria2?.available, 'is-busy': aria2Busy }" aria-hidden="true"></span>
-        <span class="download-engine-label">{{ t('downloadSettings.engineSection') }}</span>
+      <div id="download-engine" class="download-controls" :class="{ 'is-unavailable': enginesFailed || (!!engines && !hasEngine) }">
+        <span class="download-engine-dot" :class="{ 'is-ok': hasEngine, 'is-busy': enginesBusy }" aria-hidden="true"></span>
+        <span class="download-engine-label">{{ t('downloadEngines.sectionTitle') }}</span>
         <span class="download-engine-detail">
-          <template v-if="!aria2">{{ t('downloadSettings.engineChecking') }}</template>
-          <template v-else-if="aria2.available">{{ aria2.version ? 'aria2c ' + aria2.version : t('downloadSettings.engineAvailable') }} · {{ aria2.resolved || aria2.command }}</template>
-          <template v-else>{{ aria2.error || t('downloadSettings.engineUnavailable') }} · {{ aria2.command }}</template>
+          <template v-if="enginesBusy">{{ t('downloadEngines.statusChecking') }}</template>
+          <template v-else>{{ engineSummary }}</template>
         </span>
         <button
           type="button"
           class="icon"
-          :title="t('downloadSettings.checkEngine')"
-          :aria-label="t('downloadSettings.checkEngineLabel')"
-          :disabled="aria2Busy"
-          @click="checkAria2"
+          :title="t('downloadEngines.refreshLabel')"
+          :aria-label="t('downloadEngines.refreshLabel')"
+          :disabled="enginesBusy"
+          @click="refreshEngines('refresh')"
         >
           <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
         </button>

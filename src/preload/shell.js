@@ -38,7 +38,7 @@ contextBridge.exposeInMainWorld('browser', {
     return () => ipcRenderer.removeListener('agent:entry', listener);
   },
   manageAbout: (action, value) => ipcRenderer.invoke('about:manage', action, value),
-  manageAria2: (action, value) => ipcRenderer.invoke('aria2:settings', action, value),
+  manageDownloadEngines: (action, value) => ipcRenderer.invoke('download-engines:settings', action, value),
   manageDownloadSettings: (action, value) => ipcRenderer.invoke('download:settings', action, value),
   listFonts: () => ipcRenderer.invoke('font:list'),
   managePrint: (action, value) => ipcRenderer.invoke('print:manage', action, value),
