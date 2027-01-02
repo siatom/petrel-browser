@@ -284,7 +284,7 @@ const downloadController = createDownloadController({
   getWindow: () => window,
 });
 
-// 下载引擎（aria2c / curl / gopeed）注册表与设置控制器：候选列表给下载会话，commandFor('aria2c') 给更新器。
+// 下载引擎（aria2c / curl）注册表与设置控制器：候选列表给下载会话，commandFor('aria2c') 给更新器。
 const downloadEnginesController = createDownloadEnginesController({
   app, t,
   isTrustedShell: trustShell,
@@ -2188,6 +2188,7 @@ function handle(event, action, value) {
     case 'cancel': downloads.get(value)?.cancel?.(); break;
     case 'download-pause': downloads.get(value)?.pause?.(); break;
     case 'download-resume': downloads.get(value)?.resume?.(); break;
+    case 'download-retry': downloads.get(value)?.retry?.(); break;
     case 'downloads-sync': sendDownloads(true); break;
     case 'downloads-clear': {
       for (const [id, entry] of downloads) {
@@ -2517,6 +2518,8 @@ app.whenReady().then(async () => {
     }, 16);
   });
   window.on('focus', settingsController.syncDefaultBrowser);
+  // 回到窗口时重查已下载文件是否存在：在资源管理器删除文件后切回浏览器即可看到删除状态。
+  window.on('focus', () => { if (panel === 'downloads') sendDownloads(true); });
   window.on('focus', () => agentEvents.publish(AGENT_EVENTS.WINDOW_FOCUS, { focused: true }));
   window.on('blur', () => agentEvents.publish(AGENT_EVENTS.WINDOW_FOCUS, { focused: false }));
   window.on('closed', () => {

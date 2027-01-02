@@ -1,14 +1,13 @@
 'use strict';
 
-// 引擎注册表：装配三个适配器，按设置（order / enabled / paths）给出有序候选列表与探测入口。
-// 依赖方向：本文件是唯一 require 三个适配器的位置，downloads.js / chain.js 都不直接 require 适配器。
+// 引擎注册表：装配外部引擎适配器，按设置（order / enabled / paths）给出有序候选列表与探测入口。
+// 依赖方向：本文件是唯一 require 适配器的位置，downloads.js / chain.js 都不直接 require 适配器。
 const { resolveCommand, effectiveCommand } = require('./commands');
 const { createAria2Adapter } = require('./aria2');
 const { createCurlAdapter } = require('./curl');
-const { createGopeedAdapter } = require('./gopeed');
 
-const ENGINE_IDS = ['aria2c', 'curl', 'gopeed'];
-const DEFAULT_ORDER = ['aria2c', 'curl', 'gopeed'];
+const ENGINE_IDS = ['aria2c', 'curl'];
+const DEFAULT_ORDER = ['aria2c', 'curl'];
 
 /**
  * @typedef {Object} Cookie   // Electron session.cookies.get 返回项
@@ -36,7 +35,7 @@ const DEFAULT_ORDER = ['aria2c', 'curl', 'gopeed'];
  * @property {string} command             // 已解析的可执行命令（裸命令或绝对路径）
  * @property {Object} control             // createControl()；适配器只读 signal / 用 onPause、waitIfPaused
  * @property {(sample: ProgressSample) => void} progress
- * @property {number} [connections]       // 期望并发；缺省由适配器默认（curl 4 / aria2 8 / gopeed 4）
+ * @property {number} [connections]       // 期望并发；缺省由适配器默认（curl 4 / aria2 8）
  */
 
 /**
@@ -50,10 +49,10 @@ const DEFAULT_ORDER = ['aria2c', 'curl', 'gopeed'];
 
 /**
  * @typedef {Object} EngineAdapter
- * @property {string} id                 // 'aria2c' | 'curl' | 'gopeed'
- * @property {string} label              // 'aria2c' | 'curl' | 'gopeed'（品牌名，不翻译）
- * @property {string} envVar             // 'PETREL_ARIA2C' | 'PETREL_CURL' | 'PETREL_GOPEED'
- * @property {string} defaultCommand     // 'aria2c' | 'curl' | 'gopeed'
+ * @property {string} id                 // 'aria2c' | 'curl'
+ * @property {string} label              // 'aria2c' | 'curl'（品牌名，不翻译）
+ * @property {string} envVar             // 'PETREL_ARIA2C' | 'PETREL_CURL'
+ * @property {string} defaultCommand     // 'aria2c' | 'curl'
  * @property {boolean} supportsCredentials
  * @property {(command: string) => string} [resolve]           // 可选自定义解析（curl 增加 Windows System32 兜底）
  * @property {(context: EligibilityContext) => boolean} supports
@@ -83,7 +82,6 @@ function createEngineRegistry(options = {}) {
     curl: createCurlAdapter({
       spawn: options.spawn, platform, env, fs: options.fs, limits: options.limits, resolve: options.resolve,
     }),
-    gopeed: createGopeedAdapter({ spawn: options.spawn, platform, fs: options.fs, checkTimeoutMs: options.checkTimeoutMs }),
   };
 
   // 命令解析缓存：同一命令字符串只做一次 statSync/PATH 扫描；命令变化即自动 miss。

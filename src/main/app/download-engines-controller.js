@@ -8,12 +8,26 @@ const { normalizeCommand } = require('../download-engines/commands');
 const {
   defaultEngineSettings, normalizeEngineSettings, loadEngineSettings, saveEngineSettings,
 } = require('../download-engine-settings');
+const { createEngineInstaller } = require('../download-engine-installer');
 
 const PATH_LIMIT = 4096;
+const INSTALL_ERROR_KEYS = {
+  unsupported: 'downloadEngines.install.error.unsupported',
+  download: 'downloadEngines.install.error.download',
+  checksum: 'downloadEngines.install.error.checksum',
+  archive: 'downloadEngines.install.error.archive',
+  write: 'downloadEngines.install.error.write',
+};
 
 function createDownloadEnginesController(deps = {}) {
   const { app, t, isTrustedShell } = deps;
   const registry = deps.registry || createEngineRegistry();
+  const installer = deps.installer || createEngineInstaller({
+    userDataPath: () => app.getPath('userData'),
+    platform: deps.platform || process.platform,
+    arch: deps.arch || process.arch,
+  });
+  const installing = new Set();
   let settings = defaultEngineSettings();
   let settingsMessage = '';
   let settingsFile = '';
@@ -56,6 +70,7 @@ function createDownloadEnginesController(deps = {}) {
       error: result?.error || '',
       checked: !!result,
       supportsCredentials: adapter.supportsCredentials !== false,
+      installable: installer.supported(id),
     };
   }
 
@@ -111,7 +126,7 @@ function createDownloadEnginesController(deps = {}) {
         const typed = isValidPathInput(payload.path) ? normalizeCommand(payload.path) : '';
         const command = typed || commandFor(id);
         const result = await probe(id, command, { force: true });
-        // 复用这一次探测结果，不再 force 二次探测（gopeed 一次 check 最多 spawn 1 次）。
+        // 复用这一次探测结果，不再 force 二次探测（适配器一次 check 最多 spawn 一次）。
         return { state: await stateFor({ probes: { [id]: { command, result } } }) };
       }
       if (action === 'save-path') {
@@ -151,6 +166,42 @@ function createDownloadEnginesController(deps = {}) {
           return { error: settingsMessage, state: await stateFor() };
         }
         return { state: await stateFor() };
+      }
+      if (action === 'install') {
+        if (!id) return { error: t('downloadEngines.error.unknownEngine') };
+        const label = labelOf(id);
+        if (installing.has(id)) return { error: t('downloadEngines.install.busy', { engine: label }) };
+        if (!installer.supported(id)) {
+          return { error: t('downloadEngines.install.error.unsupported', { engine: label }), state: await stateFor() };
+        }
+        installing.add(id);
+        try {
+          let installed;
+          try {
+            installed = await installer.install(id);
+          } catch (error) {
+            const key = INSTALL_ERROR_KEYS[error && error.code] || 'downloadEngines.install.error.write';
+            return { error: t(key, { engine: label }), state: await stateFor() };
+          }
+          const command = installed && typeof installed.executablePath === 'string' ? installed.executablePath : '';
+          if (!command) {
+            return { error: t('downloadEngines.install.error.write', { engine: label }), state: await stateFor() };
+          }
+          const result = await probe(id, command, { force: true });
+          const probes = { [id]: { command, result } };
+          if (!result.available) {
+            return {
+              error: t('downloadEngines.install.error.verify', { engine: label }),
+              state: await stateFor({ probes }),
+            };
+          }
+          if (!persist({ ...settings, paths: { ...settings.paths, [id]: command } })) {
+            return { error: settingsMessage, state: await stateFor({ probes }) };
+          }
+          return { state: await stateFor({ probes }) };
+        } finally {
+          installing.delete(id);
+        }
       }
       if (action === 'reset') {
         probeCache.clear();

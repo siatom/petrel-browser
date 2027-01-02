@@ -109,25 +109,25 @@ function flushTicks(times = 8) {
   return chain;
 }
 
-test('静态过滤跳过未启用与命令不可用的引擎，动态过滤剔除不适用（带 cookie 的 gopeed）的引擎', async () => {
+test('静态过滤跳过未启用与命令不可用的引擎，动态过滤剔除不适用（带 cookie）的引擎', async () => {
   const disabled = fakeEngine('aria2c', { enabled: false });
   const missing = fakeEngine('curl', { hasCommand: false });
-  const gopeed = fakeEngine('gopeed', { supports: context => !(context.cookies && context.cookies.length) });
-  const h = makeHarness({ candidates: [disabled, missing, gopeed], cookies: [{ name: 'sid', value: 'x' }] });
+  const filtered = fakeEngine('custom', { supports: context => !(context.cookies && context.cookies.length) });
+  const h = makeHarness({ candidates: [disabled, missing, filtered], cookies: [{ name: 'sid', value: 'x' }] });
   const contents = { id: 5, downloadURL: url => { contents.downloaded = url; } };
   const event = emitDownload(h.session, makeItem(), contents);
-  // gopeed 在「cookies 尚未取到」时通过静态过滤 → 走链（preventDefault）
+  // filtered 在「cookies 尚未取到」时通过静态过滤 → 走链（preventDefault）
   assert.equal(event.prevented, true);
   await flushTicks();
   assert.equal(disabled.calls.transfer, 0);
   assert.equal(missing.calls.transfer, 0);
-  // cookies 到位后被 gopeed 自己拒绝 → 动态空链 → 原生回退
-  assert.equal(gopeed.calls.supports[0].cookies, null);
-  assert.equal(gopeed.calls.supports.at(-1).cookies.length, 1);
-  assert.equal(gopeed.calls.transfer, 0);
+  // cookies 到位后被 filtered 自己拒绝 → 动态空链 → 原生回退
+  assert.equal(filtered.calls.supports[0].cookies, null);
+  assert.equal(filtered.calls.supports.at(-1).cookies.length, 1);
+  assert.equal(filtered.calls.transfer, 0);
   assert.equal(contents.downloaded, 'https://example.com/file.bin');
 
-  const dynamicOnly = fakeEngine('gopeed', { supports: context => !(context.cookies && context.cookies.length) });
+  const dynamicOnly = fakeEngine('aria2c', { supports: context => !(context.cookies && context.cookies.length) });
   const h2 = makeHarness({ candidates: [dynamicOnly], cookies: [] });
   const event2 = emitDownload(h2.session, makeItem(), { id: 6, downloadURL: () => {} });
   assert.equal(event2.prevented, true);
@@ -162,8 +162,8 @@ test('aria2c 失败后自动切到 curl 完成：同一条记录、engine 依次
   assert.equal(h.doneRows.length, 1);
 });
 
-test('三个引擎都失败时回退原生下载，复用同一行并清空 received/error', async () => {
-  const engines = ['aria2c', 'curl', 'gopeed'].map(id => fakeEngine(id, {
+test('全部引擎都失败时回退原生下载，复用同一行并清空 received/error', async () => {
+  const engines = ['aria2c', 'curl'].map(id => fakeEngine(id, {
     transfer: async context => {
       context.progress({ received: 50, total: 100, connections: 4, speed: 5 });
       throw errorWith('fatal', id + ' failed');
@@ -364,30 +364,30 @@ test('engines.list() 返回空数组时直接走原生下载', () => {
   assert.equal(h.startRows[0].engine, 'Chromium');
 });
 
-test('只启用 gopeed 且目标带 cookie：静态通过走链，动态空链后再发原生回退', async () => {
-  const gopeed = fakeEngine('gopeed', { supports: context => !(context.cookies && context.cookies.length) });
-  const h = makeHarness({ candidates: [gopeed], cookies: [{ name: 'sessionid', value: 'abc' }] });
+test('只启用带 cookie 过滤的引擎且目标带 cookie：静态通过走链，动态空链后再发原生回退', async () => {
+  const filtered = fakeEngine('aria2c', { supports: context => !(context.cookies && context.cookies.length) });
+  const h = makeHarness({ candidates: [filtered], cookies: [{ name: 'sessionid', value: 'abc' }] });
   const contents = { id: 17, downloadURL: url => { contents.downloaded = url; contents.calls = (contents.calls || 0) + 1; } };
   const event = emitDownload(h.session, makeItem(), contents);
   assert.equal(event.prevented, true);
   await flushTicks();
-  assert.equal(gopeed.calls.transfer, 0);
+  assert.equal(filtered.calls.transfer, 0);
   assert.equal(contents.calls, 1);
   assert.equal(contents.downloaded, 'https://example.com/file.bin');
 });
 
-test('代理规则传给适配器：gopeed 在配置了代理时被动态过滤掉', async () => {
-  const gopeed = fakeEngine('gopeed', { supports: context => !context.proxy });
+test('代理规则传给适配器：适配器可按 proxy 动态过滤', async () => {
+  const filtered = fakeEngine('curl', { supports: context => !context.proxy });
   const h = makeHarness({
-    candidates: [gopeed],
+    candidates: [filtered],
     proxyRule: 'PROXY 127.0.0.1:7890; DIRECT',
     cookies: [],
   });
   const contents = { id: 18, downloadURL: () => { contents.called = true; } };
   emitDownload(h.session, makeItem(), contents);
   await flushTicks();
-  assert.equal(gopeed.calls.supports.at(-1).proxy, 'http://127.0.0.1:7890');
-  assert.equal(gopeed.calls.transfer, 0);
+  assert.equal(filtered.calls.supports.at(-1).proxy, 'http://127.0.0.1:7890');
+  assert.equal(filtered.calls.transfer, 0);
   assert.equal(contents.called, true);
 });
 

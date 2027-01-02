@@ -823,6 +823,7 @@ export interface DownloadEngineState {
   error: string;
   checked: boolean;
   supportsCredentials: boolean;
+  installable: boolean;
 }
 
 export interface DownloadEnginesState {

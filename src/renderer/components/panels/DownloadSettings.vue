@@ -16,6 +16,7 @@ const engines = ref<DownloadEnginesState | null>(null);
 // 输入框草稿：只在 read / reset / 成功 save-path 后由主进程回填，避免覆盖用户正在编辑的其它行。
 const enginePaths = reactive<Record<string, string>>({});
 const engineBusy = reactive<Record<string, boolean>>({});
+const installing = reactive<Record<string, boolean>>({});
 const engineMessage = ref('');
 const enginesLoading = ref(false);
 
@@ -114,8 +115,9 @@ function engineList(): DownloadEngineState[] {
     .filter((engine): engine is DownloadEngineState => !!engine);
 }
 
-// 一行状态文案：检测中 → 停用提示 → 未检测 → 可用（版本 + 路径）→ 不可用（原因 + 命令）
+// 一行状态文案：安装中 → 检测中 → 停用提示 → 未检测 → 可用（版本 + 路径）→ 不可用（原因 + 命令）
 function engineStatus(item: DownloadEngineState): string {
+  if (installing[item.id]) return t('downloadEngines.installing', { engine: item.label });
   if (engineBusy[item.id]) return t('downloadEngines.statusChecking');
   if (!item.enabled) {
     if (!item.checked) return t('downloadEngines.statusDisabled');
@@ -132,6 +134,28 @@ function checkEngine(id: string): void {
   void refreshEngines('check', { id, path: enginePaths[id] ?? '' }, id);
 }
 
+// 未安装时由主进程下载官方包、校验并安装，成功后自动回填路径与状态。
+async function installEngine(id: string): Promise<void> {
+  if (engineBusy[id]) return;
+  const label = engines.value?.engines[id]?.label || id;
+  engineBusy[id] = true;
+  installing[id] = true;
+  engineMessage.value = '';
+  try {
+    const result = await bridge.manageDownloadEngines('install', { id });
+    if (result.state) {
+      engines.value = result.state;
+      if (result.state.engines[id]) enginePaths[id] = result.state.engines[id].custom;
+    }
+    engineMessage.value = result.error ?? '';
+  } catch {
+    engineMessage.value = t('downloadEngines.install.error.failed', { engine: label });
+  } finally {
+    engineBusy[id] = false;
+    installing[id] = false;
+  }
+}
+
 function saveEnginePath(id: string): void {
   void refreshEngines('save-path', { id, path: enginePaths[id] ?? '' }, id);
 }
@@ -146,13 +170,59 @@ function onToggle(id: string, event: Event): void {
   void refreshEngines('set-enabled', { id, enabled }, id);
 }
 
-function moveEngine(id: string, delta: -1 | 1): void {
-  const order = engines.value?.order.slice();
-  if (!order) return;
-  const index = order.indexOf(id);
-  const target = index + delta;
-  if (index < 0 || target < 0 || target >= order.length) return;
-  [order[index], order[target]] = [order[target], order[index]];
+// 排序参考搜索引擎列表：拖动手柄在外部引擎之间重排（内置 Chromium 固定末位，不参与拖放）。
+const engineDragType = 'application/x-petrel-download-engine';
+let draggingEngine = '';
+
+function onDragStart(event: DragEvent, id: string): void {
+  draggingEngine = id;
+  event.dataTransfer?.setData(engineDragType, id);
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+}
+
+function onDragOver(event: DragEvent, id: string): void {
+  if (!event.dataTransfer?.types.includes(engineDragType)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'move';
+  const element = event.currentTarget as HTMLElement;
+  if (draggingEngine === id) {
+    delete element.dataset.drop;
+    return;
+  }
+  const rect = element.getBoundingClientRect();
+  element.dataset.drop = event.clientY - rect.top < rect.height / 2 ? 'before' : 'after';
+}
+
+function onDragLeave(event: DragEvent): void {
+  const element = event.currentTarget as HTMLElement;
+  if (!element.contains(event.relatedTarget as Node | null)) delete element.dataset.drop;
+}
+
+function onDrop(event: DragEvent, target: string): void {
+  const element = event.currentTarget as HTMLElement;
+  const source = event.dataTransfer?.getData(engineDragType) || draggingEngine;
+  const position = element.dataset.drop;
+  delete element.dataset.drop;
+  draggingEngine = '';
+  if (!source || !position || source === target) return;
+  event.preventDefault();
+  moveEngineTo(source, target, position as 'before' | 'after');
+}
+
+function clearEngineDrop(): void {
+  draggingEngine = '';
+  for (const element of document.querySelectorAll<HTMLElement>('.download-engine-row[data-drop]')) delete element.dataset.drop;
+}
+
+// 落点即目标引擎的前/后；结果与当前顺序一致时不发请求（避免无谓重排与状态回滚闪烁）。
+function moveEngineTo(source: string, target: string, position: 'before' | 'after'): void {
+  const current = engines.value?.order;
+  if (!current || source === target || !current.includes(source)) return;
+  const order = current.filter(id => id !== source);
+  const targetIndex = order.indexOf(target);
+  if (targetIndex < 0) return;
+  order.splice(targetIndex + (position === 'after' ? 1 : 0), 0, source);
+  if (order.every((id, index) => id === current[index])) return;
   void refreshEngines('reorder', { order });
 }
 
@@ -242,21 +312,37 @@ watch([() => state.panel === 'settings', () => props.active], ([open, active]) =
       <template v-else>
         <ol class="download-engine-list">
           <li
-            v-for="(item, index) in engineList()"
+            v-for="item in engineList()"
             :key="item.id"
             class="download-engine-row"
             :class="{ 'is-unavailable': item.checked && !item.available, 'is-disabled': !item.enabled }"
+            @dragover="onDragOver($event, item.id)"
+            @dragleave="onDragLeave"
+            @drop="onDrop($event, item.id)"
           >
-            <label class="settings-switch download-engine-toggle">
-              <input
-                type="checkbox"
-                :checked="item.enabled"
-                :disabled="!!engineBusy[item.id]"
-                :aria-label="t('downloadEngines.enableLabel', { engine: item.label })"
-                @change="onToggle(item.id, $event)"
+            <div class="download-engine-head">
+              <button
+                type="button"
+                class="download-engine-handle"
+                draggable="true"
+                :aria-label="t('downloadEngines.dragLabel', { engine: item.label })"
+                :title="t('downloadEngines.dragLabel', { engine: item.label })"
+                @dragstart="onDragStart($event, item.id)"
+                @dragend="clearEngineDrop"
               >
-              <span class="download-engine-name">{{ item.label }}</span>
-            </label>
+                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></svg>
+              </button>
+              <label class="settings-switch download-engine-toggle">
+                <input
+                  type="checkbox"
+                  :checked="item.enabled"
+                  :disabled="!!engineBusy[item.id]"
+                  :aria-label="t('downloadEngines.enableLabel', { engine: item.label })"
+                  @change="onToggle(item.id, $event)"
+                >
+                <span class="download-engine-name">{{ item.label }}</span>
+              </label>
+            </div>
 
             <div class="download-controls" :class="{ 'is-unavailable': item.checked && !item.available }">
               <span
@@ -281,24 +367,19 @@ watch([() => state.panel === 'settings', () => props.active], ([open, active]) =
                 </svg>
               </button>
               <button
+                v-if="item.checked && !item.available && item.installable"
                 type="button"
                 class="icon"
-                :title="t('downloadEngines.moveUp', { engine: item.label })"
-                :aria-label="t('downloadEngines.moveUp', { engine: item.label })"
-                :disabled="index === 0 || !!engineBusy[item.id]"
-                @click="moveEngine(item.id, -1)"
+                :title="t('downloadEngines.installLabel', { engine: item.label })"
+                :aria-label="t('downloadEngines.installLabel', { engine: item.label })"
+                :disabled="!!engineBusy[item.id]"
+                @click="installEngine(item.id)"
               >
-                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>
-              </button>
-              <button
-                type="button"
-                class="icon"
-                :title="t('downloadEngines.moveDown', { engine: item.label })"
-                :aria-label="t('downloadEngines.moveDown', { engine: item.label })"
-                :disabled="index === engineList().length - 1 || !!engineBusy[item.id]"
-                @click="moveEngine(item.id, 1)"
-              >
-                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <path d="m7 10 5 5 5-5"/>
+                  <path d="M12 15V3"/>
+                </svg>
               </button>
             </div>
 
@@ -336,7 +417,6 @@ watch([() => state.panel === 'settings', () => props.active], ([open, active]) =
             </form>
 
             <p v-if="item.fromEnv" class="download-setting-hint">{{ t('downloadEngines.envHint', { engine: item.label, env: item.envVar }) }}</p>
-            <p v-if="!item.supportsCredentials" class="download-setting-hint">{{ t('downloadEngines.credentialsHint') }}</p>
           </li>
         </ol>
 

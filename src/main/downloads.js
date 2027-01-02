@@ -171,7 +171,7 @@ function createDownloads(options) {
   };
 
   for (const row of loadRows(file)) {
-    downloads.set(row.id, {
+    downloads.set(row.id, bindEntryActions({
       row: {
         id: row.id,
         name: row.name,
@@ -188,8 +188,8 @@ function createDownloads(options) {
         ...(typeof row.error === 'string' ? { error: row.error } : {}),
       },
       mode: 'native', item: null, control: null, engineId: '', settled: true,
-      reservedPath: '', fallbackKey: '', cancel: null, pause: null, resume: null,
-    });
+      reservedPath: '', fallbackKey: '', cancel: null, pause: null, resume: null, retry: null,
+    }));
   }
 
   function canPublish() {
@@ -365,7 +365,6 @@ function createDownloads(options) {
     entry.row.speed = 0;
     if (errorMessage) entry.row.error = errorMessage;
     else if (state === 'completed') delete entry.row.error;
-    entry.cancel = entry.pause = entry.resume = null;
     pendingProgress.delete(entry.row.id);
     persist(); update();
     try { if (typeof onDone === 'function') onDone(entry.row); } catch {}
@@ -380,10 +379,14 @@ function createDownloads(options) {
   }
 
   function createEntry(row, reservedPath) {
-    const entry = {
+    return bindEntryActions({
       row, mode: 'native', item: null, control: null, engineId: '', settled: false,
-      reservedPath: reservedPath || '', fallbackKey: '', cancel: null, pause: null, resume: null,
-    };
+      reservedPath: reservedPath || '', fallbackKey: '', cancel: null, pause: null, resume: null, retry: null,
+    });
+  }
+
+  // 绑定暂停/继续/取消/重新下载动作：新建条目与从磁盘加载的历史条目共用（历史中断记录也能重下）。
+  function bindEntryActions(entry) {
     entry.pause = () => {
       if (entry.settled || entry.row.state !== 'active') return;
       entry.row.state = 'paused';
@@ -412,6 +415,38 @@ function createDownloads(options) {
       }
       if (entry.fallbackKey) cancelPendingFallback(entry);
       finish(entry, 'cancelled');
+    };
+    // 仅中断记录可重新下载：复用原记录与目标路径，按当前引擎顺序重新走一遍引擎链。
+    entry.retry = () => {
+      if (!entry.settled || entry.row.state !== 'interrupted') return;
+      const url = entry.row.url;
+      const destination = entry.row.path;
+      if (!url || !destination) return;
+      const total = entry.row.total || 0;
+      cancelPendingFallback(entry);
+      if (entry.reservedPath) reservedPaths.delete(pathKey(entry.reservedPath));
+      entry.settled = false;
+      entry.engineFailures = 0;
+      entry.mode = 'native';
+      entry.item = null;
+      entry.control = null;
+      entry.engineId = '';
+      entry.reservedPath = destination;
+      reservedPaths.add(pathKey(destination));
+      const usable = /^https?:\/\//i.test(url) ? staticCandidates(url, total, '') : [];
+      Object.assign(entry.row, {
+        state: 'active', received: 0, connections: 1, speed: 0, missing: false,
+        engine: usable.length ? usable[0].id : 'Chromium',
+      });
+      delete entry.row.error;
+      persist();
+      if (!usable.length) {
+        requestNativeFallback(entry, null, url, destination);
+        return;
+      }
+      entry.engineId = usable[0].id;
+      update();
+      launchEngines(entry, { contents: null, url, destination, total, mimeType: '', usable });
     };
     return entry;
   }
@@ -560,6 +595,71 @@ function createDownloads(options) {
     });
   }
 
+  // 启动外部引擎链：首次下载（will-download）与中断重下共用；失败按既有策略回退原生下载。
+  function launchEngines(entry, { contents, url, destination, total, mimeType, usable }) {
+    entry.mode = 'engine';
+    entry.control = createControl();
+    const control = entry.control;
+    update();
+    void (async () => {
+      try {
+        const [cookies, proxyRule] = await Promise.all([
+          session.cookies.get({ url }),
+          typeof session.resolveProxy === 'function' ? session.resolveProxy(url).catch(() => '') : Promise.resolve(''),
+        ]);
+        if (entry.settled) return;
+        if (control.signal.aborted) { finish(entry, 'cancelled'); return; }
+        const proxy = parseProxyRule(proxyRule);
+        const userAgent = session.getUserAgent();
+        // 逐次过滤：cookies/proxy 到位后再问适配器是否适用（适配器可按自身能力拒绝）。
+        const chain = usable.filter(candidate => candidate.adapter.supports({ url, cookies, proxy, expectedSize: total, mimeType }));
+        if (!chain.length) { requestNativeFallback(entry, contents, url, destination); return; }
+        const outcome = await runEngineChain({
+          chain, control,
+          createContext: candidate => ({
+            url, destination, expectedSize: total, mimeType, cookies, userAgent, proxy,
+            command: candidate.command, control,
+            progress: sample => {
+              // 只接受「当前尝试」的进度：按 candidate 闭包门控，避免上一引擎的迟到样本污染新引擎。
+              if (entry.settled || entry.mode !== 'engine' || entry.engineId !== candidate.id) return;
+              Object.assign(entry.row, {
+                received: Math.max(0, Math.trunc(Number(sample.received) || 0)),
+                total: sample.total > 0 ? sample.total : entry.row.total,
+                connections: Number.isFinite(sample.connections) ? sample.connections : entry.row.connections,
+                speed: Math.max(0, sample.speed || 0),
+              });
+              scheduleProgress(entry.row);
+            },
+          }),
+          onAttemptStart: candidate => {
+            if (entry.settled) return;
+            entry.engineId = candidate.id;
+            Object.assign(entry.row, { engine: candidate.id, received: 0, connections: 1, speed: 0, total });
+            delete entry.row.error;
+            persist(); update();
+          },
+        });
+        if (entry.settled) return;
+        if (outcome.status === 'completed') {
+          Object.assign(entry.row, { received: outcome.size, total: outcome.size, speed: 0 });
+          finish(entry, 'completed');
+        } else if (outcome.status === 'cancelled') {
+          finish(entry, 'cancelled');
+        } else if (outcome.error?.code === 'htmlResponse') {
+          finish(entry, 'interrupted', outcome.error.message || t('download.error.htmlResponse'));
+        } else {
+          entry.engineFailures = outcome.attempts.length;
+          requestNativeFallback(entry, contents, url, destination);
+        }
+      } catch (error) {
+        if (entry.settled) return;
+        if (control.signal.aborted) { finish(entry, 'cancelled'); return; }
+        entry.engineFailures = (entry.engineFailures || 0) + 1;
+        requestNativeFallback(entry, contents, url, destination);
+      }
+    })();
+  }
+
   window.on('closed', () => {
     for (const entry of downloads.values()) entry.cancel?.();
     flush();
@@ -636,68 +736,7 @@ function createDownloads(options) {
 
     // 用外部引擎时直接取消原生下载：避免 Chromium 先落盘首包/占位文件，失败时再走回退重新发起原生下载。
     event.preventDefault();
-    entry.mode = 'engine';
-    entry.control = createControl();
-    const control = entry.control;
-    update();
-
-    void (async () => {
-      try {
-        const [cookies, proxyRule] = await Promise.all([
-          session.cookies.get({ url }),
-          typeof session.resolveProxy === 'function' ? session.resolveProxy(url).catch(() => '') : Promise.resolve(''),
-        ]);
-        if (entry.settled) return;
-        if (control.signal.aborted) { finish(entry, 'cancelled'); return; }
-        const proxy = parseProxyRule(proxyRule);
-        const userAgent = session.getUserAgent();
-        // 逐次过滤：cookies/proxy 到位后再问适配器是否适用（如 gopeed 不能带凭据）。
-        const chain = usable.filter(candidate => candidate.adapter.supports({ url, cookies, proxy, expectedSize: total, mimeType }));
-        if (!chain.length) { requestNativeFallback(entry, contents, url, destination); return; }
-        const outcome = await runEngineChain({
-          chain, control,
-          createContext: candidate => ({
-            url, destination, expectedSize: total, mimeType, cookies, userAgent, proxy,
-            command: candidate.command, control,
-            progress: sample => {
-              // 只接受「当前尝试」的进度：按 candidate 闭包门控，避免上一引擎的迟到样本污染新引擎。
-              if (entry.settled || entry.mode !== 'engine' || entry.engineId !== candidate.id) return;
-              Object.assign(entry.row, {
-                received: Math.max(0, Math.trunc(Number(sample.received) || 0)),
-                total: sample.total > 0 ? sample.total : entry.row.total,
-                connections: Number.isFinite(sample.connections) ? sample.connections : entry.row.connections,
-                speed: Math.max(0, sample.speed || 0),
-              });
-              scheduleProgress(entry.row);
-            },
-          }),
-          onAttemptStart: candidate => {
-            if (entry.settled) return;
-            entry.engineId = candidate.id;
-            Object.assign(entry.row, { engine: candidate.id, received: 0, connections: 1, speed: 0, total });
-            delete entry.row.error;
-            persist(); update();
-          },
-        });
-        if (entry.settled) return;
-        if (outcome.status === 'completed') {
-          Object.assign(entry.row, { received: outcome.size, total: outcome.size, speed: 0 });
-          finish(entry, 'completed');
-        } else if (outcome.status === 'cancelled') {
-          finish(entry, 'cancelled');
-        } else if (outcome.error?.code === 'htmlResponse') {
-          finish(entry, 'interrupted', outcome.error.message || t('download.error.htmlResponse'));
-        } else {
-          entry.engineFailures = outcome.attempts.length;
-          requestNativeFallback(entry, contents, url, destination);
-        }
-      } catch (error) {
-        if (entry.settled) return;
-        if (control.signal.aborted) { finish(entry, 'cancelled'); return; }
-        entry.engineFailures = (entry.engineFailures || 0) + 1;
-        requestNativeFallback(entry, contents, url, destination);
-      }
-    })();
+    launchEngines(entry, { contents, url, destination, total, mimeType, usable });
   });
   return downloads;
 }

@@ -120,8 +120,7 @@ function metadata(row: DownloadRow): string {
 }
 
 function stateLabel(row: DownloadRow): string {
-  if (row.state === 'active') return '';
-  if (row.state === 'completed') return row.missing ? t('downloads.status.deleted') : '';
+  if (row.state === 'active' || row.state === 'completed') return '';
   return statusLabels.value[row.state] ?? t('downloads.status.failed');
 }
 
@@ -170,6 +169,10 @@ function pauseRow(row: DownloadRow): void {
 
 function resumeRow(row: DownloadRow): void {
   act('download-resume', row.id);
+}
+
+function retryRow(row: DownloadRow): void {
+  act('download-retry', row.id);
 }
 
 function clearAll(): void {
@@ -368,6 +371,16 @@ onBeforeUnmount(() => {
                   @click="resumeRow(row)"
                 >
                   <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3l14 9-14 9z"/></svg>
+                </button>
+                <button
+                  v-if="row.state === 'interrupted' && row.url"
+                  type="button"
+                  class="icon"
+                  :title="t('downloads.retry')"
+                  :aria-label="t('downloads.retryLabel', { name: row.name })"
+                  @click="retryRow(row)"
+                >
+                  <svg class="lucide-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
                 </button>
                 <button
                   type="button"

@@ -7,15 +7,15 @@ const path = require('node:path');
 const { t } = require('./i18n');
 const { normalizeCommand } = require('./download-engines/commands');
 
-const ENGINE_IDS = ['aria2c', 'curl', 'gopeed'];
-const DEFAULT_ORDER = ['aria2c', 'curl', 'gopeed'];
+const ENGINE_IDS = ['aria2c', 'curl'];
+const DEFAULT_ORDER = ['aria2c', 'curl'];
 
 function defaultEngineSettings() {
   return {
     version: 1,
     order: DEFAULT_ORDER.slice(),
-    enabled: { aria2c: true, curl: true, gopeed: true },
-    paths: { aria2c: '', curl: '', gopeed: '' },
+    enabled: { aria2c: true, curl: true },
+    paths: { aria2c: '', curl: '' },
   };
 }
 
@@ -26,7 +26,7 @@ function cleanPath(value) {
   return normalizeCommand(value);
 }
 
-// 归一化：order 恒为长度 3 的排列（未知 id 丢弃、重复去重、缺失补齐），enabled/paths 只含已知 id。
+// 归一化：order 恒为长度 2 的排列（未知 id 含已移除的 gopeed 丢弃、重复去重、缺失补齐），enabled/paths 只含已知 id。
 // 'native' 不参与持久化（内置 Chromium 固定末位且不可禁用）。
 function normalizeEngineSettings(value) {
   const source = value && typeof value === 'object' ? value : {};
