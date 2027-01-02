@@ -11,12 +11,12 @@ const {
 } = require('../src/main/performance-settings');
 
 function main() {
-  // 默认开启硬件加速、后台节流与标签页休眠，默认休眠等待 15 分钟。
+  // 默认开启硬件加速、后台节流与标签页休眠，默认休眠等待 5 分钟。
   assert.deepStrictEqual(defaultPerformanceSettings(), {
     hardwareAcceleration: true,
     backgroundThrottling: true,
     tabSleep: true,
-    tabSleepMinutes: 15,
+    tabSleepMinutes: 5,
   });
   assert.deepStrictEqual(TAB_SLEEP_MINUTES, [5, 15, 30, 60]);
 

@@ -214,6 +214,7 @@
   "tabs.mute": "Mute tab",
   "tabs.close": "Close tab",
   "tabs.closeOthers": "Close other tabs",
+  "tabs.closeLeft": "Close tabs to the left",
   "tabs.closeRight": "Close tabs to the right",
   "bookmark.menu.emptyFolder": "Empty folder",
   "bookmark.menu.openNew": "Open in new tab",

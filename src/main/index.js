@@ -1642,6 +1642,7 @@ function buildTabMenu(id) {
   ];
   if (!tab) return Menu.buildFromTemplate(entries);
   const ids = [...tabs.keys()];
+  const left = ids.slice(0, ids.indexOf(id));
   const right = ids.slice(ids.indexOf(id) + 1);
   const page = tab.view?.webContents;
   const muted = page ? page.isAudioMuted() : false;
@@ -1681,6 +1682,9 @@ function buildTabMenu(id) {
       select(id);
       for (const other of ids.filter(value => value !== id)) close(other);
     } }),
+    menuItem('panel-left-close', { id: 'tab-close-left', label: t('tabs.closeLeft'), enabled: left.length > 0, click: () => {
+      for (const other of left) close(other);
+    } }),
     menuItem('panel-right-close', { id: 'tab-close-right', label: t('tabs.closeRight'), enabled: right.length > 0, click: () => {
       for (const other of right) close(other);
     } }),
@@ -1696,6 +1700,7 @@ function tabMenuState() {
   const id = tabMenuTargetId;
   const tab = id === null ? null : tabs.get(id);
   const ids = [...tabs.keys()];
+  const left = tab ? ids.slice(0, ids.indexOf(id)) : [];
   const right = tab ? ids.slice(ids.indexOf(id) + 1) : [];
   const page = tab?.view?.webContents;
   const muted = page ? page.isAudioMuted() : false;
@@ -1710,6 +1715,7 @@ function tabMenuState() {
     canMute: Boolean(tab && !sleeping),
     canSleep: Boolean(tab && (sleeping || canSleepTab(tabSleepInfo(tab), active))),
     canCloseOthers: Boolean(tab && ids.length > 1),
+    canCloseLeft: Boolean(tab && left.length > 0),
     canCloseRight: Boolean(tab && right.length > 0),
     dark: nativeTheme.shouldUseDarkColors,
     language: i18n.getLanguage(),
@@ -1754,6 +1760,12 @@ function runTabMenuAction(action, value) {
       const ids = [...tabs.keys()];
       select(id);
       for (const other of ids.filter(entry => entry !== id)) close(other);
+      break;
+    }
+    case 'close-left': {
+      if (!tab) break;
+      const ids = [...tabs.keys()];
+      for (const other of ids.slice(0, ids.indexOf(id))) close(other);
       break;
     }
     case 'close-right': {

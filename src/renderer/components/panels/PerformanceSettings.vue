@@ -18,7 +18,7 @@ watch(() => props.resetToken, () => {
 });
 
 function resetPerformance(): void {
-  act('performance-set', { hardwareAcceleration: true, backgroundThrottling: true, tabSleep: true, tabSleepMinutes: 15 });
+  act('performance-set', { hardwareAcceleration: true, backgroundThrottling: true, tabSleep: true, tabSleepMinutes: 5 });
 }
 
 function formatMemory(megabytes: number): string {

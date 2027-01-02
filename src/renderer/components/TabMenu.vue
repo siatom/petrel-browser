@@ -6,7 +6,7 @@ import { formatShortcut } from '../utils/platform';
 import { t } from '../i18n';
 import { applyWindowAppearance } from '../bootstrap';
 
-const iconNames = 'key-round bookmark download history panel-top pin house external-link link image play pause volume-x volume-2 repeat undo-2 redo-2 scissors copy clipboard text-cursor-input search arrow-left arrow-right rotate-cw folder ghost maximize code expand code-xml x copy-x panel-right-close settings-2 sparkles languages send'.split(' ');
+const iconNames = 'key-round bookmark download history panel-top pin house external-link link image play pause volume-x volume-2 repeat undo-2 redo-2 scissors copy clipboard text-cursor-input search arrow-left arrow-right rotate-cw folder ghost maximize code expand code-xml x copy-x panel-left-close panel-right-close settings-2 sparkles languages send'.split(' ');
 
 const state = reactive<TabMenuState>({
   tabBarPosition: 'top',
@@ -18,6 +18,7 @@ const state = reactive<TabMenuState>({
   canMute: false,
   canSleep: false,
   canCloseOthers: false,
+  canCloseLeft: false,
   canCloseRight: false,
   dark: false,
 });
@@ -134,6 +135,10 @@ onBeforeUnmount(() => {
         <button class="menu-item" type="button" role="menuitem" :disabled="!state.canCloseOthers" @click="run('close-others')">
           <span class="menu-icon" aria-hidden="true" :style="iconStyle('copy-x')"></span>
           <span class="menu-label">{{ t('tabs.closeOthers') }}</span>
+        </button>
+        <button class="menu-item" type="button" role="menuitem" :disabled="!state.canCloseLeft" @click="run('close-left')">
+          <span class="menu-icon" aria-hidden="true" :style="iconStyle('panel-left-close')"></span>
+          <span class="menu-label">{{ t('tabs.closeLeft') }}</span>
         </button>
         <button class="menu-item" type="button" role="menuitem" :disabled="!state.canCloseRight" @click="run('close-right')">
           <span class="menu-icon" aria-hidden="true" :style="iconStyle('panel-right-close')"></span>
