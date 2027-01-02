@@ -23,9 +23,6 @@ const entries = computed<MenuEntry[]>(() => [
   { id: 'downloads', label: t('toolsmenu.downloads'), icon: 'download', shortcut: formatShortcut(state.shortcuts?.['downloads'], 'Ctrl+J') },
   { id: 'history', label: t('toolsmenu.history'), icon: 'history', shortcut: formatShortcut(state.shortcuts?.['history'], isMac ? 'Ctrl+Y' : 'Ctrl+H') },
   { id: 'clear-browsing-data', label: t('toolsmenu.clearData'), icon: 'trash-2', shortcut: formatShortcut(state.shortcuts?.['delete-data'], 'Ctrl+Shift+Delete') },
-  { id: 'ai', label: t('toolsmenu.ai'), icon: 'sparkles', shortcut: formatShortcut(state.shortcuts?.['ai'], 'Ctrl+Shift+A') },
-  { id: 'translation', label: t('toolsmenu.translation'), icon: 'languages', shortcut: formatShortcut(state.shortcuts?.['translation'], 'Ctrl+Shift+Y') },
-  { id: 'engines', label: t('toolsmenu.engines'), icon: 'send', shortcut: formatShortcut(state.shortcuts?.['engines'], 'Ctrl+Shift+E') },
   { id: 'settings', label: t('toolsmenu.settings'), icon: 'settings-2', shortcut: formatShortcut(state.shortcuts?.['settings'], 'Ctrl+,') },
 ]);
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { act, state } from '../../store/browser';
+import { openSettings, state } from '../../store/browser';
 import {
   bridge,
   type AIModelSelection,
@@ -200,7 +200,7 @@ async function submit(): Promise<void> {
       <div class="translation-card">
         <h2>{{ t('translation.preferences') }}</h2>
         <p>{{ t('translation.preferencesDescription') }}</p>
-        <button type="button" class="settings-link" @click="act('ai')">{{ t('translation.manageModels') }}</button>
+        <button type="button" class="settings-link" @click="openSettings('ai')">{{ t('translation.manageModels') }}</button>
         <label class="model-select-field">{{ t('translation.model') }}
           <select :id="ids.model" v-model="selectedModel" name="model" :disabled="!modelOptions.length" @change="onModelChange">
             <option v-if="!modelOptions.length" value="" disabled>{{ t('translation.noModels') }}</option>

@@ -1270,6 +1270,12 @@ function toggleTranslation() {
   if (!panel && tab && !tab.home && !tab.error && tab.view) tab.view.webContents.focus();
 }
 
+// 菜单与快捷键不再单独打开配置面板：统一进入设置页并定位到对应分类。
+function openSettingsSection(section) {
+  send('browser:settings-section', section);
+  togglePanel('settings', true);
+}
+
 function toggleReader() {
   const tab = tabs.get(active);
   const page = tab?.view?.webContents;
@@ -1317,9 +1323,6 @@ function runToolsAction(id, value) {
     case 'downloads': togglePanel('downloads', true); break;
     case 'history': togglePanel('history', true); break;
     case 'clear-browsing-data': openDataDialog(null); break;
-    case 'ai': togglePanel('ai', true); break;
-    case 'translation': togglePanel('translation', true); break;
-    case 'engines': togglePanel('engines', true); break;
     case 'settings': togglePanel('settings', true); break;
     case 'about': togglePanel('about', true); break;
     case 'find': openFind(); break;
@@ -1464,9 +1467,9 @@ function runShortcutAction(matched, input, page) {
     case 'bookmark-current': bookmarkController.toggleBookmark(tabs.get(active)); return true;
     case 'bookmarks': togglePanel('bookmarks'); return true;
     case 'passwords': togglePanel('passwords'); return true;
-    case 'ai': togglePanel('ai'); return true;
-    case 'translation': toggleTranslation(); return true;
-    case 'engines': togglePanel('engines'); return true;
+    case 'ai': openSettingsSection('ai'); return true;
+    case 'translation': openSettingsSection('translation'); return true;
+    case 'engines': openSettingsSection('engines'); return true;
     case 'bookmark-bar': bookmarkController.setBookmarkBarMode(bookmarkController.bookmarkBarMode === 'always' ? 'home' : 'always'); return true;
     case 'theme': settingsController.setTheme(nativeTheme.shouldUseDarkColors ? 'light' : 'dark'); return true;
     case 'tools-menu': openToolsMenu(); return true;

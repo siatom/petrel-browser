@@ -66,6 +66,7 @@ export const downloads = reactive<{ rows: DownloadRow[] }>({ rows: [] });
 
 export type SettingsSection = 'appearance' | 'shortcuts' | 'font' | 'security' | 'performance' | 'ai' | 'translation' | 'adblock' | 'engines' | 'downloads' | 'about';
 export const settingsView = reactive<{ section: SettingsSection }>({ section: 'appearance' });
+const SETTINGS_SECTIONS: SettingsSection[] = ['appearance', 'shortcuts', 'font', 'security', 'performance', 'ai', 'translation', 'adblock', 'engines', 'downloads', 'about'];
 
 export function openSettings(section: SettingsSection = 'appearance'): void {
   settingsView.section = section;
@@ -136,6 +137,9 @@ export async function initStore(): Promise<void> {
     Object.defineProperty(window, 'bookmarks', { get: () => state.bookmarks, configurable: true });
   }
   bridge.onState(applyState);
+  bridge.onSettingsSection(section => {
+    if ((SETTINGS_SECTIONS as string[]).includes(section)) settingsView.section = section as SettingsSection;
+  });
   bridge.onDownloads(rows => {
     downloads.rows = rows;
   });

@@ -4,6 +4,8 @@ contextBridge.exposeInMainWorld('browser', {
   platform: process.platform,
   act: (action, value) => ipcRenderer.send('browser:action', action, value),
   onState: callback => ipcRenderer.on('browser:state', (_, state) => callback(state)),
+  // 菜单/快捷键打开设置页时携带目标分类（AI / 翻译 / 搜索引擎）。
+  onSettingsSection: callback => ipcRenderer.on('browser:settings-section', (_, section) => callback(section)),
   initialState: () => ipcRenderer.invoke('browser:state'),
   onDownloads: callback => ipcRenderer.on('browser:downloads', (_, rows) => callback(rows)),
   onFocus: callback => ipcRenderer.on('browser:focus', () => callback()),

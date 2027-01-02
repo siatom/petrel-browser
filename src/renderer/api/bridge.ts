@@ -844,6 +844,7 @@ export interface BrowserBridge {
   managePrint(action: string, value?: unknown): Promise<PrintManageResult>;
   act(action: string, value?: unknown): void;
   onState(callback: (state: BrowserStateUpdate) => void): void;
+  onSettingsSection(callback: (section: string) => void): void;
   initialState(): Promise<BrowserStateUpdate | null>;
   onDownloads(callback: (rows: DownloadRow[]) => void): void;
   onFocus(callback: () => void): void;
