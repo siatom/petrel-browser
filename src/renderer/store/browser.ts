@@ -24,7 +24,7 @@ export const state = reactive<BrowserState>({
   shortcuts: { items: [], message: '' },
   performance: {
     hardwareAcceleration: true, hardwareAccelerationActive: true, backgroundThrottling: true,
-    tabSleep: true, tabSleepMinutes: 15, sleepingTabs: 0, sleepingSavedMB: 0, memoryMB: 0, cpuPercent: 0, processCount: 0,
+    tabSleep: true, tabSleepMinutes: 5, sleepingTabs: 0, sleepingSavedMB: 0, memoryMB: 0, cpuPercent: 0, processCount: 0,
     cacheSize: 0, cacheClearing: false, message: '', cacheMessage: '',
   },
   security: {

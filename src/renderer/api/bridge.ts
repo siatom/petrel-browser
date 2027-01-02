@@ -718,6 +718,7 @@ export interface TabMenuState {
   canMute: boolean;
   canSleep: boolean;
   canCloseOthers: boolean;
+  canCloseLeft: boolean;
   canCloseRight: boolean;
   dark: boolean;
   language?: string;

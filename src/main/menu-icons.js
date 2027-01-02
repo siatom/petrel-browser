@@ -1,7 +1,7 @@
 const path = require('node:path');
 const { nativeImage, nativeTheme } = require('electron');
 
-const names = 'key-round bookmark download history panel-top pin house external-link link image play pause volume-x volume-2 repeat undo-2 redo-2 scissors copy clipboard text-cursor-input search arrow-left arrow-right rotate-cw folder ghost maximize code expand code-xml x copy-x panel-right-close settings-2 sparkles languages send'.split(' ');
+const names = 'key-round bookmark download history panel-top pin house external-link link image play pause volume-x volume-2 repeat undo-2 redo-2 scissors copy clipboard text-cursor-input search arrow-left arrow-right rotate-cw folder ghost maximize code expand code-xml x copy-x panel-left-close panel-right-close settings-2 sparkles languages send'.split(' ');
 const cache = new Map();
 const dataUrls = new Map();
 const bookmarkIcons = 'bookmark-plus folder-plus library pencil folder-input trash-2 toggle-left toggle-right file-pen-line'.split(' ');

@@ -8,7 +8,7 @@ function defaultPerformanceSettings() {
     hardwareAcceleration: true,
     backgroundThrottling: true,
     tabSleep: true,
-    tabSleepMinutes: 15,
+    tabSleepMinutes: 5,
   };
 }
 
